@@ -232,6 +232,8 @@ def predict_latest(
     data = build_features(ordered).dropna(subset=artifact["features"])
     if data.empty:
         raise ValueError("Not enough recent candles for feature calculation.")
+    if data["open_time"].iloc[-1] != ordered["open_time"].iloc[-1]:
+        raise ValueError("The latest closed candle is missing required model features; refusing a stale forecast.")
     row = data.iloc[[-1]][artifact["features"]]
     raw_probability = float(_raw_up_probability(artifact["classifiers"], row)[0])
     calibrator = artifact.get("probability_calibrator")
