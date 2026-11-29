@@ -11,3 +11,13 @@ data/*
 models/*
 !models/.gitkeep
 .DS_Store
+
+# Android / Gradle
+.gradle/
+.idea/
+local.properties
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.jks
