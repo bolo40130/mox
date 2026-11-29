@@ -475,6 +475,7 @@ private fun MoxApp() {
                             paperMessage = "AI 正在评估信号并计算模拟仓位..."
                             runCatching {
                                 withContext(Dispatchers.IO) {
+                                    paperStore.applyFunding(symbol, localStore.loadFunding(symbol), price)
                                     paperStore.executeForecast(
                                         symbol, prediction.signal, prediction.probabilityUp, price,
                                         sourceOpenTime = prediction.sourceOpenTime, feeBps = 7.0
@@ -600,6 +601,11 @@ private fun PaperTradingPage(
                         PaperMetric("已实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.realizedPnl) } ?: "—")
                         PaperMetric("手续费", value?.let { compact(it.fees) } ?: "—")
                         PaperMetric("最大回撤", value?.let { String.format(Locale.US, "%.2f%%", it.maxDrawdown * 100) } ?: "—")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PaperMetric("资金费率盈亏", value?.let { String.format(Locale.US, "%+.3f", it.fundingPnl) } ?: "—")
+                        PaperMetric("总敞口", value?.let { compact(it.grossExposure) } ?: "—")
+                        PaperMetric("币种", account.quoteCurrency)
                     }
                     Divider(color = Stroke)
                     Row(verticalAlignment = Alignment.CenterVertically) {
