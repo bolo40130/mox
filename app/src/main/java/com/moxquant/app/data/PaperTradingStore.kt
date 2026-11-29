@@ -278,7 +278,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "SELECT last_funding_time FROM paper_funding_cursors WHERE symbol=?", arrayOf(symbol)
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
             val quantity = position?.first ?: 0.0
-            var latest = cursorTime ?: position?.second ?: 0L
+            // A position opened or resized after the previous funding cursor must not
+            // receive/pay funding for events that predate its latest position update.
+            var latest = max(cursorTime ?: 0L, position?.second ?: 0L)
             var total = 0.0
             rows.sortedBy { it.fundingTime }.forEach { event ->
                 require(event.fundingTime > 0L && event.fundingRate.isFinite())
