@@ -33,3 +33,13 @@ def test_regime_returns_finite_risk_context():
     assert report["risk_level"] in {"NORMAL", "ELEVATED", "HIGH"}
     assert np.isfinite(report["atr_percent"])
     assert report["atr_percent"] >= 0
+
+def test_regime_reports_higher_timeframe_alignment_and_cross_asset_coupling():
+    frame = _candles(np.linspace(100, 160, 180))
+    frame["tf_1h_ema_gap_21"] = 0.02
+    frame["tf_4h_ema_gap_21"] = 0.01
+    frame["eth_rolling_corr_48"] = 0.86
+    report = classify_market_regime(frame)
+    assert report["higher_timeframe_consensus"] == "UP"
+    assert report["higher_timeframes_aligned"] is True
+    assert report["cross_asset_coupling"] == "HIGH"
