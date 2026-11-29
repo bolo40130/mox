@@ -301,9 +301,9 @@ object MobileQuantModel {
                         .sumOf { it.fundingRate } * position
                     val costs = 2.0 * (feeBps + slippageBps) / 10_000.0
                     netReturns.add((marketReturn - costs - fundingCost).coerceAtLeast(-1.0))
+                    nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
                 }
             }
-            nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
             index++
         }
         var equity = 1.0
