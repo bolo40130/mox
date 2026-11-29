@@ -379,7 +379,7 @@ private fun MoxApp() {
                                 }
                                 if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
                                     mobileBacktest = result
-                                    backtestMessage = if (result == null) "Train a local model and collect more history first."
+                                    backtestMessage = if (result == null) "Train a local model, sync paired candles, and ensure funding history covers the full holdout window."
                                         else "Holdout simulation completed using " + result.trades + " trades."
                                 }
                             } catch (e: Exception) {
@@ -402,9 +402,9 @@ private fun MoxApp() {
                     onSyncDerivatives = {
                         if (!isDerivativesSyncing) scope.launch {
                             isDerivativesSyncing = true
-                            derivativesSyncMessage = "Downloading recent funding and open-interest history..."
+                            derivativesSyncMessage = "Downloading up to 365 days of funding and 30 days of open-interest history..."
                             try {
-                                val counts = repository.syncDerivatives(symbol, 30)
+                                val counts = repository.syncDerivatives(symbol, 365)
                                 derivativesSyncMessage = "Saved funding observations: " + counts.first + " · open-interest observations: " + counts.second
                             } catch (e: Exception) {
                                 derivativesSyncMessage = "Derivatives sync failed: " + (e.message ?: "network error")
