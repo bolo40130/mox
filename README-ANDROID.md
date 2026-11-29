@@ -7,7 +7,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 - Native Kotlin + Jetpack Compose interface with Binance-inspired dark styling.
 - BTCUSDT and ETHUSDT USDⓈ-M perpetual market selection.
 - REST market data: 24-hour ticker, closed candles, mark/index price, funding rate, current open interest and top-of-book spread.
-- WebSocket ticker and mark-price updates while the market screen is active, with reconnect backoff.
+- WebSocket ticker, mark-price and selected-timeframe kline updates while the market screen is visible, with reconnect backoff and finalized-candle persistence.
 - Multi-timeframe charts: 5m, 15m, 1h, 4h and 1d.
 - Paginated historical candle collection with interval-aware ranges from 30 days up to 3 years, stored locally for training.
 - Room / SQLite local persistence and cached market view when offline.
@@ -15,7 +15,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 - Public RSS headlines, BTC/ETH relevance filtering and transparent keyword sentiment, archived locally.
 - Historical funding-rate and 5-minute open-interest collection, stored locally; Binance retention limits are respected.
 - Lightweight logistic direction and linear expected-return model trained on the phone from causal technical, funding, open-interest, timestamp-safe news and BTC/ETH cross-asset features. Both BTC and ETH histories are required for consistent paired-market training; longer horizons require more contiguous candles. The model uses separate training, calibration, validation-gate and final holdout slices.
-- Chronological holdout evaluation, majority-baseline gating and residual price band; signal remains NO_EDGE unless the holdout beats the baseline.
+- Separate validation-slice majority-baseline / Brier gating, untouched final holdout metrics and empirical residual price band; signal remains NO_EDGE unless the independent validation slice passes.
 - Local forecast ledger, exact-horizon realized scoring, Brier / direction-accuracy tracking and cost-aware holdout backtest with next-bar entry, fees, slippage and archived funding.
 - No exchange API key, account login, trading permissions or order execution.
 
@@ -46,7 +46,7 @@ The first sync needs an internet connection. WorkManager refreshes public market
 
 ## Model limitations
 
-The on-device model is a deliberately small first mobile baseline, not a direct port of the Python HistGradientBoosting / RandomForest ensemble. It uses causal technical features plus as-of funding, open-interest and timestamp-safe RSS context, with a chronological holdout. Direction probabilities are calibrated on a separate chronological slice; a further validation slice gates whether the model may emit a directional bias; final accuracy, Brier score and return MAE are measured on a later untouched holdout. Calibration is not a guarantee. The empirical residual band is descriptive, not a guaranteed prediction interval. Derivatives/news features and a full walk-forward mobile validation suite remain future improvements.
+The on-device model is a deliberately small first mobile baseline, not a direct port of the Python HistGradientBoosting / RandomForest ensemble. It uses causal technical features plus as-of funding, open-interest and timestamp-safe RSS context, with a chronological holdout. Direction probabilities are calibrated on a separate chronological slice; a further validation slice gates whether the model may emit a directional bias; final accuracy, Brier score and return MAE are measured on a later untouched holdout. Calibration is not a guarantee. The empirical residual band is descriptive, not a guaranteed prediction interval. A full multi-fold walk-forward suite, a richer mobile ensemble and more advanced news-language analysis remain future improvements.
 
 The Python research pipeline remains in the repository as a separate reference and research environment. The Android app must not claim parity with that pipeline until the corresponding mobile feature, validation and evaluation logic is implemented.
 
