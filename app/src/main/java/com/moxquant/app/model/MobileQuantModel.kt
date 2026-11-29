@@ -341,7 +341,8 @@ object MobileQuantModel {
         val x = normalize(xRaw, model.means, model.scales)
         val rawLogit = dot(model.directionWeights, x) + model.directionBias
         val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
-        val expectedReturn = (dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean
+        val expectedReturn = ((dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean)
+            .coerceIn(-0.95, 0.95)
         val sourceCandle = ordered.lastOrNull() ?: return null
         val lastPrice = sourceCandle.close
         val signal = when {
@@ -352,8 +353,9 @@ object MobileQuantModel {
         }
         return MobileForecast(
             probability, expectedReturn, lastPrice * (1.0 + expectedReturn),
-            lastPrice * (1.0 + expectedReturn + model.residualLow),
-            lastPrice * (1.0 + expectedReturn + model.residualHigh),
+            max(lastPrice * (1.0 + expectedReturn + model.residualLow), 0.01),
+            max(lastPrice * (1.0 + expectedReturn + model.residualHigh),
+                max(lastPrice * (1.0 + expectedReturn + model.residualLow), 0.01)),
             signal, model.accuracy, model.baseline, model.brier, model.returnMae,
             sourceCandle.openTime, sourceCandle.close
         )
