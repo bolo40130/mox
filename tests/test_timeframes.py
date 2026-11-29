@@ -18,7 +18,7 @@ def test_higher_timeframe_features_only_appear_after_bar_close():
     })
     target_times = pd.to_datetime([
         "2025-01-01T00:05:00Z", "2025-01-01T00:15:00Z",
-        "2025-01-01T00:20:00Z",
+        "2025-01-01T00:30:00Z",
     ])
     target = pd.DataFrame({
         "open_time": target_times,
