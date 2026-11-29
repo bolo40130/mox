@@ -339,7 +339,8 @@ private fun MoxApp() {
                                     trainingMessage = "Model saved on this device · samples " + result.samples +
                                         " · validation " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
                                         " vs baseline " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
-                                        " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100)
+                                        " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
+                                        " · signal gate " + if (result.edgeApproved) "PASSED" else "NO EDGE"
                                 }
                             } catch (e: Exception) {
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
@@ -790,7 +791,7 @@ private fun ForecastPage(
         }
         Spacer(Modifier.height(12.dp))
         Text("MODEL LIMITATIONS", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        Text("This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice, then evaluated on a later holdout; calibration is not a guarantee. The signal is gated to NO EDGE unless holdout accuracy beats the majority baseline. This is not the same ensemble as the Python research pipeline and is not a trading instruction.",
+        Text("This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice. A directional signal requires both the validation slice and untouched later holdout to beat their majority-direction and Brier baselines, with balanced accuracy above chance; otherwise the app keeps NO EDGE. Calibration is not a guarantee. This is not the same ensemble as the Python research pipeline and is not a trading instruction.",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
     }
 }
