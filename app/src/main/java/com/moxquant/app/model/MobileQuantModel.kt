@@ -270,8 +270,13 @@ object MobileQuantModel {
         if (holdoutStart >= samples.size) return null
         val netReturns = ArrayList<Double>()
         var index = holdoutStart
+        var nextAllowedCandleIndex = 0
         while (index < samples.size) {
             val candleIndex = samples[index].candleIndex
+            if (candleIndex < nextAllowedCandleIndex) {
+                index++
+                continue
+            }
             val entryIndex = candleIndex + 1
             val exitIndex = candleIndex + horizon
             if (exitIndex >= ordered.size || entryIndex >= ordered.size) break
@@ -339,6 +344,8 @@ object MobileQuantModel {
         if (!modelFile.isFile || candles.size < 60 || otherAssetCandles.size < 700) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val intervalMillis = inferIntervalMillis(ordered) ?: return null
+        if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val xRaw = featureAt(ordered, ordered.size - 1, prepare(ordered, context)) ?: return null
         val x = normalize(xRaw, model.means, model.scales)
@@ -366,11 +373,15 @@ object MobileQuantModel {
 
     private fun buildSamples(candles: List<Candle>, horizon: Int, context: MobileContextFeatures): List<Sample> {
         val rows = ArrayList<Sample>()
+        val intervalMillis = inferIntervalMillis(candles) ?: return rows
         val indicators = prepare(candles, context)
         for (i in 50 until candles.size - horizon) {
+            if (!hasContiguousWindow(candles, i, 50, horizon, intervalMillis)) continue
             val x = featureAt(candles, i, indicators) ?: continue
             val futureReturn = candles[i + horizon].close / candles[i].close - 1.0
-            if (futureReturn.isFinite()) rows.add(Sample(x, if (futureReturn > 0) 1.0 else 0.0, futureReturn))
+            if (futureReturn.isFinite()) {
+                rows.add(Sample(x, if (futureReturn > 0) 1.0 else 0.0, futureReturn, i))
+            }
         }
         return rows
     }
