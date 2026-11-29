@@ -1,8 +1,26 @@
 package com.moxquant.app.data
 
 /**
+ * One maintenance-margin bracket, ordered by maxNotional.
+ * maintenanceAmount is the cumulative deduction used by tiered margin formulas.
+ */
+data class MaintenanceMarginTier(
+    val maxNotional: Double,
+    val maintenanceMarginRate: Double,
+    val maintenanceAmount: Double = 0.0
+) {
+    fun validate() {
+        require(maxNotional.isFinite() && maxNotional > 0.0)
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
+        require(maintenanceAmount.isFinite() && maintenanceAmount >= 0.0)
+    }
+}
+
+/**
  * Deterministic risk math for virtual perpetual trading.
- * This is a simplified educational model, not an exchange liquidation engine.
+ * Tier inputs must be sourced from the selected contract's current exchange bracket table.
+ * This is still an estimate: it does not reproduce exchange insurance, ADL, cross-margin,
+ * mark-price feeds, or every exchange-specific liquidation adjustment.
  */
 data class PaperRiskConfig(
     val positionFraction: Double = 0.20,
@@ -10,7 +28,8 @@ data class PaperRiskConfig(
     val feesEnabled: Boolean = true,
     val openFeeRate: Double = 0.001,
     val closeFeeRate: Double = 0.001,
-    val maintenanceMarginRate: Double = 0.005
+    val maintenanceMarginRate: Double = 0.005,
+    val maintenanceMarginTiers: List<MaintenanceMarginTier> = emptyList()
 ) {
     fun validate() {
         require(positionFraction.isFinite() && positionFraction in 0.01..1.0) {
@@ -22,6 +41,10 @@ data class PaperRiskConfig(
         require(openFeeRate.isFinite() && openFeeRate in 0.0..0.10)
         require(closeFeeRate.isFinite() && closeFeeRate in 0.0..0.10)
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
+        maintenanceMarginTiers.forEach { it.validate() }
+        require(maintenanceMarginTiers.zipWithNext().all { (a, b) ->
+            a.maxNotional < b.maxNotional
+        }) { "Maintenance-margin tiers must be strictly ordered by maximum notional." }
     }
 }
 
@@ -31,10 +54,29 @@ data class PaperOrderEstimate(
     val openingFee: Double,
     val closingFee: Double,
     val estimatedRoundTripFees: Double,
-    val estimatedLiquidationPrice: Double?
+    val estimatedLiquidationPrice: Double?,
+    val maintenanceMarginRate: Double = 0.0,
+    val maintenanceAmount: Double = 0.0
 )
 
 object PaperRiskRules {
+    private fun tierFor(notional: Double, config: PaperRiskConfig): MaintenanceMarginTier {
+        if (config.maintenanceMarginTiers.isEmpty()) {
+            return MaintenanceMarginTier(
+                maxNotional = Double.MAX_VALUE,
+                maintenanceMarginRate = config.maintenanceMarginRate,
+                maintenanceAmount = 0.0
+            )
+        }
+        return config.maintenanceMarginTiers.firstOrNull { notional <= it.maxNotional }
+            ?: throw IllegalArgumentException("Position exceeds the configured maintenance-margin brackets.")
+    }
+
+    /**
+     * Isolated-position estimate. Long and short formulas include the opening fee
+     * and tier cumulative maintenance amount. The closing fee is shown separately
+     * because it is not normally deducted from isolated wallet balance at entry.
+     */
     fun estimate(
         equity: Double,
         entryPrice: Double,
@@ -52,16 +94,25 @@ object PaperRiskRules {
 
         val openFee = if (config.feesEnabled) notional * config.openFeeRate else 0.0
         val closeFee = if (config.feesEnabled) notional * config.closeFeeRate else 0.0
-        val maintenance = config.maintenanceMarginRate
+        val tier = tierFor(notional, config)
+        val quantity = notional / entryPrice
+        val openingFeePerUnit = if (quantity > 0.0) openFee / quantity else 0.0
+        val marginPerUnit = margin / quantity
+        val maintenancePerUnit = tier.maintenanceAmount / quantity
         val liquidation = if (config.leverage <= 1.0) null else {
-            val adverseMove = (1.0 / config.leverage) - maintenance -
-                (if (config.feesEnabled) config.openFeeRate else 0.0)
-            if (adverseMove <= 0.0) entryPrice else {
-                entryPrice * (1.0 - side * adverseMove)
+            val walletPerUnitAfterOpenFee = marginPerUnit - openingFeePerUnit
+            val raw = if (side > 0) {
+                (entryPrice - walletPerUnitAfterOpenFee + maintenancePerUnit) /
+                    (1.0 - tier.maintenanceMarginRate)
+            } else {
+                (entryPrice + walletPerUnitAfterOpenFee - maintenancePerUnit) /
+                    (1.0 + tier.maintenanceMarginRate)
             }
+            raw.takeIf { it.isFinite() && it > 0.0 }
         }
         return PaperOrderEstimate(
-            notional, margin, openFee, closeFee, openFee + closeFee, liquidation
+            notional, margin, openFee, closeFee, openFee + closeFee, liquidation,
+            tier.maintenanceMarginRate, tier.maintenanceAmount
         )
     }
 
