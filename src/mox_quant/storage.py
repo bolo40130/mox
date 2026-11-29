@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -101,11 +102,15 @@ class MarketStore:
             return 0
         rows = []
         for item in frame.to_dict(orient="records"):
+            funding_time = pd.Timestamp(item["fundingTime"])
+            rate = float(item["fundingRate"])
             mark = item.get("markPrice")
-            rows.append((
-                symbol, pd.Timestamp(item["fundingTime"]).isoformat(),
-                float(item["fundingRate"]), None if mark in (None, "") else float(mark),
-            ))
+            mark_price = None if mark in (None, "") or pd.isna(mark) else float(mark)
+            if pd.isna(funding_time) or not math.isfinite(rate):
+                raise ValueError("Funding observations require valid timestamps and finite rates.")
+            if mark_price is not None and (not math.isfinite(mark_price) or mark_price < 0):
+                raise ValueError("Funding mark prices must be finite and non-negative when present.")
+            rows.append((symbol, funding_time.isoformat(), rate, mark_price))
         with self._connect() as db:
             db.executemany(
                 "INSERT INTO funding VALUES(?,?,?,?) "
@@ -128,10 +133,14 @@ class MarketStore:
     def upsert_open_interest(self, symbol: str, period: str, frame: pd.DataFrame) -> int:
         if frame.empty:
             return 0
-        rows = [(
-            symbol, period, pd.Timestamp(row["timestamp"]).isoformat(),
-            float(row["sumOpenInterest"]), float(row["sumOpenInterestValue"]),
-        ) for row in frame.to_dict(orient="records")]
+        rows = []
+        for item in frame.to_dict(orient="records"):
+            timestamp = pd.Timestamp(item["timestamp"])
+            amount = float(item["sumOpenInterest"])
+            value = float(item["sumOpenInterestValue"])
+            if pd.isna(timestamp) or not math.isfinite(amount) or not math.isfinite(value) or amount <= 0 or value <= 0:
+                raise ValueError("Open-interest observations require valid timestamps and positive finite values.")
+            rows.append((symbol, period, timestamp.isoformat(), amount, value))
         with self._connect() as db:
             db.executemany(
                 "INSERT INTO open_interest VALUES(?,?,?,?,?) "
