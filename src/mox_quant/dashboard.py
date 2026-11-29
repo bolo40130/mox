@@ -140,6 +140,9 @@ with right:
         f1, f2 = st.columns(2)
         f1.metric("Directional signal", forecast["signal"])
         f2.metric("Up probability", f"{forecast['probability_up']:.1%}")
+        gate_reasons = forecast.get("signal_gate_reasons", [])
+        if gate_reasons:
+            st.warning("Directional signal suppressed: " + ", ".join(gate_reasons))
         f3, f4 = st.columns(2)
         f3.metric("Expected return", f"{forecast['expected_return']:.2%}")
         f4.metric("Expected price", f"{forecast['expected_price']:,.4f}")
