@@ -773,6 +773,19 @@ private fun ForecastPage(
                         MetricCard("REALIZED VOL 20", String.format(Locale.US, "%.3f%%", forecast.realizedVolatilityPercent), Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard("MARKET REGIME", forecast.marketRegime, Modifier.weight(1f))
+                        MetricCard("RISK LEVEL", forecast.riskLevel, Modifier.weight(1f))
+                    }
+                    Text("ATR percentile " + String.format(Locale.US, "%.1f%%", forecast.atrPercentile) +
+                        " · prior support " + (forecast.supportPrice?.let { "$" + formatPrice(it) } ?: "—") +
+                        " · resistance " + (forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: "—"),
+                        color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+                    if (forecast.contextGateReasons.isNotEmpty()) {
+                        Text("Signal suppressed: " + forecast.contextGateReasons.joinToString(", "),
+                            color = Gold, fontSize = 9.sp, lineHeight = 14.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text("ATR and realized volatility describe recent price movement; they are risk context, not a forecast of maximum loss.",
                         color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
                     Spacer(Modifier.height(6.dp))
