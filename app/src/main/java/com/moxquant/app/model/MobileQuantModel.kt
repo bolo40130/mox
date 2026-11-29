@@ -32,6 +32,13 @@ data class MobileForecast(
 )
 
 private data class Sample(val x: DoubleArray, val direction: Double, val futureReturn: Double)
+private data class Indicators(
+    val close: DoubleArray,
+    val ema12: DoubleArray,
+    val ema26: DoubleArray,
+    val ema50: DoubleArray,
+    val macdSignal: DoubleArray
+)
 private data class ModelData(
     val means: DoubleArray,
     val scales: DoubleArray,
@@ -191,22 +198,34 @@ object MobileQuantModel {
 
     private fun buildSamples(candles: List<Candle>, horizon: Int): List<Sample> {
         val rows = ArrayList<Sample>()
+        val indicators = prepare(candles)
         for (i in 50 until candles.size - horizon) {
-            val x = featureAt(candles, i) ?: continue
+            val x = featureAt(candles, i, indicators) ?: continue
             val futureReturn = candles[i + horizon].close / candles[i].close - 1.0
             if (futureReturn.isFinite()) rows.add(Sample(x, if (futureReturn > 0) 1.0 else 0.0, futureReturn))
         }
         return rows
     }
 
-    private fun featureAt(candles: List<Candle>, i: Int): DoubleArray? {
-        if (i < 50 || i >= candles.size) return null
-        val close = DoubleArray(i + 1) { candles[it].close }
+    private fun prepare(candles: List<Candle>): Indicators {
+        val close = DoubleArray(candles.size) { candles[it].close }
         val ema12 = ema(close, 12)
         val ema26 = ema(close, 26)
         val ema50 = ema(close, 50)
         val macd = DoubleArray(close.size) { ema12[it] - ema26[it] }
-        val macdSignal = ema(macd, 9)
+        return Indicators(close, ema12, ema26, ema50, ema(macd, 9))
+    }
+
+    private fun featureAt(candles: List<Candle>, i: Int): DoubleArray? =
+        featureAt(candles, i, prepare(candles))
+
+    private fun featureAt(candles: List<Candle>, i: Int, indicators: Indicators): DoubleArray? {
+        if (i < 50 || i >= candles.size) return null
+        val close = indicators.close
+        val ema12 = indicators.ema12
+        val ema26 = indicators.ema26
+        val ema50 = indicators.ema50
+        val macdSignal = indicators.macdSignal
         val gains = ArrayList<Double>(14)
         val losses = ArrayList<Double>(14)
         for (j in i - 13..i) {
@@ -251,7 +270,7 @@ object MobileQuantModel {
             close[i] / ema26[i] - 1.0,
             close[i] / ema50[i] - 1.0,
             rsi / 100.0,
-            (macd[i] - macdSignal[i]) / closePrice,
+            ((ema12[i] - ema26[i]) - macdSignal[i]) / closePrice,
             bollinger,
             atr / closePrice,
             volumeZ,
