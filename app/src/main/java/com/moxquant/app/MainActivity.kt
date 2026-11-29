@@ -252,7 +252,7 @@ private fun MoxApp() {
                         historySyncMessage = "Downloading 180 days of " + symbol + " " + interval + " history..."
                         scope.launch {
                             runCatching { repository.syncHistory(symbol, interval, 180) }
-                                .onSuccess { historySyncMessage = "Local history ready: " + it.size + " recent candles cached. Full history is stored on device." }
+                                .onSuccess { historySyncMessage = "Stored " + it.size + " historical candles on this device." }
                                 .onFailure { historySyncMessage = "History sync failed: " + (it.message ?: "network error") }
                         }
                     }
@@ -615,8 +615,14 @@ private fun HistoryPage(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SettingsPage(modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
+private fun SettingsPage(
+    modifier: Modifier = Modifier,
+    symbol: String,
+    interval: String,
+    syncMessage: String?,
+    onSyncHistory: () -> Unit
+) {
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("PREFERENCES", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
         Text("App settings", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
