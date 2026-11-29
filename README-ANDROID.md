@@ -1,26 +1,40 @@
-# MOX Quant — Android app
+# MOX Quant — Native Android app
 
-Native Android companion for MOX BTC/ETH perpetual-market research.
+MOX is being built as an installable Android app first, targeting the ASUS ROG Phone 7 (Snapdragon 8 Gen 2 / Adreno 740). The mobile app is a local-first, read-only BTC/ETH perpetual-market research terminal with public internet data.
 
-## Target device
+## Mobile capabilities implemented in this development branch
 
-Designed first for ASUS ROG Phone 7 (Snapdragon 8 Gen 2 / Adreno 740). The app uses Kotlin and Jetpack Compose. Public market snapshots and closed candles are cached in an on-device Room/SQLite database.
-
-## Current mobile implementation
-
-- Native Binance-inspired dark market terminal.
+- Native Kotlin + Jetpack Compose interface with Binance-inspired dark styling.
 - BTCUSDT and ETHUSDT USDⓈ-M perpetual market selection.
-- Public Binance REST data: 24-hour ticker, closed klines, mark/index price, funding rate, current open interest and top-of-book spread.
-- Local Room persistence and offline display of cached snapshots/candles.
-- Network-constrained WorkManager refresh for 1-hour BTC/ETH candles.
+- REST market data: 24-hour ticker, closed candles, mark/index price, funding rate, current open interest and top-of-book spread.
+- WebSocket ticker and mark-price updates while the market screen is active, with reconnect backoff.
+- Multi-timeframe charts: 5m, 15m, 1h, 4h and 1d.
+- Paginated 180-day historical candle collection for the selected pair/timeframe.
+- Room / SQLite local persistence and cached market view when offline.
+- Network-constrained WorkManager background refresh.
+- Public RSS headlines, BTC/ETH relevance filtering and transparent keyword sentiment, archived locally.
+- Lightweight logistic direction and linear expected-return model trained on the phone from closed-candle technical features.
+- Chronological holdout evaluation, majority-baseline gating and residual price band; signal remains NO_EDGE unless the holdout beats the baseline.
 - No exchange API key, account login, trading permissions or order execution.
 
-## Build
+## Device and build
 
-Open the repository in Android Studio (JDK 17, Android SDK 35), sync Gradle and build the `app` module.
+- Primary device: ASUS ROG Phone 7, Snapdragon 8 Gen 2, Adreno 740.
+- Android build: JDK 17, Android SDK 35, Gradle / Android Studio.
+- Open the repository in Android Studio, sync Gradle and build the `app` module.
 
-## Important status
+## Local storage and network behavior
 
-The native market-data shell is the first Android port milestone. The Python research engine is not yet running on Android. Forecasting, backtesting, news archive/sentiment, historical training and the forecast ledger must be ported or converted to a mobile inference format before the mobile app can claim those capabilities. The Forecast screen intentionally shows no fabricated model output.
+- Market candles, snapshots and RSS headlines are stored in the app's private Room / SQLite database.
+- Model files are stored under the app's private files directory.
+- Binance public endpoints and RSS feeds are accessed over HTTPS/WSS.
+- Cached market data remains available without a connection.
+- Background sync is constrained to network availability. It is not a guaranteed real-time service; Android may defer background work to protect battery.
 
-The app is read-only research software, not financial advice or a trading bot.
+## Model limitations
+
+The on-device model is a deliberately small first mobile baseline, not a direct port of the Python HistGradientBoosting / RandomForest ensemble. It uses causal technical features and a chronological holdout. Probabilities are not separately calibrated; accuracy, Brier score and majority baseline are displayed. The empirical residual band is descriptive, not a guaranteed prediction interval. Derivatives/news features and a full walk-forward mobile validation suite remain future improvements.
+
+The Python research pipeline remains in the repository as a separate reference and research environment. The Android app must not claim parity with that pipeline until the corresponding mobile feature, validation and evaluation logic is implemented.
+
+This is research software, not financial advice or a trading bot.
