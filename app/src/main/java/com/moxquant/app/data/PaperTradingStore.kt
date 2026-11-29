@@ -580,6 +580,62 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+
+    /**
+     * Stores a throttled mark-to-market equity point even when no trade is executed.
+     * Returns false when a fresh mark is unavailable or the throttle window has not elapsed.
+     */
+    fun recordMarkToMarketSnapshot(
+        markPrices: Map<String, Double>,
+        minimumIntervalMillis: Long = 300_000L
+    ): Boolean {
+        require(minimumIntervalMillis >= 0L)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val account = db.rawQuery(
+                "SELECT initial_cash,cash FROM paper_account WHERE id=1", null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getDouble(0) to cursor.getDouble(1)
+            } ?: return false
+            val positions = db.rawQuery(
+                "SELECT symbol,quantity,average_entry FROM paper_positions", null
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(
+                        Triple(cursor.getString(0), cursor.getDouble(1), cursor.getDouble(2))
+                    )
+                }
+            }
+            var unrealized = 0.0
+            var grossExposure = 0.0
+            positions.forEach { position ->
+                val mark = markPrices[position.first] ?: return false
+                if (!mark.isFinite() || mark <= 0.0) return false
+                unrealized += position.second * (mark - position.third)
+                grossExposure += abs(position.second * mark)
+            }
+            val now = System.currentTimeMillis()
+            val lastTimestamp = db.rawQuery(
+                "SELECT timestamp FROM paper_snapshots ORDER BY id DESC LIMIT 1", null
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            if (now - lastTimestamp < minimumIntervalMillis) {
+                db.setTransactionSuccessful()
+                return false
+            }
+            val equity = account.second + unrealized
+            db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
+                put("timestamp", now); put("equity", equity)
+                put("roi", equity / account.first - 1.0)
+                put("gross_exposure", grossExposure)
+            })
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun summary(markPrices: Map<String, Double>): PaperSummary? {
         val account = account() ?: return null
         val positions = positions()

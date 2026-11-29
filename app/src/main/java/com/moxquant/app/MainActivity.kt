@@ -180,6 +180,7 @@ private fun MoxApp() {
                     }
                 }
                 paperStore.liquidateBreachedPositions(prices)
+                paperStore.recordMarkToMarketSnapshot(prices)
             }
         }
         val snapshot = withContext(Dispatchers.IO) {

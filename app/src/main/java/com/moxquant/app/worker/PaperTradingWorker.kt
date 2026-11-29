@@ -34,6 +34,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val fundingRows = store.loadFunding(symbol)
             paper.applyFunding(symbol, fundingRows, ticker.markPrice)
             paper.liquidateBreachedPositions(mapOf(symbol to ticker.markPrice))
+            paper.recordMarkToMarketSnapshot(mapOf(symbol to ticker.markPrice))
             val modelFile = File(
                 applicationContext.filesDir,
                 "models/" + symbol + "_" + interval + "_" + horizon + ".json"
