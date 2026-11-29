@@ -41,7 +41,11 @@ def _enrich(frame, symbol: str, interval: str, store: MarketStore):
     companion_symbol = "ETHUSDT" if symbol == "BTCUSDT" else "BTCUSDT"
     companion_path = _path(companion_symbol, interval)
     if companion_path.exists():
-        frame = merge_cross_asset_features(frame, pd.read_parquet(companion_path), companion_symbol)
+        companion = pd.read_parquet(companion_path)
+        companion_quality = inspect_candles(companion, interval)
+        if not companion_quality["ok"]:
+            raise ValueError(f"Refusing to use invalid paired {companion_symbol} history: {companion_quality}")
+        frame = merge_cross_asset_features(frame, companion, companion_symbol)
     if interval not in INTERVAL_MS:
         raise typer.BadParameter(f"Unsupported interval: {interval}")
     higher = {}
@@ -50,7 +54,11 @@ def _enrich(frame, symbol: str, interval: str, store: MarketStore):
             continue
         higher_path = _path(symbol, higher_interval)
         if higher_path.exists():
-            higher[higher_interval] = pd.read_parquet(higher_path)
+            higher_frame = pd.read_parquet(higher_path)
+            higher_quality = inspect_candles(higher_frame, higher_interval)
+            if not higher_quality["ok"]:
+                raise ValueError(f"Refusing to use invalid {higher_interval} context: {higher_quality}")
+            higher[higher_interval] = higher_frame
     return merge_timeframe_features(frame, higher)
 
 
