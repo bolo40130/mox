@@ -38,4 +38,34 @@ class MobileContextBuilderTest {
         assertEquals(0.0, context.crossAssetReturn1[1], 0.0)
         assertEquals(0.01, context.crossAssetReturn1[2], 1e-9)
     }
+    @Test
+    fun crossAssetReturnsDoNotBridgeMissingCandleIntervals() {
+        val primary = (0 until 41).map { index ->
+            val price = 100.0 + index
+            Candle(
+                openTime = index * 300_000L,
+                open = price,
+                high = price + 1.0,
+                low = price - 1.0,
+                close = price + 0.5,
+                volume = 10.0,
+                closeTime = (index + 1) * 300_000L - 1L
+            )
+        }
+        val paired = primary.filterIndexed { index, _ -> index != 20 }
+
+        val context = MobileContextBuilder.build(
+            candles = primary,
+            asset = "BTC",
+            fundingRows = emptyList(),
+            openInterestRows = emptyList(),
+            newsRows = emptyList(),
+            otherAssetCandles = paired
+        )
+
+        assertEquals(0.0, context.crossAssetReturn1[22], 0.0)
+        assertEquals(0.0, context.crossAssetReturn12[22], 0.0)
+        assertEquals(0.0, context.crossAssetCorrelation20[22], 0.0)
+    }
+
 }
