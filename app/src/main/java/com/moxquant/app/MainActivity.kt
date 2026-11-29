@@ -134,11 +134,13 @@ private fun MoxApp() {
     LaunchedEffect(symbol, interval, horizon, page) {
         if (page == 2) {
             val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
+            val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
             mobileForecast = withContext(Dispatchers.Default) {
                 runCatching {
                     MobileQuantModel.predict(
                         localStore.loadAllCandles(symbol, interval), horizon, modelFile, asset,
-                        localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"), localStore.loadNews()
+                        localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"),
+                        localStore.loadNews(), localStore.loadAllCandles(otherSymbol, interval)
                     )
                 }.getOrNull()
             }
@@ -264,16 +266,19 @@ private fun MoxApp() {
                             try {
                                 val history = localStore.loadAllCandles(symbol, interval)
                                 val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
+                                val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+                                val otherHistory = localStore.loadAllCandles(otherSymbol, interval)
                                 val funding = localStore.loadFunding(symbol)
                                 val openInterest = localStore.loadOpenInterest(symbol, "5m")
                                 val archivedNews = localStore.loadNews()
                                 trainingMessage = "Training on " + history.size + " candles · funding " + funding.size +
-                                    " · OI " + openInterest.size + " · headlines " + archivedNews.size + ". Keep the app open."
+                                    " · OI " + openInterest.size + " · headlines " + archivedNews.size +
+                                    " · cross-asset candles " + otherHistory.size + ". Keep the app open."
                                 val result = withContext(Dispatchers.Default) {
-                                    MobileQuantModel.train(history, horizon, modelFile, asset, funding, openInterest, archivedNews)
+                                    MobileQuantModel.train(history, horizon, modelFile, asset, funding, openInterest, archivedNews, otherHistory)
                                 }
                                 mobileForecast = withContext(Dispatchers.Default) {
-                                    MobileQuantModel.predict(history, horizon, modelFile, asset, funding, openInterest, archivedNews)
+                                    MobileQuantModel.predict(history, horizon, modelFile, asset, funding, openInterest, archivedNews, otherHistory)
                                 }
                                 trainingMessage = "Model saved on this device · samples " + result.samples +
                                     " · holdout accuracy " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
@@ -296,11 +301,13 @@ private fun MoxApp() {
                             try {
                                 val history = localStore.loadAllCandles(symbol, interval)
                                 val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
+                                val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+                                val otherHistory = localStore.loadAllCandles(otherSymbol, interval)
                                 val result = withContext(Dispatchers.Default) {
                                     MobileQuantModel.backtest(
                                         history, horizon, modelFile, asset,
                                         localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"),
-                                        localStore.loadNews()
+                                        localStore.loadNews(), otherHistory
                                     )
                                 }
                                 mobileBacktest = result
