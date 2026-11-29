@@ -255,6 +255,7 @@ object MobileQuantModel {
         feeBps: Double = 5.0,
         slippageBps: Double = 2.0
     ): MobileBacktestResult? {
+        require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
@@ -330,6 +331,7 @@ object MobileQuantModel {
         newsRows: List<NewsHeadline> = emptyList(),
         otherAssetCandles: List<Candle> = emptyList()
     ): MobileForecast? {
+        require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         if (!modelFile.isFile || candles.size < 60 || otherAssetCandles.size < 700) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val ordered = candles.sortedBy { it.openTime }
