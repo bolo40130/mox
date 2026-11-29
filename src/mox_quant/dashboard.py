@@ -152,6 +152,15 @@ with right:
         consensus = regime.get("higher_timeframe_consensus", "UNAVAILABLE")
         coupling = regime.get("cross_asset_coupling", "UNAVAILABLE")
         st.caption("Higher-timeframe alignment: " + consensus + " · BTC/ETH coupling: " + coupling)
+        levels = regime.get("price_levels", {})
+        if levels:
+            support = levels.get("support")
+            resistance = levels.get("resistance")
+            st.caption(
+                "Prior swing levels (context only): support " +
+                (f"{support:,.4f}" if support is not None else "—") +
+                " · resistance " + (f"{resistance:,.4f}" if resistance is not None else "—")
+            )
         st.caption("Empirical holdout residual band — not a guaranteed prediction interval.")
         st.json(forecast["empirical_price_band"])
         st.caption(f"Forecast timestamp: {forecast['as_of']} · saved ID: {st.session_state.get('last_forecast_id')}")
