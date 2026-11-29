@@ -61,6 +61,57 @@ class MarketApi {
         )
     }
 
+    suspend fun fetchHistoricalCandles(
+        symbol: String,
+        interval: String,
+        days: Int,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): List<Candle> = withContext(Dispatchers.IO) {
+        require(days in 1..365) { "History range must be between 1 and 365 days" }
+        val intervalMillis = when (interval) {
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "1h" -> 3_600_000L
+            "4h" -> 14_400_000L
+            "1d" -> 86_400_000L
+            else -> throw IllegalArgumentException("Unsupported interval: " + interval)
+        }
+        val endTime = System.currentTimeMillis()
+        val startTime = endTime - days.toLong() * 86_400_000L
+        val estimated = (days.toLong() * 86_400_000L / intervalMillis).toInt()
+        val collected = ArrayList<Candle>(estimated)
+        var cursor = startTime
+        var pages = 0
+        while (cursor < endTime) {
+            val url = "/fapi/v1/klines?symbol=" + symbol + "&interval=" + interval +
+                "&startTime=" + cursor + "&limit=1500"
+            val array = JSONArray(get(url))
+            if (array.length() == 0) break
+            for (i in 0 until array.length()) {
+                val row = array.getJSONArray(i)
+                val candle = Candle(
+                    openTime = row.getLong(0),
+                    open = row.getString(1).toDouble(),
+                    high = row.getString(2).toDouble(),
+                    low = row.getString(3).toDouble(),
+                    close = row.getString(4).toDouble(),
+                    volume = row.getString(5).toDouble(),
+                    closeTime = row.getLong(6)
+                )
+                if (candle.closeTime < endTime) collected.add(candle)
+            }
+            val nextCursor = array.getJSONArray(array.length() - 1).getLong(6) + 1L
+            if (nextCursor <= cursor) break
+            cursor = nextCursor
+            pages += 1
+            onProgress?.invoke(minOf(collected.size, estimated), estimated)
+            if (array.length() < 1500) break
+            kotlinx.coroutines.delay(120)
+            if (pages > 400) throw IllegalStateException("History pagination safety limit reached")
+        }
+        collected.distinctBy { it.openTime }.sortedBy { it.openTime }
+    }
+
     suspend fun fetchCandles(symbol: String, interval: String, limit: Int = 240): List<Candle> =
         withContext(Dispatchers.IO) {
             val array = JSONArray(get("/fapi/v1/klines?symbol=$symbol&interval=$interval&limit=$limit"))
