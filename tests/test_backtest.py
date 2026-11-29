@@ -107,3 +107,16 @@ def test_funding_alignment_rejects_long_gaps_inside_holdout():
     })
     with pytest.raises(ValueError, match="settlement gap"):
         align_funding_events(opens, events)
+
+
+def test_funding_events_inside_daily_candles_are_not_dropped():
+    opens = pd.Series(pd.date_range("2025-01-01", periods=4, freq="D", tz="UTC"))
+    events = pd.DataFrame({
+        "fundingTime": pd.date_range("2025-01-01", periods=10, freq="8h", tz="UTC"),
+        "fundingRate": [0.0001] * 10,
+    })
+    aligned = align_funding_events(opens, events)
+    assert np.isclose(aligned.iloc[0], 0.0003)
+    assert np.isclose(aligned.iloc[1], 0.0003)
+    assert np.isclose(aligned.iloc[2], 0.0003)
+    assert np.isclose(aligned.iloc[3], 0.0001)
