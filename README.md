@@ -1,18 +1,23 @@
 # Mox Quant
 
-Online quantitative research and forecasting for BTCUSDT and ETHUSDT perpetual futures.
+Online quantitative research and forecasting for **BTCUSDT** and **ETHUSDT perpetual futures**. The first release is read-only: it does not place exchange orders or manage funds.
 
-## First release
-- Binance USDⓈ-M historical and current market data.
-- OHLCV, funding rate, mark price and open interest.
-- Causal technical features: returns, EMA, RSI, MACD, Bollinger Bands, ATR, volatility and volume.
-- Timestamped RSS news collection with transparent keyword sentiment baseline.
-- Directional probability models for configurable horizons.
-- Chronological holdout evaluation; no random shuffling.
-- Fee/slippage-aware backtesting is part of the next implementation milestone.
-- Provider adapters are designed for later gold and EUR instruments.
+## Capabilities
+
+- Binance USDⓈ-M perpetual market data: historical closed OHLCV candles, funding history, mark prices, current open interest, historical open-interest series and order-book snapshots.
+- Local persistence: Parquet for analytical datasets and SQLite (WAL mode) for candles, derivative observations, timestamped news and collection-run metadata.
+- Technical features: multi-period returns, EMA distance, RSI, MACD, Bollinger position/width, ATR, realized volatility, volume z-score, taker-buy ratio and time-of-week cycles.
+- Derivatives context: funding rates, mark-price basis, open-interest changes and rolling z-scores.
+- Cross-asset context: BTC/ETH returns, volatility, EMA state and rolling correlation.
+- News: configurable RSS collection, deduplication, source/publication timestamps, BTC/ETH relevance and transparent keyword sentiment baseline; rolling 1h/24h features expire naturally.
+- Model ensemble: gradient-boosted trees and random forests for directional probabilities and expected-return regression.
+- Forecast output: up/down probability, no-edge zone, expected return/price and a holdout-residual price band.
+- Validation: chronological holdout with a purge gap equal to the forecast horizon, majority baseline, directional edge precision/coverage, Brier score, AUC, regression MAE/RMSE.
+- Backtesting: next-bar execution, configurable threshold, taker fees, slippage, funding events, drawdown, Sharpe, profit factor and equity-curve persistence.
+- Data-quality checks: gaps, duplicates, invalid OHLC, nonpositive prices, negative volume and missing numeric values.
 
 ## Quick start
+
 Requires Python 3.11+.
 
     python -m venv .venv
@@ -20,19 +25,54 @@ Requires Python 3.11+.
     pip install -e ".[dev]"
     cp .env.example .env
     mox doctor
-    mox collect --symbol BTCUSDT --interval 5m --days 180
+
+Collect both markets, plus derivatives and recent news:
+
+    mox collect-all --interval 5m --days 180
+    mox derivatives --days 30
+    mox news
+    mox quality --symbol BTCUSDT --interval 5m
+    mox quality --symbol ETHUSDT --interval 5m
+
+Train and forecast:
+
     mox train --symbol BTCUSDT --interval 5m --horizon 12
     mox forecast --symbol BTCUSDT --interval 5m --horizon 12
+    mox backtest --symbol BTCUSDT --interval 5m --horizon 12
 
-For 5-minute candles, horizons 3, 12, 48 and 288 correspond to 15m, 1h, 4h and 24h.
+Repeat the train/forecast/backtest commands for ETHUSDT. The 5-minute horizons 3, 12, 48 and 288 correspond to 15m, 1h, 4h and 24h. A horizon is measured in bars, not minutes.
 
-## Safety and evaluation
-This is research software, not financial advice, not a promise of accuracy and not an execution bot. Never trust a forecast without out-of-sample validation. Future candles and future news must never enter past features. Include fees, slippage and funding in any strategy backtest. Probabilities are estimates, not certainties.
+## Configuration
 
-## Layout
-- src/mox_quant/providers: market and news providers
-- features.py: causal feature engineering
-- modeling.py: model training, chronological evaluation and inference
-- cli.py: command-line entry points
+See `.env.example`. Public market-data endpoints do not require API credentials. Keep secrets out of Git. Data is stored locally under `data/`; model artifacts and holdout predictions are stored under `models/`.
 
-Secrets belong in local environment variables, never in Git. Market data is stored locally under data/.
+## Important model caveats
+
+- The RSS sentiment scorer is a transparent keyword baseline, not a finance-trained language model. It is not yet a full article-level semantic news model.
+- The model probabilities are explicitly marked **uncalibrated**. A 70% model score must not be interpreted as a proven 70% win probability.
+- The empirical price band is derived from holdout residual quantiles; it is not a guaranteed or formally calibrated prediction interval.
+- The current validation is a purged chronological holdout, not yet a full multi-regime walk-forward study. Compare against the majority-direction and median-return baselines.
+- The backtest is a research simulation. It does not model every exchange-specific fill, liquidation, margin, funding settlement or market-impact detail. Results are not live performance.
+- Open-interest history availability and retention are limited by the exchange endpoint. Collection coverage is reported by the stored time series; do not assume all requested dates are available.
+- News features are only as historically complete as the locally archived RSS records. Running the collector over time improves the archive; old news history is not fabricated.
+
+## Data integrity and safety
+
+This is research software, not financial advice, not a promise of accuracy and not an execution bot. Never trust a forecast without out-of-sample validation. Only closed candles are ingested. Derivative and news joins are backward-looking and must not expose future observations to historical rows. Do not connect trading keys or enable automatic order placement in this project.
+
+## Architecture
+
+- `providers/`: Binance and RSS adapters
+- `features.py`: causal technical indicators and targets
+- `derivatives.py`, `news_features.py`, `cross_asset.py`: timestamp-safe context joins
+- `storage.py`: SQLite persistence
+- `data_quality.py`: source integrity checks
+- `modeling.py`: classifiers, regressors, holdout evaluation and inference
+- `backtest.py`: cost-aware research simulation
+- `cli.py`: command-line workflow
+
+## Extension path
+
+Gold and EUR/USD can be added later through separate data-provider adapters. Their trading hours, contract specifications, funding mechanics and price conventions differ, so they should not be mixed into crypto futures training data.
+
+No API secrets are needed for the initial read-only Binance data workflow.
