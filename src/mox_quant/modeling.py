@@ -18,6 +18,7 @@ from sklearn.metrics import (
 )
 
 from mox_quant.features import add_direction_target, build_features
+from mox_quant.validation import evaluate_walk_forward
 
 EXCLUDED = {
     "open_time", "close_time", "ignore", "future_return", "target", "open", "high",
@@ -56,6 +57,7 @@ def train_model(
     split = int(len(data) * train_fraction)
     train_end = split - horizon_bars
     train_pool, test = data.iloc[:train_end], data.iloc[split:]
+    walk_forward_metrics = evaluate_walk_forward(train_pool, columns, horizon_bars)
     calibration_split = int(len(train_pool) * 0.8)
     core_end = calibration_split - horizon_bars
     train, calibration = train_pool.iloc[:core_end], train_pool.iloc[calibration_split:]
@@ -115,7 +117,9 @@ def train_model(
     regression_baseline_mae = float(mean_absolute_error(
         actual_returns, np.full(len(actual_returns), train.future_return.median())
     ))
-    model_beats_baseline = accuracy_score(y, predictions) > baseline_accuracy and auc is not None and auc > 0.5
+    model_beats_baseline = (
+        accuracy_score(y, predictions) > baseline_accuracy and auc is not None and auc > 0.5
+    )
     metrics = {
         "samples_total": int(len(data)),
         "samples_train": int(len(train)),
@@ -142,9 +146,10 @@ def train_model(
         "test_end": test.open_time.iloc[-1].isoformat(),
         "probability_mean": float(probabilities.mean()),
         "probability_std": float(probabilities.std()),
-        "validation_method": "chronological_holdout_with_calibration_and_horizon_purges",
+        "validation_method": "purged_expanding_walk_forward_plus_chronological_calibration_and_holdout",
         "probabilities_calibrated": calibrator is not None,
         "return_band_method": "holdout_residual_10th_90th_percentiles",
+        **walk_forward_metrics,
     }
     artifact = {
         "schema_version": 4,
