@@ -68,6 +68,38 @@ class PaperRiskRulesTest {
         assertEquals(15.0, result.maintenanceAmount, 0.001)
     }
 
+    @Test fun longLiquidationEstimateIsBelowEntryWhenMarginExceedsMaintenance() {
+        val result = PaperRiskRules.estimate(
+            equity = 10_000.0,
+            entryPrice = 50_000.0,
+            side = 1,
+            config = PaperRiskConfig(
+                positionFraction = 0.20,
+                leverage = 10.0,
+                maintenanceMarginRate = 0.004,
+                openFeeRate = 0.0007
+            )
+        )
+        assertNotNull(result.estimatedLiquidationPrice)
+        org.junit.Assert.assertEquals(true, result.estimatedLiquidationPrice!! < 50_000.0)
+    }
+
+    @Test fun shortLiquidationEstimateIsAboveEntryWhenMarginExceedsMaintenance() {
+        val result = PaperRiskRules.estimate(
+            equity = 10_000.0,
+            entryPrice = 50_000.0,
+            side = -1,
+            config = PaperRiskConfig(
+                positionFraction = 0.20,
+                leverage = 10.0,
+                maintenanceMarginRate = 0.004,
+                openFeeRate = 0.0007
+            )
+        )
+        assertNotNull(result.estimatedLiquidationPrice)
+        org.junit.Assert.assertEquals(true, result.estimatedLiquidationPrice!! > 50_000.0)
+    }
+
     @Test fun rejectsNotionalAboveLastConfiguredBracket() {
         val config = PaperRiskConfig(
             positionFraction = 1.0,
