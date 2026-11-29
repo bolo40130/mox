@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pandas as pd
+
+
+class MarketStore:
+    """Small local SQLite store for immutable source records and collection metadata."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self):
+        connection = sqlite3.connect(self.path, timeout=30)
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA foreign_keys=ON")
+        return connection
+
+    def _initialize(self):
+        with self._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS candles (
+                    symbol TEXT NOT NULL, interval TEXT NOT NULL, open_time TEXT NOT NULL,
+                    payload TEXT NOT NULL, PRIMARY KEY(symbol, interval, open_time)
+                );
+                CREATE TABLE IF NOT EXISTS funding (
+                    symbol TEXT NOT NULL, funding_time TEXT NOT NULL, rate REAL NOT NULL,
+                    mark_price REAL, PRIMARY KEY(symbol, funding_time)
+                );
+                CREATE TABLE IF NOT EXISTS news (
+                    id TEXT PRIMARY KEY, source_feed TEXT NOT NULL, published_at TEXT,
+                    fetched_at TEXT NOT NULL, title TEXT NOT NULL, url TEXT,
+                    assets_json TEXT NOT NULL, sentiment_score REAL NOT NULL,
+                    sentiment_method TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS collection_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, dataset TEXT NOT NULL,
+                    started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+                    rows_written INTEGER NOT NULL, status TEXT NOT NULL, details TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_news_published ON news(published_at);
+                CREATE INDEX IF NOT EXISTS idx_candles_time ON candles(symbol, interval, open_time);
+            """)
+
+    def upsert_candles(self, symbol: str, interval: str, frame: pd.DataFrame) -> int:
+        if frame.empty:
+            return 0
+        records = []
+        for row in frame.to_dict(orient="records"):
+            stamp = pd.Timestamp(row["open_time"]).isoformat()
+            payload = {k: (v.isoformat() if isinstance(v, pd.Timestamp) else
+                           None if pd.isna(v) else v.item() if hasattr(v, "item") else v)
+                       for k, v in row.items()}
+            records.append((symbol, interval, stamp, json.dumps(payload, allow_nan=False)))
+        with self._connect() as db:
+            db.executemany(
+                "INSERT INTO candles(symbol, interval, open_time, payload) VALUES(?,?,?,?) "
+                "ON CONFLICT(symbol, interval, open_time) DO UPDATE SET payload=excluded.payload",
+                records,
+            )
+        return len(records)
+
+    def load_candles(self, symbol: str, interval: str) -> pd.DataFrame:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT payload FROM candles WHERE symbol=? AND interval=? ORDER BY open_time",
+                (symbol, interval),
+            ).fetchall()
+        if not rows:
+            return pd.DataFrame()
+        frame = pd.DataFrame([json.loads(row[0]) for row in rows])
+        for column in ("open_time", "close_time"):
+            if column in frame:
+                frame[column] = pd.to_datetime(frame[column], utc=True)
+        return frame
+
+    def upsert_news(self, items: list[dict]) -> int:
+        from datetime import datetime, timezone
+        fetched = datetime.now(timezone.utc).isoformat()
+        rows = [(
+            item["id"], item["source_feed"], item.get("published_at"), fetched,
+            item["title"], item.get("url"), json.dumps(item.get("assets", [])),
+            float(item.get("sentiment_score", 0)), item.get("sentiment_method", "unknown"),
+        ) for item in items]
+        with self._connect() as db:
+            db.executemany(
+                "INSERT OR IGNORE INTO news VALUES(?,?,?,?,?,?,?,?,?)", rows
+            )
+        return len(rows)
+
+    def load_news(self, since: str | None = None) -> pd.DataFrame:
+        query, params = "SELECT * FROM news", ()
+        if since:
+            query += " WHERE published_at >= ?"
+            params = (since,)
+        query += " ORDER BY published_at DESC"
+        with self._connect() as db:
+            return pd.read_sql_query(query, db, params=params)
+
+    def record_run(self, dataset: str, started_at: str, finished_at: str,
+                   rows_written: int, status: str, details: str = "") -> None:
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO collection_runs(dataset,started_at,finished_at,rows_written,status,details) "
+                "VALUES(?,?,?,?,?,?)",
+                (dataset, started_at, finished_at, rows_written, status, details),
+            )
