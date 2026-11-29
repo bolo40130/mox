@@ -211,13 +211,14 @@ object MobileQuantModel {
         fundingRows: List<FundingObservation> = emptyList(),
         openInterestRows: List<OpenInterestObservation> = emptyList(),
         newsRows: List<NewsHeadline> = emptyList(),
+        otherAssetCandles: List<Candle> = emptyList(),
         feeBps: Double = 5.0,
         slippageBps: Double = 2.0
     ): MobileBacktestResult? {
         if (!modelFile.isFile || candles.size < 700) return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
-        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows)
+        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
         if (samples.size < 500) return null
         val trainEnd = (samples.size * .70).toInt().coerceIn(250, samples.size - 100)
@@ -291,7 +292,7 @@ object MobileQuantModel {
         if (!modelFile.isFile || candles.size < 60) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val ordered = candles.sortedBy { it.openTime }
-        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows)
+        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val xRaw = featureAt(ordered, ordered.size - 1, prepare(ordered, context)) ?: return null
         val x = normalize(xRaw, model.means, model.scales)
         val probability = sigmoid(dot(model.directionWeights, x) + model.directionBias)
