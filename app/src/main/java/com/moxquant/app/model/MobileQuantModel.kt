@@ -222,20 +222,36 @@ object MobileQuantModel {
         val calibrationA = calibration.first
         val calibrationB = calibration.second
         var validationCorrect = 0
+        var validationTruePositive = 0
+        var validationTrueNegative = 0
         var validationBrierSum = 0.0
         validationRows.forEach { row ->
             val x = normalize(row.x, means, scales)
             val rawLogit = dot(directionWeights, x) + directionBias
             val probability = sigmoid(calibrationA * rawLogit + calibrationB)
-            if ((probability >= .5) == (row.direction > .5)) validationCorrect++
+            val predictedUp = probability >= .5
+            val actualUp = row.direction > .5
+            if (predictedUp == actualUp) validationCorrect++
+            if (predictedUp && actualUp) validationTruePositive++
+            if (!predictedUp && !actualUp) validationTrueNegative++
             validationBrierSum += (probability - row.direction) * (probability - row.direction)
         }
         val validationAccuracy = validationCorrect.toDouble() / validationRows.size
         val validationBrier = validationBrierSum / validationRows.size
         val validationPositive = validationRows.count { it.direction > .5 }.toDouble() / validationRows.size
-        val validationBaseline = max(validationPositive, 1.0 - validationPositive)
-        val edgeApproved = validationAccuracy > validationBaseline + 0.005 && validationBrier < 0.25
+        val validationNegative = 1.0 - validationPositive
+        val validationBaseline = max(validationPositive, validationNegative)
+        val validationBrierBaseline = validationPositive * validationNegative
+        val validationBalancedAccuracy = if (validationPositive > 0.0 && validationNegative > 0.0) {
+            (validationTruePositive / (validationPositive * validationRows.size) +
+                validationTrueNegative / (validationNegative * validationRows.size)) / 2.0
+        } else 0.0
+        val validationEdgeApproved = validationAccuracy > validationBaseline + 0.005 &&
+            validationBalancedAccuracy > 0.5 &&
+            validationBrier < validationBrierBaseline
         var correct = 0
+        var truePositive = 0
+        var trueNegative = 0
         var brier = 0.0
         var absoluteError = 0.0
         val residuals = ArrayList<Double>(holdoutRows.size)
@@ -243,8 +259,12 @@ object MobileQuantModel {
             val x = normalize(row.x, means, scales)
             val rawLogit = dot(directionWeights, x) + directionBias
             val probability = sigmoid(calibrationA * rawLogit + calibrationB)
+            val predictedUp = probability >= .5
+            val actualUp = row.direction > .5
             val predictedReturn = (dot(returnWeights, x) + returnBias) * returnScale + returnMean
-            if ((probability >= .5) == (row.direction > .5)) correct++
+            if (predictedUp == actualUp) correct++
+            if (predictedUp && actualUp) truePositive++
+            if (!predictedUp && !actualUp) trueNegative++
             brier += (probability - row.direction) * (probability - row.direction)
             absoluteError += abs(predictedReturn - row.futureReturn)
             residuals.add(row.futureReturn - predictedReturn)
@@ -253,7 +273,17 @@ object MobileQuantModel {
         val brierScore = brier / holdoutRows.size
         val returnMae = absoluteError / holdoutRows.size
         val holdoutPositive = holdoutRows.count { it.direction > .5 }.toDouble() / holdoutRows.size
-        val baseline = max(holdoutPositive, 1.0 - holdoutPositive)
+        val holdoutNegative = 1.0 - holdoutPositive
+        val baseline = max(holdoutPositive, holdoutNegative)
+        val holdoutBrierBaseline = holdoutPositive * holdoutNegative
+        val holdoutBalancedAccuracy = if (holdoutPositive > 0.0 && holdoutNegative > 0.0) {
+            (truePositive / (holdoutPositive * holdoutRows.size) +
+                trueNegative / (holdoutNegative * holdoutRows.size)) / 2.0
+        } else 0.0
+        val holdoutEdgeApproved = accuracy > baseline &&
+            holdoutBalancedAccuracy > 0.5 &&
+            brierScore < holdoutBrierBaseline
+        val edgeApproved = validationEdgeApproved && holdoutEdgeApproved
         residuals.sort()
         val model = ModelData(
             means, scales, directionWeights, directionBias, calibrationA, calibrationB, returnWeights, returnBias,
