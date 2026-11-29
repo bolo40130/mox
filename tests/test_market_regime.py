@@ -84,3 +84,9 @@ def test_context_gate_keeps_aligned_signal_without_risk_flags():
     assert result["signal"] == "UP"
     assert result["approved"] is True
     assert result["reasons"] == []
+
+
+def test_context_gate_suppresses_signal_when_regime_is_unavailable():
+    result = apply_market_context_gate("DOWN", {"available": False, "risk_level": "UNKNOWN"})
+    assert result["signal"] == "NO_EDGE"
+    assert result["reasons"] == ["market_regime_unavailable"]
