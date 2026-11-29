@@ -79,6 +79,18 @@ interface MarketDao {
 
     @Query("SELECT * FROM open_interest_observations WHERE symbol = :symbol AND period = :period ORDER BY timestamp ASC")
     suspend fun openInterest(symbol: String, period: String): List<OpenInterestEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putForecast(record: ForecastEntity)
+
+    @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval ORDER BY sourceOpenTime DESC LIMIT 200")
+    suspend fun recentForecasts(symbol: String, interval: String): List<ForecastEntity>
+
+    @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval AND evaluatedAt IS NULL")
+    suspend fun pendingForecasts(symbol: String, interval: String): List<ForecastEntity>
+
+    @Query("UPDATE forecast_records SET actualReturn = :actualReturn, actualDirection = :actualDirection, evaluatedAt = :evaluatedAt WHERE id = :id AND evaluatedAt IS NULL")
+    suspend fun evaluateForecast(id: String, actualReturn: Double, actualDirection: Int, evaluatedAt: Long)
 }
 
 @Entity(tableName = "news_items")
@@ -109,7 +121,26 @@ data class OpenInterestEntity(
     val openInterestValue: Double
 )
 
-@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class], version = 3, exportSchema = false)
+@Entity(tableName = "forecast_records")
+data class ForecastEntity(
+    @PrimaryKey val id: String,
+    val symbol: String,
+    val interval: String,
+    val horizon: Int,
+    val sourceOpenTime: Long,
+    val sourcePrice: Double,
+    val probabilityUp: Double,
+    val expectedReturn: Double,
+    val expectedPrice: Double,
+    val lowerPrice: Double,
+    val upperPrice: Double,
+    val signal: String,
+    val actualReturn: Double?,
+    val actualDirection: Int?,
+    val evaluatedAt: Long?
+)
+
+@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class], version = 4, exportSchema = false)
 abstract class MoxDatabase : RoomDatabase() {
     abstract fun marketDao(): MarketDao
 
@@ -140,6 +171,17 @@ abstract class MoxDatabase : RoomDatabase() {
                 )""")
             }
         }
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""CREATE TABLE IF NOT EXISTS forecast_records (
+                    id TEXT NOT NULL PRIMARY KEY, symbol TEXT NOT NULL, interval TEXT NOT NULL,
+                    horizon INTEGER NOT NULL, sourceOpenTime INTEGER NOT NULL, sourcePrice REAL NOT NULL,
+                    probabilityUp REAL NOT NULL, expectedReturn REAL NOT NULL, expectedPrice REAL NOT NULL,
+                    lowerPrice REAL NOT NULL, upperPrice REAL NOT NULL, signal TEXT NOT NULL,
+                    actualReturn REAL, actualDirection INTEGER, evaluatedAt INTEGER
+                )""")
+            }
+        }
         @Volatile private var INSTANCE: MoxDatabase? = null
 
         fun get(context: Context): MoxDatabase = INSTANCE ?: synchronized(this) {
@@ -147,7 +189,7 @@ abstract class MoxDatabase : RoomDatabase() {
                 context.applicationContext,
                 MoxDatabase::class.java,
                 "mox-market.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
         }
     }
 }
@@ -216,4 +258,44 @@ class LocalMarketStore(context: Context) {
         dao.openInterest(symbol, period).map {
             OpenInterestObservation(it.timestamp, it.openInterest, it.openInterestValue)
         }
+
+    suspend fun saveForecast(record: ForecastRecord) {
+        dao.putForecast(ForecastEntity(
+            record.id, record.symbol, record.interval, record.horizon, record.sourceOpenTime,
+            record.sourcePrice, record.probabilityUp, record.expectedReturn, record.expectedPrice,
+            record.lowerPrice, record.upperPrice, record.signal, record.actualReturn,
+            record.actualDirection, record.evaluatedAt
+        ))
+    }
+
+    suspend fun loadForecasts(symbol: String, interval: String): List<ForecastRecord> =
+        dao.recentForecasts(symbol, interval).map {
+            ForecastRecord(it.id, it.symbol, it.interval, it.horizon, it.sourceOpenTime,
+                it.sourcePrice, it.probabilityUp, it.expectedReturn, it.expectedPrice,
+                it.lowerPrice, it.upperPrice, it.signal, it.actualReturn, it.actualDirection, it.evaluatedAt)
+        }
+
+    suspend fun evaluatePendingForecasts(symbol: String, interval: String): Int {
+        val intervalMillis = when (interval) {
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "1h" -> 3_600_000L
+            "4h" -> 14_400_000L
+            "1d" -> 86_400_000L
+            else -> return 0
+        }
+        val candles = dao.allCandles(symbol, interval).associateBy { it.openTime }
+        val pending = dao.pendingForecasts(symbol, interval)
+        var evaluated = 0
+        pending.forEach { record ->
+            val targetTime = record.sourceOpenTime + intervalMillis * record.horizon
+            val target = candles[targetTime] ?: return@forEach
+            if (record.sourcePrice <= 0) return@forEach
+            val actualReturn = target.close / record.sourcePrice - 1.0
+            dao.evaluateForecast(record.id, actualReturn, if (actualReturn > 0) 1 else 0, System.currentTimeMillis())
+            evaluated++
+        }
+        return evaluated
+    }
 }
+
