@@ -406,6 +406,7 @@ class PaperTradingLedger:
         normalized = []
         for event in events:
             stamp = pd.Timestamp(event["fundingTime"])
+            stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
             rate = float(event["fundingRate"])
             raw_mark = event.get("markPrice")
             event_mark = None if raw_mark is None or pd.isna(raw_mark) or raw_mark == "" else float(raw_mark)
@@ -413,7 +414,7 @@ class PaperTradingLedger:
                 raise ValueError("Funding events require valid timestamps and finite rates.")
             if event_mark is not None and (not math.isfinite(event_mark) or event_mark <= 0):
                 raise ValueError("Funding event mark prices must be positive and finite.")
-            normalized.append((stamp.tz_convert("UTC").isoformat(), rate, event_mark))
+            normalized.append((stamp.isoformat(), rate, event_mark))
         normalized.sort(key=lambda item: item[0])
         total_payment = 0.0
         with self._connect() as db:
