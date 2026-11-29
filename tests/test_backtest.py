@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from mox_quant.backtest import simulate_directional_strategy
 
@@ -14,8 +15,13 @@ def test_backtest_executes_one_bar_after_signal_and_accounts_for_costs():
 
 def test_backtest_rejects_mismatched_input_lengths():
     frame = pd.DataFrame({"close": [100.0, 101.0]})
-    try:
+    with pytest.raises(ValueError):
         simulate_directional_strategy(frame, pd.Series([0.7]))
-    except ValueError:
-        return
-    raise AssertionError("Expected ValueError")
+
+
+def test_backtest_uses_interval_specific_annualization():
+    frame = pd.DataFrame({"close": [100.0, 101.0, 100.5, 102.0]})
+    probs = pd.Series([0.8, 0.8, 0.8, 0.8])
+    five_min = simulate_directional_strategy(frame, probs, fee_bps=0, slippage_bps=0, interval="5m")
+    hourly = simulate_directional_strategy(frame, probs, fee_bps=0, slippage_bps=0, interval="1h")
+    assert five_min["annualized_volatility"] > hourly["annualized_volatility"]
