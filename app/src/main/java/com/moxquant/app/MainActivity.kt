@@ -141,6 +141,7 @@ private fun MoxApp() {
     }
     LaunchedEffect(symbol, interval, horizon, page) {
         if (page == 2) {
+            mobileForecast = null
             val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
             val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
             mobileForecast = withContext(Dispatchers.Default) {
