@@ -74,6 +74,7 @@ private fun MoxApp() {
     var interval by remember { mutableStateOf("1h") }
     var page by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf(MarketScreenState()) }
+    var historySyncMessage by remember { mutableStateOf<String?>(null) }
 
     suspend fun refreshMarket() {
         state = state.copy(isLoading = state.candles.isEmpty(), isRefreshing = true, error = null)
@@ -172,7 +173,18 @@ private fun MoxApp() {
                     { scope.launch { refreshMarket() } }, Modifier.padding(padding))
                 1 -> ForecastPage(Modifier.padding(padding))
                 2 -> HistoryPage(Modifier.padding(padding))
-                else -> SettingsPage(Modifier.padding(padding))
+                else -> SettingsPage(
+                    modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
+                    syncMessage = historySyncMessage,
+                    onSyncHistory = {
+                        historySyncMessage = "Downloading 180 days of " + symbol + " " + interval + " history..."
+                        scope.launch {
+                            runCatching { repository.syncHistory(symbol, interval, 180) }
+                                .onSuccess { historySyncMessage = "Local history ready: " + it.size + " recent candles cached. Full history is stored on device." }
+                                .onFailure { historySyncMessage = "History sync failed: " + (it.message ?: "network error") }
+                        }
+                    }
+                )
             }
         }
     }
@@ -386,6 +398,20 @@ private fun SettingsPage(modifier: Modifier = Modifier) {
         SettingRow("Background refresh", "Network constrained · every 15 minutes")
         SettingRow("Permissions", "Internet only · no exchange API key")
         SettingRow("Trading", "Disabled · read-only research")
+        Spacer(Modifier.height(16.dp))
+        Text("HISTORICAL DATA", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text("Download 180 days of " + symbol + " · " + interval + " candles for local analysis and future model training.",
+            color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = onSyncHistory, modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
+            Text("SYNC 180 DAYS HISTORY", fontWeight = FontWeight.Bold)
+        }
+        if (syncMessage != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(syncMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        }
         Spacer(Modifier.height(12.dp))
         Text("Local market data stays on this device. The app does not request trading credentials or place orders.",
             color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
