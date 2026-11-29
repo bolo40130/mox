@@ -14,6 +14,9 @@ import java.util.concurrent.TimeUnit
 data class MarketStreamUpdate(
     val lastPrice: Double? = null,
     val priceChangePercent: Double? = null,
+    val highPrice: Double? = null,
+    val lowPrice: Double? = null,
+    val quoteVolume: Double? = null,
     val markPrice: Double? = null,
     val indexPrice: Double? = null,
     val fundingRate: Double? = null,
@@ -64,7 +67,10 @@ class MarketStreamClient {
                     when (data.optString("e")) {
                         "24hrTicker" -> MarketStreamUpdate(
                             lastPrice = data.optString("c").toDoubleOrNull(),
-                            priceChangePercent = data.optString("P").toDoubleOrNull()
+                            priceChangePercent = data.optString("P").toDoubleOrNull(),
+                            highPrice = data.optString("h").toDoubleOrNull(),
+                            lowPrice = data.optString("l").toDoubleOrNull(),
+                            quoteVolume = data.optString("q").toDoubleOrNull()
                         )
                         "markPriceUpdate" -> MarketStreamUpdate(
                             markPrice = data.optString("p").toDoubleOrNull(),
