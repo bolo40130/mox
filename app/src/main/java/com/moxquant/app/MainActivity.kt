@@ -119,7 +119,7 @@ private fun MoxApp() {
     LaunchedEffect(page) {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
     }
-    LaunchedEffect(symbol, interval, horizon) {
+    LaunchedEffect(symbol, interval, horizon, page) {
         val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
         mobileForecast = withContext(Dispatchers.Default) {
             runCatching {
@@ -606,7 +606,8 @@ private fun ForecastPage(
                     Text("Empirical residual range: $" + formatPrice(forecast.lowerPrice) + " – $" +
                         formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
                     Text("Majority baseline " + String.format(Locale.US, "%.1f%%", forecast.majorityBaseline * 100) +
-                        " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore),
+                        " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
+                        " · Return MAE " + String.format(Locale.US, "%.3f%%", forecast.returnMae * 100),
                         color = TextMuted, fontSize = 9.sp)
                 }
             }
