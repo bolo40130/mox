@@ -41,7 +41,7 @@ def classify_market_regime(frame: pd.DataFrame, volatility_window: int = 96) -> 
     else:
         regime = "RANGE"
 
-    return {
+    report = {
         "available": True,
         "regime": regime,
         "risk_level": "HIGH" if high_volatility else ("ELEVATED" if adx >= 25 else "NORMAL"),
@@ -58,3 +58,37 @@ def classify_market_regime(frame: pd.DataFrame, volatility_window: int = 96) -> 
         ),
         "method": "ADX(14), EMA(21) direction, DI direction and trailing ATR median",
     }
+
+    timeframe_signals = {}
+    for column in features.columns:
+        if column.startswith("tf_") and column.endswith("_ema_gap_21"):
+            value = row.get(column)
+            if pd.notna(value) and np.isfinite(float(value)):
+                timeframe = column[len("tf_"):-len("_ema_gap_21")]
+                timeframe_signals[timeframe] = "UP" if float(value) > 0 else ("DOWN" if float(value) < 0 else "FLAT")
+    if timeframe_signals:
+        directions = list(timeframe_signals.values())
+        report["higher_timeframe_signals"] = timeframe_signals
+        report["higher_timeframe_consensus"] = (
+            "UP" if all(value == "UP" for value in directions) else
+            "DOWN" if all(value == "DOWN" for value in directions) else
+            "MIXED"
+        )
+        report["higher_timeframes_aligned"] = len(set(directions)) == 1
+
+    correlation_columns = [
+        name for name in features.columns
+        if name.endswith("_rolling_corr_48") or name.endswith("_rolling_corr_20")
+    ]
+    correlations = {
+        name: float(row[name]) for name in correlation_columns
+        if pd.notna(row[name]) and np.isfinite(float(row[name]))
+    }
+    if correlations:
+        report["cross_asset_correlations"] = correlations
+        maximum_correlation = max(abs(value) for value in correlations.values())
+        report["cross_asset_coupling"] = (
+            "HIGH" if maximum_correlation >= 0.80 else
+            "MODERATE" if maximum_correlation >= 0.50 else "LOW"
+        )
+    return report
