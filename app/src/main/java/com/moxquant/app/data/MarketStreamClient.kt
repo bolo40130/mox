@@ -9,6 +9,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
 import java.util.concurrent.TimeUnit
 
 data class MarketStreamUpdate(
@@ -39,6 +41,10 @@ class MarketStreamClient {
 
     private val reconnect = Runnable { openSocket() }
 
+    private fun finite(value: String): Double? = value.toDoubleOrNull()?.takeIf { it.isFinite() }
+    private fun positive(value: String): Double? = finite(value)?.takeIf { it > 0.0 }
+    private fun nonNegative(value: String): Double? = finite(value)?.takeIf { it >= 0.0 }
+
     fun connect(symbol: String, interval: String, onUpdate: (MarketStreamUpdate) -> Unit) {
         close()
         currentSymbol = symbol.lowercase(Locale.US)
@@ -67,28 +73,30 @@ class MarketStreamClient {
                     val data = root.optJSONObject("data") ?: root
                     when (data.optString("e")) {
                         "24hrTicker" -> MarketStreamUpdate(
-                            lastPrice = data.optString("c").toDoubleOrNull(),
-                            priceChangePercent = data.optString("P").toDoubleOrNull(),
-                            highPrice = data.optString("h").toDoubleOrNull(),
-                            lowPrice = data.optString("l").toDoubleOrNull(),
-                            quoteVolume = data.optString("q").toDoubleOrNull()
+                            lastPrice = positive(data.optString("c")),
+                            priceChangePercent = finite(data.optString("P")),
+                            highPrice = positive(data.optString("h")),
+                            lowPrice = positive(data.optString("l")),
+                            quoteVolume = nonNegative(data.optString("q"))
                         )
                         "markPriceUpdate" -> MarketStreamUpdate(
-                            markPrice = data.optString("p").toDoubleOrNull(),
-                            indexPrice = data.optString("i").toDoubleOrNull(),
-                            fundingRate = data.optString("r").toDoubleOrNull()
+                            markPrice = positive(data.optString("p")),
+                            indexPrice = positive(data.optString("i")),
+                            fundingRate = finite(data.optString("r"))
                         )
                         "kline" -> data.optJSONObject("k")?.let { kline ->
-                            MarketStreamUpdate(
-                                candle = Candle(
-                                    kline.optLong("t"),
-                                    kline.optString("o").toDoubleOrNull() ?: 0.0,
-                                    kline.optString("h").toDoubleOrNull() ?: 0.0,
-                                    kline.optString("l").toDoubleOrNull() ?: 0.0,
-                                    kline.optString("c").toDoubleOrNull() ?: 0.0,
-                                    kline.optString("v").toDoubleOrNull() ?: 0.0,
-                                    kline.optLong("T")
-                                ),
+                            val openTime = kline.optLong("t")
+                            val closeTime = kline.optLong("T")
+                            val open = positive(kline.optString("o"))
+                            val high = positive(kline.optString("h"))
+                            val low = positive(kline.optString("l"))
+                            val close = positive(kline.optString("c"))
+                            val volume = nonNegative(kline.optString("v"))
+                            if (open == null || high == null || low == null || close == null ||
+                                volume == null || openTime < 0L || closeTime < openTime ||
+                                high < maxOf(open, close, low) || low > minOf(open, close, high)
+                            ) null else MarketStreamUpdate(
+                                candle = Candle(openTime, open, high, low, close, volume, closeTime),
                                 candleClosed = kline.optBoolean("x")
                             )
                         }
