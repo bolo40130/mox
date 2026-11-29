@@ -299,12 +299,12 @@ class PaperTradingLedger:
                 )
                 new_unrealized = new_qty * (price - new_entry) if new_qty else 0.0
                 equity = new_cash + unrealized + new_unrealized
-                if equity <= 0 or abs(new_qty * price) > equity * max_symbol_fraction * leverage:
+                if equity <= 0 or abs(new_qty * price) > equity * max_symbol_fraction * leverage + 1e-8:
                     raise ValueError("Order exceeds the paper account's per-symbol risk limit.")
-                if gross > equity * max_gross_leverage:
+                if gross > equity * max_gross_leverage + 1e-8:
                     raise ValueError("Order exceeds the paper account's gross exposure limit.")
                 margin = abs(new_qty * price) / leverage
-                if margin > equity:
+                if margin > equity + 1e-8:
                     raise ValueError("Insufficient paper margin for this perpetual order.")
             else:
                 stock_value = sum(
