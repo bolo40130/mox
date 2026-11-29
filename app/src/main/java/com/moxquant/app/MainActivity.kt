@@ -741,6 +741,25 @@ private fun PaperTradingPage(
                             Text(position.symbol, color = TextMain, fontWeight = FontWeight.SemiBold)
                             Text("均价 " + formatPrice(position.averageEntry) + " · " + position.leverage + "x",
                                 color = TextMuted, fontSize = 10.sp)
+                            val liquidationEstimate = runCatching {
+                                val positionNotional = abs(position.quantity * position.averageEntry)
+                                PaperRiskRules.estimate(
+                                    equity = positionNotional / position.leverage,
+                                    entryPrice = position.averageEntry,
+                                    side = if (position.quantity > 0.0) 1 else -1,
+                                    config = PaperRiskConfig(
+                                        positionFraction = 1.0,
+                                        leverage = position.leverage,
+                                        feesEnabled = settings.feesEnabled,
+                                        openFeeRate = settings.openFeeRate,
+                                        closeFeeRate = settings.closeFeeRate
+                                    )
+                                ).estimatedLiquidationPrice
+                            }.getOrNull()
+                            if (liquidationEstimate != null) {
+                                Text("模型估算强平价 " + formatPrice(liquidationEstimate),
+                                    color = Down, fontSize = 9.sp)
+                            }
                         }
                         Text(
                             (if (position.quantity > 0) "多 " else "空 ") + String.format(Locale.US, "%.5f", abs(position.quantity)),
