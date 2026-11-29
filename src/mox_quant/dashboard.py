@@ -285,6 +285,8 @@ else:
                 latest_enriched, symbol, interval, horizon, settings.model_dir
             )
             mark = float(latest_frame.iloc[-1].close)
+            funding_events = store.load_funding(symbol).to_dict(orient="records")
+            paper.apply_funding("default", symbol, funding_events, mark_price=mark)
             paper_decision = apply_model_forecast(
                 paper, account_id="default", symbol=symbol, market="perpetual",
                 forecast=latest_forecast, price=mark,
