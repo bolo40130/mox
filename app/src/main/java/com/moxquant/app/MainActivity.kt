@@ -860,11 +860,11 @@ private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
             val time = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
                 .format(java.util.Date(selected.openTime))
             Text(
-                "\${time}  开 \${formatPrice(selected.open)}  高 \${formatPrice(selected.high)}  低 \${formatPrice(selected.low)}  收 \${formatPrice(selected.close)}",
+                time + "  开 " + formatPrice(selected.open) + "  高 " + formatPrice(selected.high) + "  低 " + formatPrice(selected.low) + "  收 " + formatPrice(selected.close),
                 color = TextMain, fontSize = 9.sp, maxLines = 2,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp)
             )
-            Text("成交量 \${NumberFormat.getNumberInstance(Locale.US).format(selected.volume)} · 点击图表切换K线",
+            Text("成交量 " + NumberFormat.getNumberInstance(Locale.US).format(selected.volume) + " · 点击图表切换K线",
                 color = TextMuted, fontSize = 8.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
         }
         Canvas(Modifier.weight(1f).fillMaxWidth()
