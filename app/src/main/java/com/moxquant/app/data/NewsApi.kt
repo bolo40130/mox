@@ -78,15 +78,11 @@ class NewsApi {
                                 val cleanTitle = title.replace(Regex("<[^>]+>"), "").trim()
                                 if (cleanTitle.isNotBlank()) {
                                     val searchable = (cleanTitle + " " + description).uppercase(Locale.US)
-                                    val assets = listOf("BTC", "BITCOIN", "ETH", "ETHEREUM", "ETHER")
+                                    val assets = listOf("BTCUSDT", "BTC", "BITCOIN", "ETHUSDT", "ETH", "ETHEREUM", "ETHER")
                                         .filter { token ->
                                             Regex("(^|[^A-Z])" + token + "([^A-Z]|$)").containsMatchIn(searchable)
                                         }.map {
-                                            when (it) {
-                                                "BITCOIN" -> "BTC"
-                                                "ETHEREUM", "ETHER" -> "ETH"
-                                                else -> it
-                                            }
+                                            if (it.startsWith("BTC")) "BTC" else "ETH"
                                         }.distinct().joinToString(",")
                                     val sentiment = score(cleanTitle)
                                     val linkValue = link.trim()
