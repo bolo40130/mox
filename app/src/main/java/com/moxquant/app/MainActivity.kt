@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
+import kotlin.math.abs
 import java.util.concurrent.TimeUnit
 import java.io.File
 import java.util.Locale
@@ -474,7 +475,7 @@ private fun MoxApp() {
                             paperBusy = true
                             paperMessage = "AI 正在评估信号并计算模拟仓位..."
                             runCatching {
-                                withContext(Dispatchers.IO) {
+                                val execution = withContext(Dispatchers.IO) {
                                     paperStore.applyFunding(symbol, localStore.loadFunding(symbol), price)
                                     paperStore.executeForecast(
                                         symbol, prediction.signal, prediction.probabilityUp, price,
@@ -482,6 +483,7 @@ private fun MoxApp() {
                                     )
                                 }
                                 refreshPaperState()
+                                execution
                             }.onSuccess {
                                 paperMessage = it.message
                             }.onFailure { paperMessage = "模拟交易未执行：" + (it.message ?: "未知错误") }
