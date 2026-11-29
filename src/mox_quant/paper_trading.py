@@ -455,9 +455,10 @@ def apply_model_forecast(
         target_quantity = direction * equity * target_equity_fraction / price
 
     delta = target_quantity - current
-    action = "HOLD" if abs(delta * price) < max(1.0, equity * 0.005) else (
-        "BUY" if delta > 0 else "SELL"
-    )
+    forced_exit = direction == 0 and abs(current) > 1e-12
+    action = "HOLD" if direction is None or (
+        not forced_exit and abs(delta * price) < max(1.0, equity * 0.005)
+    ) else ("BUY" if delta > 0 else "SELL")
     rationale = (
         f"signal={signal}; probability_up={probability_up:.4f}; confidence={confidence:.4f}; "
         f"threshold={confidence_threshold:.4f}; target_fraction={target_equity_fraction:.3f}; "
