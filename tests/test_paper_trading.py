@@ -177,3 +177,4 @@ def test_perpetual_funding_is_applied_once_and_not_before_position_open(tmp_path
     assert ledger.apply_funding("default", "BTCUSDT", [event]) == 0.0
     assert ledger.account().cash == pytest.approx(9_999.9)
     assert ledger.performance()["funding_pnl"] == pytest.approx(-0.1)
+    assert ledger.performance()["net_realized_pnl"] == pytest.approx(-0.1)
