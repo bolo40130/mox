@@ -765,7 +765,8 @@ private fun ForecastPage(
                         formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
                     Text("Validation " + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
                         " vs baseline " + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
-                        " · Holdout Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
+                        " · Holdout acc " + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
+                        " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
                         " · Return MAE " + String.format(Locale.US, "%.3f%%", forecast.returnMae * 100),
                         color = TextMuted, fontSize = 9.sp)
                 }
