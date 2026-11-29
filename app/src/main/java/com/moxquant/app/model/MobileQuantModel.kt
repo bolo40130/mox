@@ -295,7 +295,8 @@ object MobileQuantModel {
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
         if (samples.size < max(700, 500 + 10 * horizon)) return null
-        val calibrationEnd = (samples.size * .75).toInt()
+        val trainEnd = (samples.size * .65).toInt().coerceIn(350, samples.size - 250)
+        val calibrationEnd = (samples.size * .75).toInt().coerceAtLeast(trainEnd + horizon + 50)
         val holdoutStart = (samples.size * .85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
         if (holdoutStart >= samples.size) return null
         val netReturns = ArrayList<Double>()
