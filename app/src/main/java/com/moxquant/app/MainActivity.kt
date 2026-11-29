@@ -80,6 +80,7 @@ private fun MoxApp() {
     val scope = rememberCoroutineScope()
     var symbol by remember { mutableStateOf("BTCUSDT") }
     var interval by remember { mutableStateOf("1h") }
+    var historyDays by remember { mutableIntStateOf(180) }
     var page by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf(MarketScreenState()) }
     var historySyncMessage by remember { mutableStateOf<String?>(null) }
@@ -219,7 +220,10 @@ private fun MoxApp() {
             }
         ) { padding ->
             when (page) {
-                0 -> MarketPage(state, symbol, interval, { symbol = it }, { interval = it },
+                0 -> MarketPage(state, symbol, interval, { symbol = it }, {
+                    interval = it
+                    historyDays = if (it == "1d") 730 else 180
+                },
                     { scope.launch { refreshMarket() } }, Modifier.padding(padding))
                 1 -> NewsPage(
                     items = newsItems, isLoading = newsLoading, message = newsMessage,
@@ -323,6 +327,7 @@ private fun MoxApp() {
                 )
                 else -> SettingsPage(
                     modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
+                    historyDays = historyDays, onHistoryDays = { historyDays = it },
                     syncMessage = historySyncMessage,
                     derivativesMessage = derivativesSyncMessage,
                     isDerivativesSyncing = isDerivativesSyncing,
@@ -344,9 +349,9 @@ private fun MoxApp() {
                     onSyncHistory = {
                         if (!isHistorySyncing) scope.launch {
                             isHistorySyncing = true
-                            historySyncMessage = "Downloading 180 days of " + symbol + " " + interval + " history..."
+                            historySyncMessage = "Downloading " + historyDays + " days of " + symbol + " " + interval + " history..."
                             try {
-                                val result = repository.syncHistory(symbol, interval, 180)
+                                val result = repository.syncHistory(symbol, interval, historyDays)
                                 historySyncMessage = "Stored " + result.size + " historical candles on this device."
                             } catch (e: Exception) {
                                 historySyncMessage = "History sync failed: " + (e.message ?: "network error")
@@ -817,6 +822,8 @@ private fun SettingsPage(
     modifier: Modifier = Modifier,
     symbol: String,
     interval: String,
+    historyDays: Int,
+    onHistoryDays: (Int) -> Unit,
     syncMessage: String?,
     derivativesMessage: String?,
     isDerivativesSyncing: Boolean,
@@ -839,13 +846,24 @@ private fun SettingsPage(
         Spacer(Modifier.height(16.dp))
         Text("HISTORICAL DATA", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
-        Text("Download 180 days of " + symbol + " · " + interval + " candles for local analysis and future model training.",
+        Text("Download selected history range for " + symbol + " · " + interval + ". Daily models need a longer history than intraday models.",
             color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
+        Spacer(Modifier.height(8.dp))
+        val historyOptions = if (interval == "1d") listOf(365, 730, 1095) else if (interval == "4h") listOf(180, 365, 730) else listOf(30, 90, 180, 365)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            historyOptions.forEach { days ->
+                Surface(onClick = { onHistoryDays(days) }, color = if (historyDays == days) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(days.toString() + "d", Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        color = if (historyDays == days) Bg else TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Button(onClick = onSyncHistory, enabled = !isHistorySyncing, modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
             if (isHistorySyncing) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
-            else Text("SYNC 180 DAYS HISTORY", fontWeight = FontWeight.Bold)
+            else Text("SYNC " + historyDays + " DAYS HISTORY", fontWeight = FontWeight.Bold)
         }
         if (syncMessage != null) {
             Spacer(Modifier.height(8.dp))
