@@ -120,8 +120,14 @@ private fun MoxApp() {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
     }
     LaunchedEffect(symbol, interval, horizon) {
+        val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
         mobileForecast = withContext(Dispatchers.Default) {
-            runCatching { MobileQuantModel.predict(localStore.loadAllCandles(symbol, interval), horizon, modelFile) }.getOrNull()
+            runCatching {
+                MobileQuantModel.predict(
+                    localStore.loadAllCandles(symbol, interval), horizon, modelFile, asset,
+                    localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"), localStore.loadNews()
+                )
+            }.getOrNull()
         }
         trainingMessage = null
     }
@@ -227,12 +233,17 @@ private fun MoxApp() {
                             trainingMessage = "Preparing local candle history..."
                             try {
                                 val history = localStore.loadAllCandles(symbol, interval)
-                                trainingMessage = "Training on " + history.size + " local candles. Keep the app open while training runs."
+                                val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
+                                val funding = localStore.loadFunding(symbol)
+                                val openInterest = localStore.loadOpenInterest(symbol, "5m")
+                                val archivedNews = localStore.loadNews()
+                                trainingMessage = "Training on " + history.size + " candles · funding " + funding.size +
+                                    " · OI " + openInterest.size + " · headlines " + archivedNews.size + ". Keep the app open."
                                 val result = withContext(Dispatchers.Default) {
-                                    MobileQuantModel.train(history, horizon, modelFile)
+                                    MobileQuantModel.train(history, horizon, modelFile, asset, funding, openInterest, archivedNews)
                                 }
                                 mobileForecast = withContext(Dispatchers.Default) {
-                                    MobileQuantModel.predict(history, horizon, modelFile)
+                                    MobileQuantModel.predict(history, horizon, modelFile, asset, funding, openInterest, archivedNews)
                                 }
                                 trainingMessage = "Model saved on this device · samples " + result.samples +
                                     " · holdout accuracy " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
