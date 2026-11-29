@@ -40,8 +40,13 @@ def merge_news_features(candles: pd.DataFrame, news: pd.DataFrame, symbol: str) 
         result[columns] = 0.0
         return result
 
-    events["sentiment_score"] = pd.to_numeric(events["sentiment_score"], errors="coerce").fillna(0)
-    events = events.sort_values("published_at").drop_duplicates(["published_at", "title"])
+    if "sentiment_score" not in events:
+        events["sentiment_score"] = 0.0
+    events["sentiment_score"] = pd.to_numeric(
+        events["sentiment_score"], errors="coerce"
+    ).fillna(0)
+    dedupe_columns = ["published_at", "title"] if "title" in events else ["published_at"]
+    events = events.sort_values("published_at").drop_duplicates(dedupe_columns)
     event_ns = events["published_at"].astype("int64").to_numpy()
     scores = events["sentiment_score"].to_numpy(dtype=float)
     prefix_sum = np.concatenate(([0.0], np.cumsum(scores)))
