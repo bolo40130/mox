@@ -6,7 +6,7 @@ See [README-ANDROID.md](README-ANDROID.md) for the mobile app implementation and
 
 ## Capabilities
 
-- Native Android app: Binance-inspired dark interface, BTC/ETH market view, multi-timeframe candles, public REST/WebSocket feeds, local Room database, RSS headlines and a first on-device technical baseline model. See [Android app details](README-ANDROID.md).
+- Native Android app: Binance-inspired dark interface, BTC/ETH multi-timeframe market view, public REST/WebSocket feeds, local Room database, 180-day candle sync, funding/OI history, RSS headlines, cross-asset mobile model, local forecast ledger and holdout backtest. See [Android app details](README-ANDROID.md).
 - Python research pipeline: Binance USDⓈ-M perpetual market data: historical closed OHLCV candles, funding history, mark prices, current open interest, historical open-interest series and order-book snapshots.
 - Multi-timeframe collection: 5m, 15m, 1h, 4h and 1d data; higher-timeframe features are joined only after the higher-timeframe candle has closed.
 - Local persistence: Parquet for analytical datasets and SQLite (WAL mode) for candles, derivative observations, timestamped news, forecast history and collection-run metadata.
