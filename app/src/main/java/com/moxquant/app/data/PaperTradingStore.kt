@@ -265,11 +265,17 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         confidenceThreshold: Double = 0.62,
         targetFraction: Double = 0.20,
         leverage: Double = 1.0,
-        feeBps: Double = 7.0
+        feeBps: Double = 7.0,
+        feesEnabled: Boolean = true,
+        openFeeRate: Double = feeBps / 10_000.0,
+        closeFeeRate: Double = feeBps / 10_000.0
     ): PaperExecution {
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
-        require(confidenceThreshold in 0.5..0.99 && targetFraction in 0.01..0.35)
-        require(leverage in 1.0..3.0 && feeBps.isFinite() && feeBps >= 0.0)
+        require(confidenceThreshold in 0.5..0.99 && targetFraction in 0.01..1.0)
+        require(leverage.isFinite() && leverage in 1.0..200.0)
+        require(feeBps.isFinite() && feeBps >= 0.0)
+        require(openFeeRate.isFinite() && openFeeRate in 0.0..0.10)
+        require(closeFeeRate.isFinite() && closeFeeRate in 0.0..0.10)
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -297,6 +303,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "SELECT COALESCE(MAX(equity),?) FROM paper_snapshots", arrayOf(initialCash.toString())
             ).use { cursor -> if (cursor.moveToFirst()) max(initialCash, cursor.getDouble(0)) else initialCash }
             val drawdownHalt = equity / highWatermark - 1.0 <= -0.15
+            val liquidationTriggered = abs(current) > 1e-12 &&
+                equity <= abs(current * price) * 0.005
             val normalizedSignal = signal.uppercase()
             val alreadyProcessed = db.rawQuery(
                 "SELECT 1 FROM paper_decisions WHERE symbol=? AND source_open_time=? LIMIT 1",
@@ -306,7 +314,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 db.setTransactionSuccessful()
                 return PaperExecution("HOLD", false, null, "This closed candle has already been processed.")
             }
-            val direction: Int? = if (drawdownHalt) 0 else when {
+            val direction: Int? = if (drawdownHalt || liquidationTriggered) 0 else when {
                 normalizedSignal in setOf("BULLISH_BIAS", "UP") && probabilityUp >= confidenceThreshold -> 1
                 normalizedSignal in setOf("BEARISH_BIAS", "DOWN") && probabilityUp <= 1.0 - confidenceThreshold -> -1
                 normalizedSignal == "NO_EDGE" || normalizedSignal == "HOLD" -> 0
@@ -315,7 +323,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             val target = when (direction) {
                 null -> current
                 0 -> 0.0
-                else -> direction * equity * targetFraction / price
+                else -> direction * equity * targetFraction * leverage / price
             }
             val delta = target - current
             val forcedExit = direction == 0 && abs(current) > 1e-12
@@ -324,7 +332,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             } else if (delta > 0) "BUY" else "SELL"
 
             val decisionId = UUID.randomUUID().toString()
-            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; confidenceThreshold=$confidenceThreshold; drawdownHalt=$drawdownHalt"
+            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; leverage=$leverage; confidenceThreshold=$confidenceThreshold; drawdownHalt=$drawdownHalt; liquidationTriggered=$liquidationTriggered"
             db.insertOrThrow("paper_decisions", null, ContentValues().apply {
                 put("id", decisionId); put("symbol", symbol); put("signal", normalizedSignal)
                 put("probability_up", probabilityUp); put("action", action)
@@ -336,10 +344,13 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             if (action != "HOLD") {
                 val quantity = abs(delta)
                 val notional = quantity * price
-                val fee = notional * feeBps / 10_000.0
                 val signedDelta = if (action == "BUY") quantity else -quantity
                 val nextQuantity = current + signedDelta
                 val closing = if (current * signedDelta < 0) minOf(abs(current), quantity) else 0.0
+                val opening = (quantity - closing).coerceAtLeast(0.0)
+                val closingFee = if (feesEnabled) closing * price * closeFeeRate else 0.0
+                val openingFee = if (feesEnabled) opening * price * openFeeRate else 0.0
+                val fee = closingFee + openingFee
                 val realized = closing * (price - existing.second) * if (current >= 0) 1.0 else -1.0
                 val nextEntry = when {
                     abs(nextQuantity) < 1e-12 -> 0.0
@@ -351,18 +362,25 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val nextCash = cash + realized - fee
                 val nextUnrealized = nextQuantity * (price - nextEntry)
                 val nextEquity = nextCash + nextUnrealized
-                val otherGross = db.rawQuery(
-                    "SELECT quantity,average_entry FROM paper_positions WHERE symbol<>?",
+                val otherRisk = db.rawQuery(
+                    "SELECT quantity,average_entry,leverage FROM paper_positions WHERE symbol<>?",
                     arrayOf(symbol)
                 ).use { cursor ->
-                    var total = 0.0
-                    while (cursor.moveToNext()) total += abs(cursor.getDouble(0) * cursor.getDouble(1))
-                    total
+                    var grossTotal = 0.0
+                    var marginTotal = 0.0
+                    while (cursor.moveToNext()) {
+                        val exposure = abs(cursor.getDouble(0) * cursor.getDouble(1))
+                        val positionLeverage = cursor.getDouble(2).coerceIn(1.0, 200.0)
+                        grossTotal += exposure
+                        marginTotal += exposure / positionLeverage
+                    }
+                    grossTotal to marginTotal
                 }
-                val gross = abs(nextQuantity * price) + otherGross
-                if (nextEquity <= 0 || abs(nextQuantity * price) > nextEquity * 0.35 * leverage + 1e-8 ||
-                    gross > nextEquity * 1.5 + 1e-8 || abs(nextQuantity * price) / leverage > nextEquity + 1e-8
-                ) throw IllegalArgumentException("Order exceeds the virtual account risk limits.")
+                val gross = abs(nextQuantity * price) + otherRisk.first
+                val requiredMargin = abs(nextQuantity * price) / leverage + otherRisk.second
+                if (nextEquity <= 0 || gross > nextEquity * 200.0 + 1e-8 ||
+                    requiredMargin > nextEquity + 1e-8
+                ) throw IllegalArgumentException("Order exceeds available virtual margin or the 200x portfolio exposure limit.")
 
                 db.execSQL("UPDATE paper_account SET cash=? WHERE id=1", arrayOf(nextCash))
                 if (abs(nextQuantity) < 1e-12) {
