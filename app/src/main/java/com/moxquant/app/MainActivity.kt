@@ -163,24 +163,22 @@ private fun MoxApp() {
             if (page == 0) {
                 streamClient.connect(symbol, interval) { update ->
                     val current = state.ticker
-                    if (current != null) {
-                        state = state.copy(
-                            ticker = current.copy(
-                                lastPrice = update.lastPrice ?: current.lastPrice,
-                                priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
-                                markPrice = update.markPrice ?: current.markPrice,
-                                indexPrice = update.indexPrice ?: current.indexPrice,
-                                fundingRate = update.fundingRate ?: current.fundingRate
-                            ),
-                            candles = update.candle?.let { incoming ->
-                                val old = state.candles
-                                if (old.lastOrNull()?.openTime == incoming.openTime) old.dropLast(1) + incoming
-                                else (old + incoming).takeLast(300)
-                            } ?: state.candles,
-                            lastUpdated = System.currentTimeMillis(),
-                            isOffline = false
-                        )
-                    }
+                    state = state.copy(
+                        ticker = current?.copy(
+                            lastPrice = update.lastPrice ?: current.lastPrice,
+                            priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
+                            markPrice = update.markPrice ?: current.markPrice,
+                            indexPrice = update.indexPrice ?: current.indexPrice,
+                            fundingRate = update.fundingRate ?: current.fundingRate
+                        ),
+                        candles = update.candle?.let { incoming ->
+                            val old = state.candles
+                            if (old.lastOrNull()?.openTime == incoming.openTime) old.dropLast(1) + incoming
+                            else (old + incoming).takeLast(300)
+                        } ?: state.candles,
+                        lastUpdated = System.currentTimeMillis(),
+                        isOffline = false
+                    )
                 }
             }
         }
