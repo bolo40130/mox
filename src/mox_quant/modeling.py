@@ -19,7 +19,7 @@ from sklearn.metrics import (
 
 from mox_quant.data_quality import inspect_candles
 from mox_quant.features import add_direction_target, build_features
-from mox_quant.market_regime import classify_market_regime
+from mox_quant.market_regime import apply_market_context_gate, classify_market_regime
 from mox_quant.validation import evaluate_walk_forward
 
 EXCLUDED = {
@@ -242,9 +242,11 @@ def predict_latest(
         and metrics.get("walk_forward_available", False)
         and metrics.get("walk_forward_fold_consistency", False)
     )
-    signal = "NO_EDGE"
+    candidate_signal = "NO_EDGE"
     if model_valid:
-        signal = "UP" if p_up >= 0.60 else ("DOWN" if p_up <= 0.40 else "NO_EDGE")
+        candidate_signal = "UP" if p_up >= 0.60 else ("DOWN" if p_up <= 0.40 else "NO_EDGE")
+    context_gate = apply_market_context_gate(candidate_signal, market_regime)
+    signal = context_gate["signal"]
     return {
         "symbol": symbol,
         "interval": interval,
@@ -255,6 +257,8 @@ def predict_latest(
         "probability_down": 1 - p_up,
         "signal": signal,
         "market_regime": market_regime,
+        "signal_context_gate": context_gate,
+        "signal_gate_reasons": context_gate["reasons"],
         "signal_gate": (
             "requires holdout accuracy, balanced accuracy, Brier skill, AUC, "
             "and stable purged walk-forward folds to beat their baselines"
