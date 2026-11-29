@@ -143,6 +143,12 @@ with right:
         f3, f4 = st.columns(2)
         f3.metric("Expected return", f"{forecast['expected_return']:.2%}")
         f4.metric("Expected price", f"{forecast['expected_price']:,.4f}")
+        regime = forecast.get("market_regime", {})
+        st.metric("Market regime", regime.get("regime", "UNKNOWN"),
+                  help=regime.get("description", "Insufficient data for regime classification."))
+        atr_text = f"{regime['atr_percent']:.3f}%" if regime.get("atr_percent") is not None else "—"
+        adx_text = f"{regime['adx_14']:.1f}" if regime.get("adx_14") is not None else "—"
+        st.caption("Risk context: " + regime.get("risk_level", "UNKNOWN") + " · ATR " + atr_text + " · ADX " + adx_text)
         st.caption("Empirical holdout residual band — not a guaranteed prediction interval.")
         st.json(forecast["empirical_price_band"])
         st.caption(f"Forecast timestamp: {forecast['as_of']} · saved ID: {st.session_state.get('last_forecast_id')}")
