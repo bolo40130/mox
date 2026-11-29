@@ -21,9 +21,10 @@ def inspect_candles(frame: pd.DataFrame, interval: str) -> dict:
     times = pd.to_datetime(ordered.open_time, utc=True, errors="coerce")
     close_times = pd.to_datetime(ordered.close_time, utc=True, errors="coerce")
     invalid_timestamps = int((times.isna() | close_times.isna()).sum())
+    expected = INTERVAL_MS[interval]
     timestamp_ms = times.astype("int64") // 1_000_000
     misaligned_open_times = int(
-        (times.notna() & (timestamp_ms.mod(expected := INTERVAL_MS[interval]) != 0)).sum()
+        (times.notna() & (timestamp_ms.mod(expected) != 0)).sum()
     )
     delta_ms = times.diff().dt.total_seconds() * 1000
     valid_deltas = delta_ms.dropna()
