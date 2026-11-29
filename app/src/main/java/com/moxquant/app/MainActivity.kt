@@ -95,7 +95,30 @@ private fun MoxApp() {
 
     LaunchedEffect(symbol, interval) { refreshMarket() }
 
-    MaterialTheme {
+    val streamClient = remember { MarketStreamClient() }
+    DisposableEffect(symbol) {
+        streamClient.connect(symbol) { update ->
+            val current = state.ticker
+            if (current != null) {
+                state = state.copy(
+                    ticker = current.copy(
+                        lastPrice = update.lastPrice ?: current.lastPrice,
+                        priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
+                        markPrice = update.markPrice ?: current.markPrice,
+                        indexPrice = update.indexPrice ?: current.indexPrice,
+                        fundingRate = update.fundingRate ?: current.fundingRate
+                    ),
+                    isOffline = false
+                )
+            }
+        }
+        onDispose { streamClient.close() }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = Gold, onPrimary = Bg, secondary = Up, background = Bg,
+        surface = Panel, onSurface = TextMain, error = Down
+    )) {
         Scaffold(
             containerColor = Bg,
             topBar = {
