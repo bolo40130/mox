@@ -140,7 +140,17 @@ def train_model(
     path = model_dir / f"{symbol}_{interval}_{horizon_bars}.joblib"
     joblib.dump(artifact, path)
     path.with_suffix(".metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-    return {"model_path": str(path), "metrics": metrics}
+
+    holdout = test[["open_time", "close_time", "close", "target", "future_return"]].copy()
+    holdout["probability_up"] = probabilities
+    holdout["predicted_return"] = predicted_returns
+    predictions_path = model_dir / f"{symbol}_{interval}_{horizon_bars}.predictions.parquet"
+    holdout.to_parquet(predictions_path, index=False)
+    return {
+        "model_path": str(path),
+        "predictions_path": str(predictions_path),
+        "metrics": metrics,
+    }
 
 
 def predict_latest(
