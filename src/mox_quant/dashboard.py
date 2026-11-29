@@ -13,6 +13,7 @@ from mox_quant.forecast_history import (
     evaluate_pending_forecasts, forecast_performance, record_forecast,
 )
 from mox_quant.modeling import predict_latest, train_model
+from mox_quant.paper_trading import PaperTradingLedger, apply_model_forecast
 from mox_quant.providers.binance import BinanceFuturesClient
 from mox_quant.providers.news import fetch_news
 from mox_quant.refresh import refresh_context
@@ -220,3 +221,97 @@ else:
     st.caption("Forecasts are logged automatically. Once their horizons have elapsed, evaluate them against actual closed candles.")
 
 st.caption("Research estimates only. No live trading. Probabilities are calibrated on a separate chronological slice when possible; past performance does not predict future results.")
+
+
+st.divider()
+st.header("Virtual capital · autonomous paper trading")
+st.caption(
+    "Simulation only. Decisions use the selected validated model; fills are virtual and no broker "
+    "or exchange order is submitted."
+)
+paper = PaperTradingLedger(settings.db_path)
+try:
+    paper_account = paper.account("default")
+except ValueError:
+    paper_account = None
+
+if paper_account is None:
+    with st.form("create_paper_account"):
+        starting_cash = st.number_input(
+            "Initial virtual capital (USDT)", min_value=100.0, max_value=10_000_000.0,
+            value=10_000.0, step=500.0,
+        )
+        create_account = st.form_submit_button("Create virtual account")
+    if create_account:
+        paper.create_account("default", float(starting_cash), "USDT")
+        st.success(f"Created a virtual account with {starting_cash:,.2f} USDT.")
+        st.rerun()
+else:
+    paper_prices = {}
+    for position in paper.positions("default"):
+        if position.market == "perpetual":
+            try:
+                paper_prices[position.symbol] = float(
+                    client.fetch_mark_price(position.symbol)["markPrice"]
+                )
+            except Exception:
+                paper_prices[position.symbol] = position.average_entry
+    if symbol not in paper_prices and not raw.empty:
+        paper_prices[symbol] = float(raw.iloc[-1].close)
+    paper_summary = paper.summary(paper_prices, "default")
+    p1, p2, p3, p4 = st.columns(4)
+    p1.metric("Virtual equity", f"{paper_summary['equity']:,.2f} USDT")
+    p2.metric("Cash", f"{paper_summary['cash']:,.2f} USDT")
+    p3.metric("Total ROI", f"{paper_summary['roi'] * 100:.2f}%")
+    p4.metric("Gross exposure", f"{paper_summary['gross_exposure']:,.2f} USDT")
+
+    if st.button(
+        "Run one AI decision · simulated fill",
+        disabled=raw.empty or not model_path.exists(),
+        use_container_width=True,
+        key="paper_run_one_decision",
+    ):
+        with st.spinner("Refreshing closed candles and evaluating the approved model signal..."):
+            refresh_context(symbol, store)
+            latest_paper_candles = client.collect(symbol, interval, 5)
+            latest_frame = pd.concat([raw, latest_paper_candles]).drop_duplicates(
+                "open_time"
+            ).sort_values("open_time")
+            market_path.parent.mkdir(parents=True, exist_ok=True)
+            latest_frame.to_parquet(market_path, index=False)
+            store.upsert_candles(symbol, interval, latest_paper_candles)
+            latest_enriched = _enrich(latest_frame, symbol, interval, store)
+            latest_forecast = predict_latest(
+                latest_enriched, symbol, interval, horizon, settings.model_dir
+            )
+            mark = float(latest_frame.iloc[-1].close)
+            paper_decision = apply_model_forecast(
+                paper, account_id="default", symbol=symbol, market="perpetual",
+                forecast=latest_forecast, price=mark,
+                fee_bps=settings.taker_fee_bps + settings.slippage_bps,
+            )
+            paper.snapshot({symbol: mark}, "default")
+        st.json({"forecast": latest_forecast, "paper_decision": paper_decision})
+        st.rerun()
+
+    st.subheader("Open virtual positions")
+    position_rows = [{
+        "symbol": p.symbol, "market": p.market, "quantity": p.quantity,
+        "average_entry": p.average_entry, "leverage": p.leverage,
+    } for p in paper.positions("default")]
+    if position_rows:
+        st.dataframe(pd.DataFrame(position_rows), use_container_width=True, hide_index=True)
+    else:
+        st.info("No open virtual positions.")
+    st.subheader("Execution ledger")
+    orders = paper.orders("default", 100)
+    if orders:
+        st.dataframe(pd.DataFrame(orders), use_container_width=True, hide_index=True)
+    else:
+        st.info("No simulated orders have been recorded.")
+    st.subheader("AI decision history")
+    decisions = paper.decisions("default", 100)
+    if decisions:
+        st.dataframe(pd.DataFrame(decisions), use_container_width=True, hide_index=True)
+    else:
+        st.info("No AI decisions have been recorded.")
