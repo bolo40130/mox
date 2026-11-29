@@ -25,10 +25,16 @@ st.caption("BTC / ETH perpetual futures · quantitative research · read-only ·
 with st.sidebar:
     st.header("Research settings")
     symbol = st.selectbox("Market", ["BTCUSDT", "ETHUSDT"])
-    interval = st.selectbox("Base timeframe", ["5m", "15m", "1h", "4h", "1d"])
-    horizon = st.selectbox("Forecast horizon (bars)", [3, 12, 48, 288], index=1)
+    interval = st.selectbox("Base timeframe", ["5m", "15m", "1h", "4h"])
+    horizon_options = {
+        "5m": [3, 12, 48, 288],
+        "15m": [1, 4, 16, 96],
+        "1h": [1, 4, 24, 72],
+        "4h": [1, 3, 6, 18],
+    }
+    horizon = st.selectbox("Forecast horizon (bars)", horizon_options[interval], index=1)
     days = st.selectbox("History download", [30, 90, 180, 365], index=2)
-    st.caption("On 5m candles: 3=15m, 12=1h, 48=4h, 288=24h.")
+    st.caption("1d candles are collected as higher-timeframe context, not a short-history training base.")
 
 store = _store()
 client = BinanceFuturesClient()
