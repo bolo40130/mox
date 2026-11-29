@@ -371,6 +371,7 @@ private fun MarketPage(
     onSymbol: (String) -> Unit, onInterval: (String) -> Unit, onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val technical = remember(state.candles) { MobileQuantModel.technicalSnapshot(state.candles) }
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -443,6 +444,15 @@ private fun MarketPage(
                 Text(state.lastUpdated?.let {
                     "Updated " + java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(java.util.Date(it))
                 } ?: "Cached", color = TextMuted, fontSize = 9.sp)
+            }
+            if (technical != null) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    MetricCard("RSI 14", String.format(Locale.US, "%.1f", technical.rsi14), Modifier.weight(1f))
+                    MetricCard("MACD HIST", String.format(Locale.US, "%.4f", technical.macdHistogram), Modifier.weight(1f))
+                    MetricCard("ATR %", String.format(Locale.US, "%.2f%%", technical.atrPercent), Modifier.weight(1f))
+                    MetricCard("BB POSITION", String.format(Locale.US, "%.2f", technical.bollingerPosition), Modifier.weight(1f))
+                }
             }
         } else if (state.isLoading) {
             Box(Modifier.fillMaxWidth().height(250.dp), contentAlignment = Alignment.Center) {
