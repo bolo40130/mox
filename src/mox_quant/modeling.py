@@ -218,6 +218,9 @@ def predict_latest(
         symbol, interval, horizon_bars
     ):
         raise ValueError("Saved model metadata does not match request.")
+    quality = inspect_candles(frame, interval)
+    if not quality["ok"]:
+        raise ValueError(f"Refusing to predict from invalid candle history: {quality}")
     ordered = frame.sort_values("open_time").drop_duplicates("open_time")
     data = build_features(ordered).dropna(subset=artifact["features"])
     if data.empty:
