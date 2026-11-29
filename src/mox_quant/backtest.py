@@ -3,6 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from mox_quant.providers.binance import INTERVAL_MS
+
 
 def simulate_directional_strategy(
     frame: pd.DataFrame,
@@ -12,22 +14,30 @@ def simulate_directional_strategy(
     fee_bps: float = 5.0,
     slippage_bps: float = 2.0,
     funding_rate: pd.Series | None = None,
+    interval: str = "5m",
 ) -> dict:
     """Next-bar execution simulation with hysteresis and explicit trading costs."""
+    if interval not in INTERVAL_MS:
+        raise ValueError(f"Unsupported interval: {interval}")
     if not 0.5 < entry_threshold < 1:
         raise ValueError("entry_threshold must be between 0.5 and 1")
     if not 0 < exit_threshold < 0.5:
         raise ValueError("exit_threshold must be between 0 and 0.5")
     if len(frame) != len(probability_up):
         raise ValueError("frame and probability_up must have equal length")
+    if frame.empty:
+        raise ValueError("Cannot backtest an empty frame.")
+    if (frame["close"] <= 0).any() or frame["close"].isna().any():
+        raise ValueError("Close prices must be finite and positive.")
+    if not np.isfinite(probability_up.to_numpy(dtype=float)).all():
+        raise ValueError("Probabilities must be finite; filter invalid predictions before backtesting.")
+
     data = frame[["close"]].copy()
     probabilities = probability_up.to_numpy(dtype=float)
     desired = np.zeros(len(data), dtype=float)
     state = 0.0
     for i, p_up in enumerate(probabilities):
-        if not np.isfinite(p_up):
-            state = 0.0
-        elif state == 0:
+        if state == 0:
             if p_up >= entry_threshold:
                 state = 1.0
             elif p_up <= 1 - entry_threshold:
@@ -56,14 +66,18 @@ def simulate_directional_strategy(
     equity = (1 + strategy_return).cumprod()
     drawdown = equity / equity.cummax() - 1
     std = strategy_return.std(ddof=1)
-    annualizer = np.sqrt(365 * 24 * 12)
+    bars_per_year = 365.25 * 24 * 60 * 60 * 1000 / INTERVAL_MS[interval]
+    annualizer = np.sqrt(bars_per_year)
+    gains = strategy_return[strategy_return > 0].sum()
+    losses = -strategy_return[strategy_return < 0].sum()
     return {
         "bars": int(len(data)),
-        "total_return": float(equity.iloc[-1] - 1) if len(equity) else 0.0,
-        "max_drawdown": float(drawdown.min()) if len(drawdown) else 0.0,
+        "total_return": float(equity.iloc[-1] - 1),
+        "max_drawdown": float(drawdown.min()),
         "annualized_volatility": float(std * annualizer) if np.isfinite(std) else 0.0,
         "sharpe": float(strategy_return.mean() / std * annualizer) if std and np.isfinite(std) else 0.0,
+        "profit_factor": float(gains / losses) if losses > 0 else None,
         "trades": int((turnover > 0).sum()),
-        "exposure": float((position != 0).mean()) if len(position) else 0.0,
+        "exposure": float((position != 0).mean()),
         "equity_curve": equity,
     }
