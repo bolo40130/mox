@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 
@@ -45,8 +46,8 @@ def merge_derivatives_features(
             ("sumOpenInterestValue", "oi_value_change_1"),
         ):
             if source in result:
-                result[target] = result[source].pct_change().replace([float("inf"), -float("inf")], pd.NA)
+                result[target] = result[source].pct_change().replace([np.inf, -np.inf], np.nan)
                 mean = result[source].rolling(24, min_periods=8).mean()
                 std = result[source].rolling(24, min_periods=8).std()
-                result[f"{target}_z24"] = (result[source] - mean) / std.replace(0, pd.NA)
+                result[f"{target}_z24"] = (result[source] - mean) / std.replace(0, np.nan)
     return result
