@@ -80,7 +80,9 @@ object MobileQuantModel {
         "atr_percent", "volume_zscore", "realized_volatility_20",
         "candle_body_percent", "candle_range_percent",
         "funding_rate", "funding_zscore", "mark_basis", "oi_change_1h", "oi_zscore",
-        "news_sentiment_1h", "news_count_1h", "news_sentiment_24h", "news_count_24h"
+        "news_sentiment_1h", "news_count_1h", "news_sentiment_24h", "news_count_24h",
+        "cross_asset_return_1", "cross_asset_return_12", "cross_asset_volatility_20",
+        "cross_asset_ema20_distance", "cross_asset_correlation_20"
     )
 
     fun train(
@@ -90,12 +92,13 @@ object MobileQuantModel {
         asset: String = "BTC",
         fundingRows: List<FundingObservation> = emptyList(),
         openInterestRows: List<OpenInterestObservation> = emptyList(),
-        newsRows: List<NewsHeadline> = emptyList()
+        newsRows: List<NewsHeadline> = emptyList(),
+        otherAssetCandles: List<Candle> = emptyList()
     ): MobileTrainingResult {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         require(candles.size >= 700) { "At least 700 closed candles are required; sync more history first" }
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
-        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows)
+        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
         require(samples.size >= 500) { "Not enough valid training samples after feature warm-up and horizon purge" }
 
@@ -282,7 +285,8 @@ object MobileQuantModel {
         candles: List<Candle>, horizon: Int, modelFile: File, asset: String = "BTC",
         fundingRows: List<FundingObservation> = emptyList(),
         openInterestRows: List<OpenInterestObservation> = emptyList(),
-        newsRows: List<NewsHeadline> = emptyList()
+        newsRows: List<NewsHeadline> = emptyList(),
+        otherAssetCandles: List<Candle> = emptyList()
     ): MobileForecast? {
         if (!modelFile.isFile || candles.size < 60) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
@@ -401,7 +405,10 @@ object MobileQuantModel {
             context.fundingRate[i], context.fundingZScore[i], context.markBasis[i],
             context.openInterestChange1h[i], context.openInterestZScore[i],
             context.newsSentiment1h[i], context.newsCount1h[i],
-            context.newsSentiment24h[i], context.newsCount24h[i]
+            context.newsSentiment24h[i], context.newsCount24h[i],
+            context.crossAssetReturn1[i], context.crossAssetReturn12[i],
+            context.crossAssetVolatility20[i], context.crossAssetEma20Distance[i],
+            context.crossAssetCorrelation20[i]
         )
     }
 
