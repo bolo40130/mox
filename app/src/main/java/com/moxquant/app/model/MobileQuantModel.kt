@@ -222,8 +222,15 @@ object MobileQuantModel {
         modelFile.parentFile?.mkdirs()
         val temp = File(modelFile.parentFile, modelFile.name + ".tmp")
         temp.writeText(encode(model).toString(), Charsets.UTF_8)
-        if (modelFile.exists()) modelFile.delete()
-        check(temp.renameTo(modelFile)) { "Could not atomically save the local model" }
+        val backup = File(modelFile.parentFile, modelFile.name + ".bak")
+        if (backup.exists()) backup.delete()
+        val hadPrevious = modelFile.exists()
+        if (hadPrevious) check(modelFile.renameTo(backup)) { "Could not preserve the previous local model" }
+        if (!temp.renameTo(modelFile)) {
+            if (hadPrevious) backup.renameTo(modelFile)
+            throw IllegalStateException("Could not atomically save the local model")
+        }
+        if (backup.exists()) backup.delete()
         return MobileTrainingResult(samples.size, accuracy, baseline, brierScore, returnMae, edgeApproved)
     }
 
