@@ -19,6 +19,7 @@ from sklearn.metrics import (
 
 from mox_quant.data_quality import inspect_candles
 from mox_quant.features import add_direction_target, build_features
+from mox_quant.market_regime import classify_market_regime
 from mox_quant.validation import evaluate_walk_forward
 
 EXCLUDED = {
@@ -234,6 +235,7 @@ def predict_latest(
     low_return = max(-0.99, expected_return + low_residual)
     high_return = max(low_return, expected_return + high_residual)
     metrics = artifact["metrics"]
+    market_regime = classify_market_regime(ordered)
     model_valid = (
         metrics.get("model_beats_majority_baseline", False)
         and metrics.get("walk_forward_beats_baseline", False)
@@ -252,6 +254,7 @@ def predict_latest(
         "probability_up": p_up,
         "probability_down": 1 - p_up,
         "signal": signal,
+        "market_regime": market_regime,
         "signal_gate": (
             "requires holdout accuracy, balanced accuracy, Brier skill, AUC, "
             "and stable purged walk-forward folds to beat their baselines"
