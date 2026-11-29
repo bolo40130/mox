@@ -71,21 +71,22 @@ object MobileContextBuilder {
         var newsLeft1h = 0
         var newsLeft24h = 0
 
+        fun otherWindowIsContiguous(endIndex: Int, bars: Int): Boolean {
+            if (otherIntervalMillis == null) return false
+            val startIndex = endIndex - bars + 1
+            if (startIndex < 0) return false
+            for (j in startIndex + 1..endIndex) {
+                if (other[j].openTime - other[j - 1].openTime != otherIntervalMillis) return false
+            }
+            return true
+        }
+
         candles.forEachIndexed { index, candle ->
             val time = candle.openTime
             while (otherIndex + 1 < other.size && other[otherIndex + 1].closeTime <= time) otherIndex++
             val alignedIndex = if (otherIndex >= 0 && otherIntervalMillis != null &&
                 time - other[otherIndex].closeTime <= otherIntervalMillis * 2) otherIndex else -1
             alignedOther[index] = alignedIndex
-            fun otherWindowIsContiguous(endIndex: Int, bars: Int): Boolean {
-                if (otherIntervalMillis == null) return false
-                val startIndex = endIndex - bars + 1
-                if (startIndex < 0) return false
-                for (j in startIndex + 1..endIndex) {
-                    if (other[j].openTime - other[j - 1].openTime != otherIntervalMillis) return false
-                }
-                return true
-            }
             if (alignedIndex >= 1 && otherWindowIsContiguous(alignedIndex, 2)) {
                 crossReturn1[index] = otherClose[alignedIndex] / otherClose[alignedIndex - 1] - 1.0
             }
