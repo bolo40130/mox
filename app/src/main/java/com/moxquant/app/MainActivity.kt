@@ -997,9 +997,6 @@ private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
     }
 }
 
-private fun formatPrice(value: Double): String =
-    NumberFormat.getNumberInstance(Locale.US).apply { maximumFractionDigits = 4 }.format(value)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NewsPage(
