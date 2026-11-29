@@ -15,6 +15,9 @@ def simulate_directional_strategy(
     slippage_bps: float = 2.0,
     funding_rate: pd.Series | None = None,
     interval: str = "5m",
+    target_annual_volatility: float | None = None,
+    volatility_lookback: int = 48,
+    max_exposure: float = 1.0,
 ) -> dict:
     """Next-bar execution simulation with hysteresis and explicit trading costs."""
     if interval not in INTERVAL_MS:
@@ -29,6 +32,14 @@ def simulate_directional_strategy(
         raise ValueError("Cannot backtest an empty frame.")
     if not np.isfinite([fee_bps, slippage_bps]).all() or fee_bps < 0 or slippage_bps < 0:
         raise ValueError("Fees and slippage must be finite, non-negative basis points.")
+    if not np.isfinite(max_exposure) or not 0 < max_exposure <= 1:
+        raise ValueError("max_exposure must be finite and in (0, 1].")
+    if target_annual_volatility is not None and (
+        not np.isfinite(target_annual_volatility) or target_annual_volatility <= 0
+    ):
+        raise ValueError("target_annual_volatility must be finite and positive.")
+    if volatility_lookback < 2:
+        raise ValueError("volatility_lookback must be >= 2.")
 
     close = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=float)
     if not np.isfinite(close).all() or (close <= 0).any():
@@ -59,8 +70,21 @@ def simulate_directional_strategy(
         desired[i] = state
 
     # Decisions from candle t are executed from candle t+1 onward.
-    position = pd.Series(desired, index=data.index).shift(1).fillna(0)
+    base_position = pd.Series(desired, index=data.index).shift(1).fillna(0)
     market_return = data.close.pct_change().fillna(0)
+    bars_per_year = 365.25 * 24 * 60 * 60 * 1000 / INTERVAL_MS[interval]
+    if target_annual_volatility is None:
+        risk_scale = pd.Series(1.0, index=data.index)
+    else:
+        # Volatility available at bar t uses returns only through bar t-1.
+        realized_volatility = market_return.rolling(
+            volatility_lookback, min_periods=volatility_lookback
+        ).std(ddof=1).shift(1)
+        annualized_volatility = realized_volatility * np.sqrt(bars_per_year)
+        risk_scale = (target_annual_volatility / annualized_volatility.replace(0, np.nan))
+        risk_scale = risk_scale.replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        risk_scale = risk_scale.clip(lower=0.0, upper=max_exposure)
+    position = base_position * risk_scale
     turnover = position.diff().abs().fillna(position.abs())
     costs = turnover * ((fee_bps + slippage_bps) / 10_000)
     funding = pd.Series(0.0, index=data.index)
@@ -76,7 +100,6 @@ def simulate_directional_strategy(
     equity = (1 + strategy_return).cumprod()
     drawdown = equity / equity.cummax() - 1
     std = strategy_return.std(ddof=1)
-    bars_per_year = 365.25 * 24 * 60 * 60 * 1000 / INTERVAL_MS[interval]
     annualizer = np.sqrt(bars_per_year)
     gains = strategy_return[strategy_return > 0].sum()
     losses = -strategy_return[strategy_return < 0].sum()
@@ -89,5 +112,8 @@ def simulate_directional_strategy(
         "profit_factor": float(gains / losses) if losses > 0 else None,
         "trades": int((turnover > 0).sum()),
         "exposure": float((position != 0).mean()),
+        "average_abs_position": float(position.abs().mean()),
+        "max_abs_position": float(position.abs().max()),
+        "risk_sizing_enabled": target_annual_volatility is not None,
         "equity_curve": equity,
     }
