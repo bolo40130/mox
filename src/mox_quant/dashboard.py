@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -76,8 +75,12 @@ if market_path.exists():
     m4.metric("Last candle", latest.close_time.strftime("%Y-%m-%d %H:%M UTC"))
     st.subheader("Market history")
     chart = enriched.tail(500).set_index("open_time")
-    display_columns = [c for c in ("close", "ema_gap_21", "rsi_14") if c in chart]
-    st.line_chart(chart[display_columns])
+    if "close" in chart:
+        st.line_chart(chart[["close"]])
+    indicators = [c for c in ("rsi_14", "macd_hist_norm", "atr_pct") if c in chart]
+    if indicators:
+        st.caption("Technical indicators")
+        st.line_chart(chart[indicators])
     if not report["ok"]:
         st.warning(f"Data quality issues: {report}")
 else:
