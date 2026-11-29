@@ -31,6 +31,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.work.*
 import com.moxquant.app.data.*
 import com.moxquant.app.model.MobileForecast
@@ -154,25 +157,40 @@ private fun MoxApp() {
     }
 
     val streamClient = remember { MarketStreamClient() }
-    DisposableEffect(symbol, page) {
-        if (page == 0) {
-            streamClient.connect(symbol) { update ->
-                val current = state.ticker
-                if (current != null) {
-                    state = state.copy(
-                        ticker = current.copy(
-                            lastPrice = update.lastPrice ?: current.lastPrice,
-                            priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
-                            markPrice = update.markPrice ?: current.markPrice,
-                            indexPrice = update.indexPrice ?: current.indexPrice,
-                            fundingRate = update.fundingRate ?: current.fundingRate
-                        ),
-                        isOffline = false
-                    )
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(symbol, page, lifecycleOwner) {
+        fun startStream() {
+            if (page == 0) {
+                streamClient.connect(symbol) { update ->
+                    val current = state.ticker
+                    if (current != null) {
+                        state = state.copy(
+                            ticker = current.copy(
+                                lastPrice = update.lastPrice ?: current.lastPrice,
+                                priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
+                                markPrice = update.markPrice ?: current.markPrice,
+                                indexPrice = update.indexPrice ?: current.indexPrice,
+                                fundingRate = update.fundingRate ?: current.fundingRate
+                            ),
+                            isOffline = false
+                        )
+                    }
                 }
             }
         }
-        onDispose { streamClient.close() }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> startStream()
+                Lifecycle.Event.ON_STOP -> streamClient.close()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startStream()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            streamClient.close()
+        }
     }
 
     MaterialTheme(colorScheme = darkColorScheme(
