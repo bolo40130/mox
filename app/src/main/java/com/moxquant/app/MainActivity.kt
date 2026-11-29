@@ -123,6 +123,7 @@ private fun MoxApp() {
     var paperMessage by remember { mutableStateOf<String?>(null) }
     var paperBusy by remember { mutableStateOf(false) }
     var paperInitialCapital by remember { mutableStateOf("10000") }
+    var paperLoadedInitialCapital by remember { mutableStateOf<Double?>(null) }
     val modelFile = remember(symbol, interval, horizon) {
         File(context.filesDir, "models/" + symbol + "_" + interval + "_" + horizon + ".json")
     }
@@ -187,6 +188,12 @@ private fun MoxApp() {
             Triple(paperStore.account(), paperStore.positions(), paperStore.trades(100))
         }
         paperAccount = snapshot.first
+        snapshot.first?.let { loadedAccount ->
+            if (paperLoadedInitialCapital != loadedAccount.initialCash) {
+                paperInitialCapital = String.format(Locale.US, "%.2f", loadedAccount.initialCash)
+                paperLoadedInitialCapital = loadedAccount.initialCash
+            }
+        }
         paperPositions = snapshot.second
         paperTrades = snapshot.third
         paperDecisions = withContext(Dispatchers.IO) { paperStore.decisions(100) }
@@ -685,6 +692,14 @@ private fun PaperTradingPage(
                             enabled = !busy && (account.autoEnabled || autoSupported)
                         )
                     }
+                    OutlinedTextField(
+                        value = initialCapital,
+                        onValueChange = onInitialCapital,
+                        label = { Text("重置后的初始虚拟资金 (USDT)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy
+                    )
                     TextButton(
                         onClick = { showResetConfirm = true },
                         enabled = !busy,
