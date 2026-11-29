@@ -151,7 +151,8 @@ with right:
                   help=regime.get("description", "Insufficient data for regime classification."))
         atr_text = f"{regime['atr_percent']:.3f}%" if regime.get("atr_percent") is not None else "—"
         adx_text = f"{regime['adx_14']:.1f}" if regime.get("adx_14") is not None else "—"
-        st.caption("Risk context: " + regime.get("risk_level", "UNKNOWN") + " · ATR " + atr_text + " · ADX " + adx_text)
+        percentile_text = f"{regime['atr_percentile_rank']:.0f}th pct." if regime.get("atr_percentile_rank") is not None else "—"
+        st.caption("Risk context: " + regime.get("risk_level", "UNKNOWN") + " · ATR " + atr_text + " · ATR rank " + percentile_text + " · ADX " + adx_text)
         consensus = regime.get("higher_timeframe_consensus", "UNAVAILABLE")
         coupling = regime.get("cross_asset_coupling", "UNAVAILABLE")
         st.caption("Higher-timeframe alignment: " + consensus + " · BTC/ETH coupling: " + coupling)
