@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 import pandas as pd
 
 
 def merge_news_features(candles: pd.DataFrame, news: pd.DataFrame, symbol: str) -> pd.DataFrame:
-    """Attach only published news available by each candle timestamp."""
+    """Attach rolling news aggregates using only headlines published by each candle time."""
     result = candles.copy().sort_values("open_time").reset_index(drop=True)
     if result.empty:
         return result
@@ -17,8 +18,7 @@ def merge_news_features(candles: pd.DataFrame, news: pd.DataFrame, symbol: str) 
         f"news_sentiment_1h_{prefix}", f"news_sentiment_24h_{prefix}",
     ]
     if news.empty or "published_at" not in news:
-        for column in columns:
-            result[column] = 0.0
+        result[columns] = 0.0
         return result
 
     events = news.copy()
@@ -37,27 +37,26 @@ def merge_news_features(candles: pd.DataFrame, news: pd.DataFrame, symbol: str) 
             lambda assets: not assets or prefix.upper() in assets
         )]
     if events.empty:
-        for column in columns:
-            result[column] = 0.0
+        result[columns] = 0.0
         return result
 
     events["sentiment_score"] = pd.to_numeric(events["sentiment_score"], errors="coerce").fillna(0)
-    events = events.sort_values("published_at").set_index("published_at")
-    # Time-based rolling windows count only items published at or before each candle.
-    count_1h = events["sentiment_score"].rolling("1h").count()
-    count_24h = events["sentiment_score"].rolling("24h").count()
-    mean_1h = events["sentiment_score"].rolling("1h").mean()
-    mean_24h = events["sentiment_score"].rolling("24h").mean()
-    aggregates = pd.DataFrame({
-        "published_at": events.index,
-        columns[0]: count_1h.to_numpy(),
-        columns[1]: count_24h.to_numpy(),
-        columns[2]: mean_1h.to_numpy(),
-        columns[3]: mean_24h.to_numpy(),
-    }).sort_values("published_at")
-    result = pd.merge_asof(
-        result, aggregates, left_on="open_time", right_on="published_at",
-        direction="backward", allow_exact_matches=True,
-    ).drop(columns=["published_at"], errors="ignore")
-    result[columns] = result[columns].fillna(0.0)
+    events = events.sort_values("published_at").drop_duplicates(["published_at", "title"])
+    event_ns = events["published_at"].astype("int64").to_numpy()
+    scores = events["sentiment_score"].to_numpy(dtype=float)
+    prefix_sum = np.concatenate(([0.0], np.cumsum(scores)))
+    candle_ns = result["open_time"].astype("int64").to_numpy()
+
+    right = np.searchsorted(event_ns, candle_ns, side="right")
+    left_1h = np.searchsorted(event_ns, candle_ns - pd.Timedelta("1h").value, side="left")
+    left_24h = np.searchsorted(event_ns, candle_ns - pd.Timedelta("24h").value, side="left")
+    count_1h = right - left_1h
+    count_24h = right - left_24h
+    sum_1h = prefix_sum[right] - prefix_sum[left_1h]
+    sum_24h = prefix_sum[right] - prefix_sum[left_24h]
+
+    result[columns[0]] = count_1h.astype(float)
+    result[columns[1]] = count_24h.astype(float)
+    result[columns[2]] = np.divide(sum_1h, count_1h, out=np.zeros(len(result)), where=count_1h > 0)
+    result[columns[3]] = np.divide(sum_24h, count_24h, out=np.zeros(len(result)), where=count_24h > 0)
     return result
