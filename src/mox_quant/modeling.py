@@ -217,7 +217,11 @@ def predict_latest(
     price = float(last.close)
     low_return = max(-0.99, expected_return + low_residual)
     high_return = expected_return + high_residual
-    model_valid = artifact["metrics"]["model_beats_majority_baseline"]
+    metrics = artifact["metrics"]
+    model_valid = (
+        metrics["model_beats_majority_baseline"]
+        and metrics.get("walk_forward_beats_baseline", False)
+    )
     signal = "NO_EDGE"
     if model_valid:
         signal = "UP" if p_up >= 0.60 else ("DOWN" if p_up <= 0.40 else "NO_EDGE")
@@ -230,7 +234,7 @@ def predict_latest(
         "probability_up": p_up,
         "probability_down": 1 - p_up,
         "signal": signal,
-        "signal_gate": "model must beat majority-direction holdout baseline",
+        "signal_gate": "model must beat majority-direction baseline in walk-forward folds and final holdout",
         "expected_return": expected_return,
         "expected_price": price * (1 + expected_return),
         "empirical_price_band": {
@@ -238,7 +242,7 @@ def predict_latest(
             "high": price * (1 + high_return),
             "method": "holdout residual band; not a guaranteed prediction interval",
         },
-        "evaluation": artifact["metrics"],
+        "evaluation": metrics,
         "probabilities_calibrated": calibrator is not None,
         "warning": "Research estimate only; not a guaranteed prediction or trade instruction.",
     }
