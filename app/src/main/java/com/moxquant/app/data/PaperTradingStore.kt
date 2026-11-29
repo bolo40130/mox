@@ -228,6 +228,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             val equity = cash + unrealized
             if (equity <= 0.0) throw IllegalStateException("Virtual equity is depleted; trading stopped.")
 
+            val highWatermark = db.rawQuery(
+                "SELECT COALESCE(MAX(equity),?) FROM paper_snapshots", arrayOf(initialCash.toString())
+            ).use { cursor -> if (cursor.moveToFirst()) max(initialCash, cursor.getDouble(0)) else initialCash }
+            val drawdownHalt = equity / highWatermark - 1.0 <= -0.15
             val normalizedSignal = signal.uppercase()
             val alreadyProcessed = db.rawQuery(
                 "SELECT 1 FROM paper_decisions WHERE symbol=? AND source_open_time=? LIMIT 1",
@@ -237,7 +241,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 db.setTransactionSuccessful()
                 return PaperExecution("HOLD", false, null, "This closed candle has already been processed.")
             }
-            val direction: Int? = when {
+            val direction: Int? = if (drawdownHalt) 0 else when {
                 normalizedSignal in setOf("BULLISH_BIAS", "UP") && probabilityUp >= confidenceThreshold -> 1
                 normalizedSignal in setOf("BEARISH_BIAS", "DOWN") && probabilityUp <= 1.0 - confidenceThreshold -> -1
                 normalizedSignal == "NO_EDGE" || normalizedSignal == "HOLD" -> 0
@@ -255,7 +259,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             } else if (delta > 0) "BUY" else "SELL"
 
             val decisionId = UUID.randomUUID().toString()
-            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; confidenceThreshold=$confidenceThreshold"
+            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; confidenceThreshold=$confidenceThreshold; drawdownHalt=$drawdownHalt"
             db.insertOrThrow("paper_decisions", null, ContentValues().apply {
                 put("id", decisionId); put("symbol", symbol); put("signal", normalizedSignal)
                 put("probability_up", probabilityUp); put("action", action)
