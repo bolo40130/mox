@@ -90,3 +90,12 @@ def test_context_gate_suppresses_signal_when_regime_is_unavailable():
     result = apply_market_context_gate("DOWN", {"available": False, "risk_level": "UNKNOWN"})
     assert result["signal"] == "NO_EDGE"
     assert result["reasons"] == ["market_regime_unavailable"]
+
+
+def test_tied_atr_distribution_is_not_mislabeled_as_extreme_volatility():
+    frame = _candles(np.full(180, 100.0))
+    frame["high"] = np.where(np.arange(len(frame)) % 2 == 0, 101.0, 100.5)
+    frame["low"] = np.where(np.arange(len(frame)) % 2 == 0, 99.0, 99.5)
+    report = classify_market_regime(frame)
+    assert report["available"] is True
+    assert report["risk_level"] != "HIGH"
