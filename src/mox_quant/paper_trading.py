@@ -394,3 +394,77 @@ class PaperTradingLedger:
             "realized_pnl": float(orders["realized_pnl"]),
             "gross_exposure": float(latest["gross_exposure"]) if latest else 0.0,
         }
+
+
+def apply_model_forecast(
+    ledger: PaperTradingLedger,
+    *,
+    account_id: str,
+    symbol: str,
+    market: Market,
+    forecast: dict,
+    price: float,
+    confidence_threshold: float = 0.62,
+    target_equity_fraction: float = 0.20,
+    leverage: float = 1.0,
+    fee_bps: float = 5.0,
+    source: str = "mox-model",
+) -> dict:
+    """Translate an approved model direction into a bounded paper target position."""
+    if not math.isfinite(price) or price <= 0:
+        raise ValueError("A positive finite execution mark is required.")
+    if not 0.5 < confidence_threshold < 1:
+        raise ValueError("Confidence threshold must be between 0.5 and 1.")
+    if not 0 < target_equity_fraction <= 0.35:
+        raise ValueError("Target equity fraction must be in (0, 0.35].")
+    signal = str(forecast.get("signal", "NO_EDGE")).upper()
+    probability_up = float(forecast.get("probability_up", forecast.get("probabilityUp", 0.5)))
+    if not math.isfinite(probability_up) or not 0 <= probability_up <= 1:
+        raise ValueError("Forecast probability must be finite and in [0, 1].")
+    confidence = probability_up if signal in ("UP", "BULLISH_BIAS") else 1.0 - probability_up
+    positions = [p for p in ledger.positions(account_id) if p.symbol == symbol.upper() and p.market == market]
+    current = positions[0].quantity if positions else 0.0
+    summary = ledger.summary({symbol.upper(): price}, account_id)
+    equity = float(summary["equity"])
+    if equity <= 0:
+        raise ValueError("Paper account equity is depleted; automatic trading is disabled.")
+
+    direction = 0
+    if signal in ("UP", "BULLISH_BIAS") and probability_up >= confidence_threshold:
+        direction = 1
+    elif signal in ("DOWN", "BEARISH_BIAS") and probability_up <= 1.0 - confidence_threshold:
+        direction = -1
+    elif signal in ("NO_EDGE", "HOLD"):
+        direction = 0
+
+    if market == "equity":
+        target_quantity = equity * target_equity_fraction / price if direction > 0 else 0.0
+    else:
+        target_quantity = direction * equity * target_equity_fraction / price
+
+    delta = target_quantity - current
+    action = "HOLD" if abs(delta * price) < max(1.0, equity * 0.005) else (
+        "BUY" if delta > 0 else "SELL"
+    )
+    rationale = (
+        f"signal={signal}; probability_up={probability_up:.4f}; confidence={confidence:.4f}; "
+        f"threshold={confidence_threshold:.4f}; target_fraction={target_equity_fraction:.3f}; "
+        f"current_quantity={current:.8f}; target_quantity={target_quantity:.8f}"
+    )
+    decision_id = ledger.record_decision(
+        account_id, symbol, market, action, min(max(confidence, 0.0), 1.0),
+        rationale, source=source,
+    )
+    order_id = None
+    if action != "HOLD":
+        order_id = ledger.execute_order(
+            account_id, symbol, market, "buy" if delta > 0 else "sell",
+            abs(delta), price, leverage=leverage, fee_bps=fee_bps,
+            reason=rationale, decision_id=decision_id,
+            max_symbol_fraction=max(0.35, target_equity_fraction + 0.02),
+        )
+    return {
+        "decision_id": decision_id, "order_id": order_id, "action": action,
+        "target_quantity": target_quantity, "current_quantity": current,
+        "confidence": confidence, "signal": signal, "executed": order_id is not None,
+    }
