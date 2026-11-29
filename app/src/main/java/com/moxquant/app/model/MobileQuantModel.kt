@@ -58,6 +58,12 @@ data class MobileForecast(
     val validationBrier: Double,
     val atrPercent: Double,
     val realizedVolatilityPercent: Double,
+    val marketRegime: String,
+    val riskLevel: String,
+    val atrPercentile: Double,
+    val supportPrice: Double?,
+    val resistancePrice: Double?,
+    val contextGateReasons: List<String>,
     val sourceOpenTime: Long,
     val sourcePrice: Double
 )
@@ -427,12 +433,30 @@ object MobileQuantModel {
             .coerceIn(-0.95, 0.95)
         val sourceCandle = ordered.lastOrNull() ?: return null
         val lastPrice = sourceCandle.close
-        val signal = when {
+        val marketContext = mobileMarketContext(ordered)
+        val candidateSignal = when {
             !model.edgeApproved -> "NO_EDGE"
             probability >= .58 -> "BULLISH_BIAS"
             probability <= .42 -> "BEARISH_BIAS"
             else -> "NO_EDGE"
         }
+        val gateReasons = mutableListOf<String>()
+        if (candidateSignal != "NO_EDGE") {
+            if (marketContext.riskLevel == "HIGH") gateReasons.add("HIGH_VOLATILITY")
+            if (candidateSignal == "BULLISH_BIAS" && marketContext.regime == "TREND_DOWN") {
+                gateReasons.add("CONFLICTING_TREND")
+            }
+            if (candidateSignal == "BEARISH_BIAS" && marketContext.regime == "TREND_UP") {
+                gateReasons.add("CONFLICTING_TREND")
+            }
+            if (candidateSignal == "BULLISH_BIAS" && marketContext.nearResistance) {
+                gateReasons.add("NEAR_RESISTANCE")
+            }
+            if (candidateSignal == "BEARISH_BIAS" && marketContext.nearSupport) {
+                gateReasons.add("NEAR_SUPPORT")
+            }
+        }
+        val signal = if (gateReasons.isEmpty()) candidateSignal else "NO_EDGE"
         return MobileForecast(
             probability, expectedReturn, lastPrice * (1.0 + expectedReturn),
             max(lastPrice * (1.0 + expectedReturn + model.residualLow), 0.01),
@@ -441,7 +465,66 @@ object MobileQuantModel {
             signal, model.accuracy, model.baseline, model.brier, model.returnMae,
             model.validationAccuracy, model.validationBaseline, model.validationBrier,
             xRaw[11] * 100.0, xRaw[13] * 100.0,
+            marketContext.regime, marketContext.riskLevel, marketContext.atrPercentile,
+            marketContext.support, marketContext.resistance, gateReasons,
             sourceCandle.openTime, sourceCandle.close
+        )
+    }
+
+    private data class MobileMarketContext(
+        val regime: String,
+        val riskLevel: String,
+        val atrPercentile: Double,
+        val support: Double?,
+        val resistance: Double?,
+        val nearSupport: Boolean,
+        val nearResistance: Boolean
+    )
+
+    private fun mobileMarketContext(candles: List<Candle>): MobileMarketContext {
+        val ordered = candles.sortedBy { it.openTime }
+        val close = DoubleArray(ordered.size) { ordered[it].close }
+        val ema12 = ema(close, 12)
+        val ema26 = ema(close, 26)
+        val ema50 = ema(close, 50)
+        val atr = DoubleArray(ordered.size)
+        for (i in 14 until ordered.size) {
+            var total = 0.0
+            for (j in i - 13..i) {
+                val previous = close[j - 1]
+                total += max(ordered[j].high - ordered[j].low,
+                    max(abs(ordered[j].high - previous), abs(ordered[j].low - previous)))
+            }
+            atr[i] = total / 14.0
+        }
+        val last = ordered.lastIndex
+        val start = max(14, last - 95)
+        val trailing = (start..last).map { atr[it] / max(close[it], 1e-12) }
+            .filter { it.isFinite() && it >= 0.0 }
+        val currentAtrPercent = atr[last] / max(close[last], 1e-12)
+        val percentile = if (trailing.isEmpty()) 0.0 else
+            trailing.count { it <= currentAtrPercent }.toDouble() / trailing.size
+        val highVolatility = trailing.size >= 24 && percentile >= 0.90
+        val regime = when {
+            highVolatility -> "HIGH_VOLATILITY"
+            ema12[last] > ema26[last] && ema26[last] > ema50[last] -> "TREND_UP"
+            ema12[last] < ema26[last] && ema26[last] < ema50[last] -> "TREND_DOWN"
+            else -> "RANGE"
+        }
+        val priorStart = max(0, last - 50)
+        val priorIndices = priorStart until last
+        val priorHighs = priorIndices.map { ordered[it].high }.filter { it >= close[last] }
+        val priorLows = priorIndices.map { ordered[it].low }.filter { it <= close[last] }
+        val resistance = priorHighs.minOrNull()
+        val support = priorLows.maxOrNull()
+        val atrPrice = atr[last]
+        val nearResistance = resistance != null && atrPrice > 0.0 &&
+            resistance - close[last] <= 0.5 * atrPrice
+        val nearSupport = support != null && atrPrice > 0.0 &&
+            close[last] - support <= 0.5 * atrPrice
+        return MobileMarketContext(
+            regime, if (highVolatility) "HIGH" else "NORMAL", percentile * 100.0,
+            support, resistance, nearSupport, nearResistance
         )
     }
 
