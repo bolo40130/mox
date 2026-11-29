@@ -14,7 +14,7 @@ class MarketRepository(
         return history
     }
 
-    suspend fun syncDerivatives(symbol: String, days: Int = 30): Pair<Int, Int> {
+    suspend fun syncDerivatives(symbol: String, days: Int = 365): Pair<Int, Int> {
         val funding = api.fetchFundingHistory(symbol, days)
         val openInterest = api.fetchOpenInterestHistory(symbol, "5m", minOf(days, 30))
         local.saveFunding(symbol, funding)
