@@ -125,6 +125,10 @@ private fun MoxApp() {
         state = MarketScreenState(symbol = symbol, interval = interval, isLoading = true)
         refreshMarket()
     }
+    LaunchedEffect(symbol, interval, horizon) {
+        mobileBacktest = null
+        backtestMessage = null
+    }
     LaunchedEffect(page, symbol, interval) {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
         if (page == 3) {
