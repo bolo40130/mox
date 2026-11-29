@@ -45,12 +45,15 @@ def train_model(
     horizon_bars: int,
     model_dir: Path,
     train_fraction: float = 0.8,
+    market_type: str = "crypto",
 ) -> dict:
     if not 0.6 <= train_fraction <= 0.9:
         raise ValueError("train_fraction must be between 0.6 and 0.9")
     if horizon_bars < 1:
         raise ValueError("horizon_bars must be >= 1")
-    quality = inspect_candles(frame, interval)
+    if market_type not in {"crypto", "equity"} or (market_type == "equity" and interval != "1d"):
+        raise ValueError("Equity models support daily candles only.")
+    quality = inspect_candles(frame, interval, market_type=market_type)
     if not quality["ok"]:
         raise ValueError(f"Refusing to train on invalid candle history: {quality}")
     ordered = frame.sort_values("open_time").drop_duplicates("open_time").reset_index(drop=True)
@@ -61,11 +64,20 @@ def train_model(
     data = data.dropna(subset=columns + ["target", "future_return"]).copy()
     if len(data) < 500:
         raise ValueError(f"Only {len(data)} usable rows; collect more history (minimum 500).")
-    expected_interval = pd.Timedelta(milliseconds=INTERVAL_MS[interval])
-    if not data["open_time"].diff().dropna().eq(expected_interval).all():
+    deltas = data["open_time"].diff().dropna()
+    if market_type == "equity":
+        day_steps = deltas / pd.Timedelta(days=1)
+        regular_sessions = (
+            np.isclose(day_steps.to_numpy(dtype=float), np.round(day_steps.to_numpy(dtype=float))).all()
+            and day_steps.between(1, 4).all()
+        )
+    else:
+        expected_interval = pd.Timedelta(milliseconds=INTERVAL_MS[interval])
+        regular_sessions = deltas.eq(expected_interval).all()
+    if not regular_sessions:
         raise ValueError(
-            "Feature-complete training rows contain candle gaps; repair or recollect history "
-            "instead of compressing time before chronological splitting."
+            "Feature-complete training rows contain missing or irregular sessions; "
+            "repair or recollect history instead of compressing time before chronological splitting."
         )
 
     split = int(len(data) * train_fraction)
@@ -177,7 +189,8 @@ def train_model(
         **walk_forward_metrics,
     }
     artifact = {
-        "schema_version": 4,
+        "schema_version": 5,
+        "market_type": market_type,
         "classifiers": classifiers,
         "regressors": regressors,
         "probability_calibrator": calibrator,
@@ -214,18 +227,18 @@ def predict_latest(
     interval: str,
     horizon_bars: int,
     model_dir: Path,
+    market_type: str = "crypto",
 ) -> dict:
     path = model_dir / f"{symbol}_{interval}_{horizon_bars}.joblib"
     if not path.exists():
         raise FileNotFoundError(f"Model missing: {path}; run mox train first.")
     artifact = joblib.load(path)
-    if artifact.get("schema_version") != 4:
+    if artifact.get("schema_version") != 5:
         raise ValueError("Model artifact is outdated; retrain with the current Mox Quant version.")
-    if (artifact["symbol"], artifact["interval"], artifact["horizon_bars"]) != (
-        symbol, interval, horizon_bars
-    ):
+    if (artifact["symbol"], artifact["interval"], artifact["horizon_bars"],
+        artifact.get("market_type", "crypto")) != (symbol, interval, horizon_bars, market_type):
         raise ValueError("Saved model metadata does not match request.")
-    quality = inspect_candles(frame, interval)
+    quality = inspect_candles(frame, interval, market_type=market_type)
     if not quality["ok"]:
         raise ValueError(f"Refusing to predict from invalid candle history: {quality}")
     ordered = frame.sort_values("open_time").drop_duplicates("open_time")
