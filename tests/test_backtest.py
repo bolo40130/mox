@@ -53,3 +53,29 @@ def test_backtest_rejects_nonfinite_prices_and_unaligned_funding():
         simulate_directional_strategy(
             clean, pd.Series([0.7, 0.7]), funding_rate=pd.Series([0.0001])
         )
+
+
+
+def test_volatility_targeting_uses_lagged_data_and_caps_exposure():
+    close = 100.0 * np.exp(np.cumsum(np.sin(np.arange(100) / 4.0) * 0.002))
+    frame = pd.DataFrame({"close": close})
+    probs = pd.Series([0.9] * len(frame))
+    result = simulate_directional_strategy(
+        frame, probs, fee_bps=0, slippage_bps=0,
+        target_annual_volatility=0.20, volatility_lookback=10, max_exposure=0.75,
+    )
+    assert result["risk_sizing_enabled"] is True
+    assert 0 < result["average_abs_position"] <= 0.75
+    assert result["max_abs_position"] <= 0.75
+    assert result["exposure"] < 1.0
+
+
+def test_volatility_targeting_rejects_invalid_parameters():
+    frame = pd.DataFrame({"close": [100.0, 101.0, 102.0]})
+    probs = pd.Series([0.8, 0.8, 0.8])
+    with pytest.raises(ValueError):
+        simulate_directional_strategy(frame, probs, target_annual_volatility=0)
+    with pytest.raises(ValueError):
+        simulate_directional_strategy(frame, probs, volatility_lookback=1)
+    with pytest.raises(ValueError):
+        simulate_directional_strategy(frame, probs, max_exposure=1.5)
