@@ -9,8 +9,6 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.Locale
-import kotlin.math.max
-import kotlin.math.min
 import java.util.concurrent.TimeUnit
 
 data class MarketStreamUpdate(
