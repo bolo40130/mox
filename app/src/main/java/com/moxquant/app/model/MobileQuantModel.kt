@@ -593,12 +593,14 @@ object MobileQuantModel {
         val candidateCount = (candles.size - 50 - horizon).coerceAtLeast(1)
         val sampleStride = max(1, (candidateCount + 49_999) / 50_000)
         for (i in 50 until candles.size - horizon step sampleStride) {
-            if (!hasContiguousWindow(candles, i, 50, horizon, intervalMillis)) continue
-            val x = featureAt(candles, i, indicators) ?: continue
-            val futureReturn = candles[i + horizon].close / candles[i].close - 1.0
-            if (futureReturn.isFinite()) {
-                rows.add(Sample(x, if (futureReturn > 0) 1.0 else 0.0, futureReturn, i))
+            require(hasContiguousWindow(candles, i, 50, horizon, intervalMillis)) {
+                "Candle history contains gaps inside a training or evaluation window; recollect contiguous history"
             }
+            val x = featureAt(candles, i, indicators)
+                ?: throw IllegalArgumentException("A selected training row contains invalid or non-finite features")
+            val futureReturn = candles[i + horizon].close / candles[i].close - 1.0
+            require(futureReturn.isFinite()) { "A selected training row has a non-finite future return" }
+            rows.add(Sample(x, if (futureReturn > 0) 1.0 else 0.0, futureReturn, i))
         }
         return rows
     }
