@@ -352,7 +352,10 @@ object MobileQuantModel {
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         if (!validCandles(ordered) || !validCandles(otherAssetCandles) ||
             !hasRegularIntervals(otherAssetCandles)) return null
-        if (fundingRows.any { !it.fundingRate.isFinite() || !it.markPrice.isFinite() || it.markPrice < 0.0 }) return null
+        if (fundingRows.any {
+                it.fundingTime <= 0L || !it.fundingRate.isFinite() ||
+                    !it.markPrice.isFinite() || it.markPrice < 0.0
+            }) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (model.asset != asset || model.horizon != horizon || model.intervalMillis != intervalMillis) return null
