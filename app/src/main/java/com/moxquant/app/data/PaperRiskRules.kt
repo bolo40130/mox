@@ -102,10 +102,10 @@ object PaperRiskRules {
         val liquidation = if (config.leverage <= 1.0) null else {
             val walletPerUnitAfterOpenFee = marginPerUnit - openingFeePerUnit
             val raw = if (side > 0) {
-                (entryPrice - walletPerUnitAfterOpenFee + maintenancePerUnit) /
+                (entryPrice - walletPerUnitAfterOpenFee - maintenancePerUnit) /
                     (1.0 - tier.maintenanceMarginRate)
             } else {
-                (entryPrice + walletPerUnitAfterOpenFee - maintenancePerUnit) /
+                (entryPrice + walletPerUnitAfterOpenFee + maintenancePerUnit) /
                     (1.0 + tier.maintenanceMarginRate)
             }
             raw.takeIf { it.isFinite() && it > 0.0 }
