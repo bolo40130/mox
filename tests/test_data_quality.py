@@ -60,3 +60,26 @@ def test_open_times_must_align_to_exchange_interval():
     result = inspect_candles(_candles(times), "5m")
     assert result["misaligned_open_times"] == 1
     assert result["ok"] is False
+
+
+def test_daily_equity_allows_weekends_but_rejects_long_missing_sessions():
+    opens = pd.to_datetime([
+        "2025-01-02T00:00:00Z", "2025-01-03T00:00:00Z",
+        "2025-01-06T00:00:00Z", "2025-01-07T00:00:00Z",
+    ])
+    frame = pd.DataFrame({
+        "open_time": opens,
+        "close_time": opens + pd.Timedelta(days=1) - pd.Timedelta(milliseconds=1),
+        "open": [100.0] * 4, "high": [102.0] * 4, "low": [99.0] * 4,
+        "close": [101.0] * 4, "volume": [1000.0] * 4,
+    })
+    result = inspect_candles(frame, "1d", market_type="equity")
+    assert result["ok"] is True
+    assert result["gaps"] == 0
+    assert result["irregular_intervals"] == 0
+
+    frame.loc[3, "open_time"] = pd.Timestamp("2025-01-13T00:00:00Z")
+    frame.loc[3, "close_time"] = frame.loc[3, "open_time"] + pd.Timedelta(days=1) - pd.Timedelta(milliseconds=1)
+    result = inspect_candles(frame, "1d", market_type="equity")
+    assert result["ok"] is False
+    assert result["gaps"] == 1
