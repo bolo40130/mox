@@ -105,7 +105,8 @@ class MarketStore:
             funding_time = pd.Timestamp(item["fundingTime"])
             rate = float(item["fundingRate"])
             mark = item.get("markPrice")
-            mark_price = None if mark in (None, "") or pd.isna(mark) else float(mark)
+            mark_missing = mark is None or (isinstance(mark, str) and not mark.strip()) or pd.isna(mark)
+            mark_price = None if mark_missing else float(mark)
             if pd.isna(funding_time) or not math.isfinite(rate):
                 raise ValueError("Funding observations require valid timestamps and finite rates.")
             if mark_price is not None and (not math.isfinite(mark_price) or mark_price < 0):
