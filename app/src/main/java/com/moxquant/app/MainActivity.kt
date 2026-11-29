@@ -477,7 +477,7 @@ private fun MoxApp() {
                                 withContext(Dispatchers.IO) {
                                     paperStore.executeForecast(
                                         symbol, prediction.signal, prediction.probabilityUp, price,
-                                        feeBps = 7.0
+                                        sourceOpenTime = prediction.sourceOpenTime, feeBps = 7.0
                                     )
                                 }
                                 refreshPaperState()
