@@ -348,6 +348,12 @@ object MobileQuantModel {
         val calibrationEnd = (samples.size * .75).toInt().coerceAtLeast(trainEnd + horizon + 50)
         val holdoutStart = (samples.size * .85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
         if (holdoutStart >= samples.size) return null
+        val firstEntryIndex = samples[holdoutStart].candleIndex + 1
+        val lastExitIndex = samples.last().candleIndex + horizon
+        if (firstEntryIndex >= ordered.size || lastExitIndex >= ordered.size) return null
+        if (!hasFundingCoverage(
+                fundingRows, ordered[firstEntryIndex].openTime, ordered[lastExitIndex].closeTime
+            )) return null
         val netReturns = ArrayList<Double>()
         var index = holdoutStart
         var nextAllowedCandleIndex = 0
@@ -412,6 +418,25 @@ object MobileQuantModel {
             netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe,
             model.validationEdgeApproved
         )
+    }
+
+    private fun hasFundingCoverage(
+        fundingRows: List<FundingObservation>,
+        startTime: Long,
+        endTime: Long
+    ): Boolean {
+        if (fundingRows.isEmpty() || startTime > endTime) return false
+        val maximumGap = 12L * 60L * 60L * 1000L
+        val times = fundingRows.asSequence().map { it.fundingTime }.distinct().sorted().toList()
+        val previous = times.lastOrNull { it <= startTime } ?: return false
+        if (startTime - previous > maximumGap) return false
+        var last = previous
+        for (time in times) {
+            if (time <= previous || time > endTime) continue
+            if (time - last > maximumGap) return false
+            last = time
+        }
+        return endTime - last <= maximumGap
     }
 
     fun predict(
