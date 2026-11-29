@@ -43,3 +43,15 @@ def test_regime_reports_higher_timeframe_alignment_and_cross_asset_coupling():
     assert report["higher_timeframe_consensus"] == "UP"
     assert report["higher_timeframes_aligned"] is True
     assert report["cross_asset_coupling"] == "HIGH"
+
+def test_support_resistance_excludes_current_candle_and_reports_atr_distance():
+    frame = _candles(np.full(180, 100.0))
+    frame.loc[frame.index[-1], "high"] = 200.0
+    frame.loc[frame.index[-1], "low"] = 50.0
+    report = classify_market_regime(frame)
+    levels = report["price_levels"]
+    assert levels["resistance"] < 110.0
+    assert levels["support"] > 90.0
+    assert levels["support_distance_atr"] >= 0
+    assert levels["resistance_distance_atr"] >= 0
+    assert levels["method"].endswith("current candle excluded")
