@@ -161,7 +161,7 @@ private fun MoxApp() {
     DisposableEffect(symbol, page, lifecycleOwner) {
         fun startStream() {
             if (page == 0) {
-                streamClient.connect(symbol) { update ->
+                streamClient.connect(symbol, interval) { update ->
                     val current = state.ticker
                     if (current != null) {
                         state = state.copy(
