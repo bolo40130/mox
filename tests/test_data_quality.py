@@ -49,3 +49,14 @@ def test_invalid_timestamps_are_reported():
     result = inspect_candles(frame, "5m")
     assert result["invalid_timestamps"] == 1
     assert result["ok"] is False
+
+
+
+def test_open_times_must_align_to_exchange_interval():
+    times = pd.to_datetime([
+        "2025-01-01T00:00:00Z", "2025-01-01T00:05:00Z",
+        "2025-01-01T00:11:00Z",
+    ])
+    result = inspect_candles(_candles(times), "5m")
+    assert result["misaligned_open_times"] == 1
+    assert result["ok"] is False
