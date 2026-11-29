@@ -37,6 +37,7 @@ class MarketApi {
                     if (!retryable || attempt == 2) {
                         throw IllegalStateException("Binance HTTP $code")
                     }
+                    response.close()
                     Thread.sleep(retrySeconds.coerceIn(1L, 3L) * 1_000L)
                 }
             } catch (e: InterruptedException) {
