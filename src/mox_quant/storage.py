@@ -8,7 +8,7 @@ import pandas as pd
 
 
 class MarketStore:
-    """Small local SQLite store for immutable source records and collection metadata."""
+    """Local SQLite store for source records, deduplication and collection history."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -31,6 +31,10 @@ class MarketStore:
                 CREATE TABLE IF NOT EXISTS funding (
                     symbol TEXT NOT NULL, funding_time TEXT NOT NULL, rate REAL NOT NULL,
                     mark_price REAL, PRIMARY KEY(symbol, funding_time)
+                );
+                CREATE TABLE IF NOT EXISTS open_interest (
+                    symbol TEXT NOT NULL, period TEXT NOT NULL, timestamp TEXT NOT NULL,
+                    amount REAL, value REAL, PRIMARY KEY(symbol, period, timestamp)
                 );
                 CREATE TABLE IF NOT EXISTS news (
                     id TEXT PRIMARY KEY, source_feed TEXT NOT NULL, published_at TEXT,
@@ -79,6 +83,58 @@ class MarketStore:
                 frame[column] = pd.to_datetime(frame[column], utc=True)
         return frame
 
+    def upsert_funding(self, symbol: str, frame: pd.DataFrame) -> int:
+        if frame.empty:
+            return 0
+        rows = []
+        for item in frame.to_dict(orient="records"):
+            mark = item.get("markPrice")
+            rows.append((symbol, pd.Timestamp(item["fundingTime"]).isoformat(),
+                         float(item["fundingRate"]), None if mark in (None, "") else float(mark)))
+        with self._connect() as db:
+            db.executemany(
+                "INSERT INTO funding VALUES(?,?,?,?) "
+                "ON CONFLICT(symbol,funding_time) DO UPDATE SET rate=excluded.rate,mark_price=excluded.mark_price",
+                rows,
+            )
+        return len(rows)
+
+    def load_funding(self, symbol: str) -> pd.DataFrame:
+        with self._connect() as db:
+            frame = pd.read_sql_query(
+                "SELECT funding_time AS fundingTime, rate AS fundingRate, mark_price AS markPrice "
+                "FROM funding WHERE symbol=? ORDER BY funding_time", db, params=(symbol,),
+            )
+        if not frame.empty:
+            frame["fundingTime"] = pd.to_datetime(frame["fundingTime"], utc=True)
+        return frame
+
+    def upsert_open_interest(self, symbol: str, period: str, frame: pd.DataFrame) -> int:
+        if frame.empty:
+            return 0
+        rows = [(symbol, period, pd.Timestamp(r["timestamp"]).isoformat(),
+                 float(r["sumOpenInterest"]), float(r["sumOpenInterestValue"]))
+                for r in frame.to_dict(orient="records")]
+        with self._connect() as db:
+            db.executemany(
+                "INSERT INTO open_interest VALUES(?,?,?,?,?) "
+                "ON CONFLICT(symbol,period,timestamp) DO UPDATE SET "
+                "amount=excluded.amount,value=excluded.value",
+                rows,
+            )
+        return len(rows)
+
+    def load_open_interest(self, symbol: str, period: str) -> pd.DataFrame:
+        with self._connect() as db:
+            frame = pd.read_sql_query(
+                "SELECT timestamp,amount AS sumOpenInterest,value AS sumOpenInterestValue "
+                "FROM open_interest WHERE symbol=? AND period=? ORDER BY timestamp",
+                db, params=(symbol, period),
+            )
+        if not frame.empty:
+            frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True)
+        return frame
+
     def upsert_news(self, items: list[dict]) -> int:
         from datetime import datetime, timezone
         fetched = datetime.now(timezone.utc).isoformat()
@@ -88,9 +144,7 @@ class MarketStore:
             float(item.get("sentiment_score", 0)), item.get("sentiment_method", "unknown"),
         ) for item in items]
         with self._connect() as db:
-            db.executemany(
-                "INSERT OR IGNORE INTO news VALUES(?,?,?,?,?,?,?,?,?)", rows
-            )
+            db.executemany("INSERT OR IGNORE INTO news VALUES(?,?,?,?,?,?,?,?,?)", rows)
         return len(rows)
 
     def load_news(self, since: str | None = None) -> pd.DataFrame:
