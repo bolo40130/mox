@@ -360,8 +360,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     total
                 }
                 val gross = abs(nextQuantity * price) + otherGross
-                if (nextEquity <= 0 || abs(nextQuantity * price) > nextEquity * 0.35 * leverage ||
-                    gross > nextEquity * 1.5 || abs(nextQuantity * price) / leverage > nextEquity
+                if (nextEquity <= 0 || abs(nextQuantity * price) > nextEquity * 0.35 * leverage + 1e-8 ||
+                    gross > nextEquity * 1.5 + 1e-8 || abs(nextQuantity * price) / leverage > nextEquity + 1e-8
                 ) throw IllegalArgumentException("Order exceeds the virtual account risk limits.")
 
                 db.execSQL("UPDATE paper_account SET cash=? WHERE id=1", arrayOf(nextCash))
