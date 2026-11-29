@@ -25,7 +25,10 @@ def test_training_purges_horizon_overlap_and_saves_holdout_predictions(tmp_path)
     result = train_model(frame, "BTCUSDT", "5m", 3, tmp_path)
     metrics = result["metrics"]
     assert metrics["samples_purged"] == 6
-    assert metrics["validation_method"] == "chronological_holdout_with_calibration_and_horizon_purges"
+    assert metrics["validation_method"] == (
+        "purged_expanding_walk_forward_plus_chronological_calibration_and_holdout"
+    )
+    assert metrics["walk_forward_folds"] >= 1
     assert metrics["probabilities_calibrated"] is True
     assert (tmp_path / "BTCUSDT_5m_3.joblib").exists()
     assert (tmp_path / "BTCUSDT_5m_3.predictions.parquet").exists()
