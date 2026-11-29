@@ -17,6 +17,7 @@ from sklearn.metrics import (
     mean_squared_error, roc_auc_score,
 )
 
+from mox_quant.data_quality import inspect_candles
 from mox_quant.features import add_direction_target, build_features
 from mox_quant.validation import evaluate_walk_forward
 
@@ -47,6 +48,9 @@ def train_model(
         raise ValueError("train_fraction must be between 0.6 and 0.9")
     if horizon_bars < 1:
         raise ValueError("horizon_bars must be >= 1")
+    quality = inspect_candles(frame, interval)
+    if not quality["ok"]:
+        raise ValueError(f"Refusing to train on invalid candle history: {quality}")
     ordered = frame.sort_values("open_time").drop_duplicates("open_time").reset_index(drop=True)
     data = add_direction_target(build_features(ordered), horizon_bars)
     columns = _feature_columns(data)
