@@ -26,6 +26,9 @@ data class MobileTrainingResult(
     val majorityBaseline: Double,
     val brierScore: Double,
     val returnMae: Double,
+    val validationAccuracy: Double,
+    val validationBaseline: Double,
+    val validationBrier: Double,
     val edgeApproved: Boolean
 )
 
@@ -50,6 +53,9 @@ data class MobileForecast(
     val majorityBaseline: Double,
     val brierScore: Double,
     val returnMae: Double,
+    val validationAccuracy: Double,
+    val validationBaseline: Double,
+    val validationBrier: Double,
     val sourceOpenTime: Long,
     val sourcePrice: Double
 )
@@ -79,6 +85,9 @@ private data class ModelData(
     val accuracy: Double,
     val baseline: Double,
     val brier: Double,
+    val validationAccuracy: Double,
+    val validationBaseline: Double,
+    val validationBrier: Double,
     val returnMae: Double,
     val edgeApproved: Boolean
 )
