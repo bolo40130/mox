@@ -158,6 +158,9 @@ private fun MoxApp() {
         val mark = state.ticker?.markPrice?.takeIf { it > 0.0 }
             ?: state.candles.lastOrNull()?.close
         val prices = if (mark != null) mapOf(symbol to mark) else emptyMap()
+        if (prices.isNotEmpty()) {
+            withContext(Dispatchers.IO) { paperStore.liquidateBreachedPositions(prices) }
+        }
         val snapshot = withContext(Dispatchers.IO) {
             Triple(paperStore.account(), paperStore.positions(), paperStore.trades(100))
         }
@@ -691,8 +694,10 @@ private fun PaperTradingPage(
                         onValueChange = { draftSettings = draftSettings.copy(closeFeeRate = it.toDouble()) },
                         valueRange = 0f..0.10f, steps = 99
                     )
-                    Text("200x 是软件模拟上限，不代表所有币种/仓位都能使用。当前强平估算仍是独立风险模型，尚未接入每个合约的实时档位数据；高杠杆结果仅供压力测试。",
+                    Text("200x 是软件模拟上限，不代表所有币种/仓位都能使用。强平按标记价格和简化维持保证金率检查，不等同于币安实时档位、保险基金或交易所强平引擎。",
                         color = Gold, fontSize = 9.sp)
+                    Text("强平检查发生在行情刷新和自动任务执行时（自动任务约每 15 分钟），不是实时监控；快速波动可能跳过模拟触发价。请仅用于模拟与压力测试。",
+                        color = Down, fontSize = 9.sp)
                     Button(
                         onClick = { onSettingsChange(draftSettings) },
                         enabled = !busy && draftSettings != settings,
