@@ -10,7 +10,6 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sqrt
 
 data class TechnicalSnapshot(
