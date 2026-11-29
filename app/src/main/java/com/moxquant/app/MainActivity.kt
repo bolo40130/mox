@@ -342,7 +342,7 @@ private fun MoxApp() {
                                 isTraining = false
                             }
                         }
-                    }                    }, modifier = Modifier.padding(padding)
+                    }, modifier = Modifier.padding(padding)
                 )
                 3 -> HistoryPage(
                     records = forecastHistory, backtest = mobileBacktest, isBacktesting = isBacktesting,
