@@ -22,7 +22,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 ## Device and build
 
 - Primary device: ASUS ROG Phone 7, Snapdragon 8 Gen 2, Adreno 740.
-- Android build: JDK 17, Android SDK 35, Gradle / Android Studio.
+- Android build: JDK 17, Android SDK 35, Gradle 8.9, Android Gradle Plugin 8.7.3 / Android Studio.
 - Open the repository in Android Studio, sync Gradle and build the `app` module.
 
 ## Local storage and network behavior
