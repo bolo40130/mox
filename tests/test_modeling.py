@@ -1,10 +1,10 @@
 import numpy as np
 import pandas as pd
 
-from mox_quant.modeling import train_model
+from mox_quant.modeling import predict_latest, train_model
 
 
-def test_training_purges_horizon_overlap(tmp_path):
+def test_training_purges_horizon_overlap_and_saves_holdout_predictions(tmp_path):
     n = 900
     rng = np.random.default_rng(7)
     returns = rng.normal(0.0002, 0.01, n)
@@ -24,6 +24,13 @@ def test_training_purges_horizon_overlap(tmp_path):
     })
     result = train_model(frame, "BTCUSDT", "5m", 3, tmp_path)
     metrics = result["metrics"]
-    assert metrics["samples_purged"] == 3
-    assert metrics["validation_method"] == "chronological_holdout_with_horizon_purge"
+    assert metrics["samples_purged"] == 6
+    assert metrics["validation_method"] == "chronological_holdout_with_calibration_and_horizon_purges"
+    assert metrics["probabilities_calibrated"] is True
     assert (tmp_path / "BTCUSDT_5m_3.joblib").exists()
+    assert (tmp_path / "BTCUSDT_5m_3.predictions.parquet").exists()
+
+    forecast = predict_latest(frame, "BTCUSDT", "5m", 3, tmp_path)
+    assert 0 <= forecast["probability_up"] <= 1
+    assert "expected_price" in forecast
+    assert forecast["probabilities_calibrated"] is True
