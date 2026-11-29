@@ -3,7 +3,10 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
-from sklearn.metrics import accuracy_score, balanced_accuracy_score, brier_score_loss, mean_absolute_error, roc_auc_score
+from sklearn.metrics import (
+    accuracy_score, balanced_accuracy_score, brier_score_loss,
+    mean_absolute_error, roc_auc_score,
+)
 from sklearn.model_selection import TimeSeriesSplit
 
 
@@ -15,8 +18,12 @@ def evaluate_walk_forward(
 ) -> dict:
     """Expanding-window validation with a purge gap before every validation fold."""
     splitter = TimeSeriesSplit(n_splits=folds, gap=horizon_bars)
+    try:
+        splits = list(splitter.split(data))
+    except ValueError:
+        return {"walk_forward_folds": 0, "walk_forward_available": False}
     fold_results = []
-    for train_indices, validation_indices in splitter.split(data):
+    for train_indices, validation_indices in splits:
         train = data.iloc[train_indices]
         validation = data.iloc[validation_indices]
         if train["target"].nunique() < 2 or validation["target"].nunique() < 2:
