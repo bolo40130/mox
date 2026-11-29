@@ -25,6 +25,17 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 - Android build: JDK 17, Android SDK 35, Gradle 8.9, Android Gradle Plugin 8.7.3 / Android Studio.
 - Open the repository in Android Studio, sync Gradle and build the `app` module.
 
+## First-run workflow
+
+1. Open **Market** and select a timeframe.
+2. In **Settings**, sync historical candles for BTCUSDT and ETHUSDT using the same timeframe. The model requires at least 700 candles for each market; daily candles need a multi-year range.
+3. Sync recent funding and open-interest history.
+4. Open **News** and fetch the latest RSS headlines.
+5. Open **Forecast**, choose a horizon and train the on-device model.
+6. Generate / record forecasts, then use **History** to inspect exact-horizon outcomes and the chronological holdout backtest.
+
+The first sync needs an internet connection. Once downloaded, candle history, headlines and model files remain in private app storage and can be reused offline.
+
 ## Local storage and network behavior
 
 - Market candles, snapshots and RSS headlines are stored in the app's private Room / SQLite database.
