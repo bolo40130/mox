@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import re
 
 import feedparser
 import httpx
@@ -15,6 +16,10 @@ POSITIVE = {
 NEGATIVE = {
     "crash", "hack", "lawsuit", "ban", "outflow", "bearish",
     "liquidation", "exploit", "下跌", "暴跌",
+}
+ASSET_PATTERNS = {
+    "BTC": re.compile(r"\bBTC(?:USDT)?\b|\bBITCOIN\b", re.IGNORECASE),
+    "ETH": re.compile(r"\bETH(?:USDT)?\b|\bETHEREUM\b|\bETHER\b", re.IGNORECASE),
 }
 
 
@@ -47,8 +52,11 @@ def fetch_news(limit_per_feed: int = 30) -> list[dict]:
             published = datetime(*stamp[:6], tzinfo=timezone.utc).isoformat() if stamp else None
             link = str(entry.get("link", ""))
             uid = hashlib.sha256((feed_url + link + title).encode()).hexdigest()
-            searchable = (title + " " + str(entry.get("summary", ""))).upper()
-            assets = [asset for asset in ("BTC", "ETH") if asset in searchable]
+            searchable = title + " " + str(entry.get("summary", ""))
+            assets = [
+                asset for asset, pattern in ASSET_PATTERNS.items()
+                if pattern.search(searchable)
+            ]
             items.append({
                 "id": uid,
                 "source_feed": feed_url,
