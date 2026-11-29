@@ -51,4 +51,4 @@ The selected on-device architecture is a deliberately small regularized logistic
 
 The Python research pipeline remains in the repository as a separate reference and research environment. The Android app must not claim parity with that pipeline until the corresponding mobile feature, validation and evaluation logic is implemented.
 
-This is research software, not financial advice or a trading bot.
+The isolated `feature/autonomous-paper-trading` branch adds a device-local virtual USDT account, perpetual position ledger, fees, realized/unrealized PnL, ROI and max-drawdown tracking. It can run a user-enabled WorkManager decision loop on the validated 1h / 4-bar model (Android may defer the 15-minute periodic request). It never submits exchange orders or uses API trading keys. This remains a paper-trading experiment, not financial advice or evidence of live profitability.
