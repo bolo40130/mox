@@ -137,16 +137,22 @@ object MobileQuantModel {
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
-        require(samples.size >= 500) { "Not enough valid training samples after feature warm-up and horizon purge" }
+        val minimumSamples = max(700, 500 + 10 * horizon)
+        require(samples.size >= minimumSamples) {
+            "Need at least $minimumSamples valid samples for this horizon; sync a longer contiguous history"
+        }
 
-        val trainEnd = (samples.size * 0.70).toInt().coerceIn(250, samples.size - 100)
-        val holdoutStart = (samples.size * 0.85).toInt().coerceAtLeast(trainEnd + horizon)
+        val trainEnd = (samples.size * 0.65).toInt().coerceIn(350, samples.size - 250)
+        val calibrationEnd = (samples.size * 0.75).toInt().coerceAtLeast(trainEnd + horizon + 50)
+        val holdoutStart = (samples.size * 0.85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
         require(holdoutStart < samples.size) { "Not enough data for a chronological holdout" }
         val trainRows = samples.subList(0, (trainEnd - horizon).coerceAtLeast(1))
-        val calibrationEnd = (holdoutStart - horizon).coerceAtLeast(trainEnd)
-        val calibrationRows = if (calibrationEnd > trainEnd) samples.subList(trainEnd, calibrationEnd) else emptyList()
+        val calibrationRows = samples.subList(trainEnd, calibrationEnd - horizon)
+        val validationRows = samples.subList(calibrationEnd, holdoutStart - horizon)
         val holdoutRows = samples.subList(holdoutStart, samples.size)
-        require(trainRows.size >= 250 && holdoutRows.size >= 50) { "Not enough data after chronological purge" }
+        require(trainRows.size >= 250 && calibrationRows.size >= 50 && validationRows.size >= 50 && holdoutRows.size >= 50) {
+            "Not enough data for separate training, calibration, validation and holdout slices"
+        }
 
         val means = DoubleArray(featureNames.size)
         val scales = DoubleArray(featureNames.size)
@@ -214,6 +220,20 @@ object MobileQuantModel {
         val calibration = fitPlatt(calibrationRows, means, scales, directionWeights, directionBias)
         val calibrationA = calibration.first
         val calibrationB = calibration.second
+        var validationCorrect = 0
+        var validationBrierSum = 0.0
+        validationRows.forEach { row ->
+            val x = normalize(row.x, means, scales)
+            val rawLogit = dot(directionWeights, x) + directionBias
+            val probability = sigmoid(calibrationA * rawLogit + calibrationB)
+            if ((probability >= .5) == (row.direction > .5)) validationCorrect++
+            validationBrierSum += (probability - row.direction) * (probability - row.direction)
+        }
+        val validationAccuracy = validationCorrect.toDouble() / validationRows.size
+        val validationBrier = validationBrierSum / validationRows.size
+        val validationPositive = validationRows.count { it.direction > .5 }.toDouble() / validationRows.size
+        val validationBaseline = max(validationPositive, 1.0 - validationPositive)
+        val edgeApproved = validationAccuracy > validationBaseline + 0.005 && validationBrier < 0.25
         var correct = 0
         var brier = 0.0
         var absoluteError = 0.0
@@ -233,12 +253,11 @@ object MobileQuantModel {
         val returnMae = absoluteError / holdoutRows.size
         val holdoutPositive = holdoutRows.count { it.direction > .5 }.toDouble() / holdoutRows.size
         val baseline = max(holdoutPositive, 1.0 - holdoutPositive)
-        val edgeApproved = accuracy > baseline + 0.005 && brierScore < 0.25
         residuals.sort()
         val model = ModelData(
             means, scales, directionWeights, directionBias, calibrationA, calibrationB, returnWeights, returnBias,
             returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
-            accuracy, baseline, brierScore, returnMae, edgeApproved
+            accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier, returnMae, edgeApproved
         )
         modelFile.parentFile?.mkdirs()
         val temp = File(modelFile.parentFile, modelFile.name + ".tmp")
@@ -252,7 +271,8 @@ object MobileQuantModel {
             throw IllegalStateException("Could not atomically save the local model")
         }
         if (backup.exists()) backup.delete()
-        return MobileTrainingResult(samples.size, accuracy, baseline, brierScore, returnMae, edgeApproved)
+        return MobileTrainingResult(samples.size, accuracy, baseline, brierScore, returnMae,
+            validationAccuracy, validationBaseline, validationBrier, edgeApproved)
     }
 
     fun backtest(
