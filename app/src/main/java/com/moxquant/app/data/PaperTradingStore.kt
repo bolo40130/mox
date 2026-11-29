@@ -165,8 +165,29 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
+    private fun ensureColumn(
+        db: SQLiteDatabase,
+        table: String,
+        column: String,
+        declaration: String
+    ) {
+        val exists = db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+            var found = false
+            while (cursor.moveToNext()) {
+                if (cursor.getString(1).equals(column, ignoreCase = true)) found = true
+            }
+            found
+        }
+        if (!exists) db.execSQL("ALTER TABLE $table ADD COLUMN $column $declaration")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) createSettingsTable(db)
+        if (oldVersion < 2) {
+            // Version 1 databases may predate leverage persistence. Inspect the live
+            // schema instead of assuming every installation has the same v1 layout.
+            ensureColumn(db, "paper_positions", "leverage", "REAL NOT NULL DEFAULT 1.0")
+            createSettingsTable(db)
+        }
     }
 
     fun settings(): PaperTradingSettings = readableDatabase.rawQuery(
