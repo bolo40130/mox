@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.work.*
 import com.moxquant.app.data.*
 import com.moxquant.app.model.MobileForecast
+import com.moxquant.app.model.MobileBacktestResult
 import com.moxquant.app.model.MobileQuantModel
 import com.moxquant.app.worker.MarketSyncWorker
 import kotlinx.coroutines.launch
@@ -90,6 +91,9 @@ private fun MoxApp() {
     var trainingMessage by remember { mutableStateOf<String?>(null) }
     var mobileForecast by remember { mutableStateOf<MobileForecast?>(null) }
     var forecastHistory by remember { mutableStateOf(emptyList<ForecastRecord>()) }
+    var mobileBacktest by remember { mutableStateOf<MobileBacktestResult?>(null) }
+    var isBacktesting by remember { mutableStateOf(false) }
+    var backtestMessage by remember { mutableStateOf<String?>(null) }
     val modelFile = remember(symbol, interval, horizon) {
         File(context.filesDir, "models/" + symbol + "_" + interval + "_" + horizon + ".json")
     }
@@ -277,7 +281,34 @@ private fun MoxApp() {
                         }
                     }, modifier = Modifier.padding(padding)
                 )
-                3 -> HistoryPage(forecastHistory, Modifier.padding(padding))
+                3 -> HistoryPage(
+                    records = forecastHistory, backtest = mobileBacktest, isBacktesting = isBacktesting,
+                    backtestMessage = backtestMessage,
+                    onRunBacktest = {
+                        scope.launch {
+                            isBacktesting = true
+                            backtestMessage = "Running chronological holdout simulation..."
+                            try {
+                                val history = localStore.loadAllCandles(symbol, interval)
+                                val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
+                                val result = withContext(Dispatchers.Default) {
+                                    MobileQuantModel.backtest(
+                                        history, horizon, modelFile, asset,
+                                        localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"),
+                                        localStore.loadNews()
+                                    )
+                                }
+                                mobileBacktest = result
+                                backtestMessage = if (result == null) "Train a local model and collect more history first."
+                                    else "Holdout simulation completed using " + result.trades + " trades."
+                            } catch (e: Exception) {
+                                backtestMessage = "Backtest failed: " + (e.message ?: "unknown error")
+                            } finally {
+                                isBacktesting = false
+                            }
+                        }
+                    }, modifier = Modifier.padding(padding)
+                )
                 else -> SettingsPage(
                     modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
                     syncMessage = historySyncMessage,
@@ -652,7 +683,14 @@ private fun ForecastPage(
 }
 
 @Composable
-private fun HistoryPage(records: List<ForecastRecord>, modifier: Modifier = Modifier) {
+private fun HistoryPage(
+    records: List<ForecastRecord>,
+    backtest: MobileBacktestResult?,
+    isBacktesting: Boolean,
+    backtestMessage: String?,
+    onRunBacktest: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val evaluated = records.filter { it.actualReturn != null && it.actualDirection != null }
     val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
         (it.probabilityUp >= .5) == (it.actualDirection == 1)
@@ -680,6 +718,39 @@ private fun HistoryPage(records: List<ForecastRecord>, modifier: Modifier = Modi
             MetricCard("RETURN MAE", returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(14.dp))
+        Text("MODEL HOLDOUT BACKTEST", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(7.dp))
+        Button(onClick = onRunBacktest, enabled = !isBacktesting,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
+            if (isBacktesting) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
+            else Icon(Icons.Default.BarChart, null, Modifier.size(16.dp))
+            Spacer(Modifier.width(7.dp))
+            Text("RUN CHRONOLOGICAL HOLDOUT BACKTEST", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        if (backtestMessage != null) {
+            Spacer(Modifier.height(7.dp))
+            Text(backtestMessage, color = TextMuted, fontSize = 10.sp)
+        }
+        if (backtest != null) {
+            Spacer(Modifier.height(9.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("TRADES", backtest.trades.toString(), Modifier.weight(1f))
+                MetricCard("TOTAL RETURN", String.format(Locale.US, "%+.2f%%", backtest.totalReturn * 100), Modifier.weight(1f))
+                MetricCard("MAX DRAWDOWN", String.format(Locale.US, "%.2f%%", backtest.maxDrawdown * 100), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("WIN RATE", String.format(Locale.US, "%.1f%%", backtest.winRate * 100), Modifier.weight(1f))
+                MetricCard("PROFIT FACTOR", String.format(Locale.US, "%.2f", backtest.profitFactor), Modifier.weight(1f))
+                MetricCard("TRADE SHARPE", String.format(Locale.US, "%.2f", backtest.sharpe), Modifier.weight(1f))
+            }
+            Text(if (backtest.edgeApproved) "Model passed its majority-baseline gate." else "Model did not beat the majority baseline; no directional positions were simulated.",
+                color = if (backtest.edgeApproved) Up else Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("RECORDED FORECASTS", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(7.dp))
         if (records.isEmpty()) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Text("No forecasts recorded yet. Generate a local forecast and save it to begin measuring real outcomes.",
@@ -713,8 +784,10 @@ private fun HistoryPage(records: List<ForecastRecord>, modifier: Modifier = Modi
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text("Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome.",
+        Text("Backtest assumptions: next-bar open entry, horizon-close exit, configured taker fee/slippage defaults and archived funding events. It does not simulate liquidation, full market impact or exchange fills.",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        Text("Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome.",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))
     }
 }
 
