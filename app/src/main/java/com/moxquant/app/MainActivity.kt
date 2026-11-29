@@ -81,6 +81,7 @@ private fun MoxApp() {
     var page by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf(MarketScreenState()) }
     var historySyncMessage by remember { mutableStateOf<String?>(null) }
+    var derivativesSyncMessage by remember { mutableStateOf<String?>(null) }
     var newsItems by remember { mutableStateOf(emptyList<NewsHeadline>()) }
     var newsLoading by remember { mutableStateOf(false) }
     var newsMessage by remember { mutableStateOf<String?>(null) }
@@ -248,6 +249,18 @@ private fun MoxApp() {
                 else -> SettingsPage(
                     modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
                     syncMessage = historySyncMessage,
+                    derivativesMessage = derivativesSyncMessage,
+                    onSyncDerivatives = {
+                        derivativesSyncMessage = "Downloading recent funding and open-interest history..."
+                        scope.launch {
+                            try {
+                                val counts = repository.syncDerivatives(symbol, 30)
+                                derivativesSyncMessage = "Saved funding observations: " + counts.first + " · open-interest observations: " + counts.second
+                            } catch (e: Exception) {
+                                derivativesSyncMessage = "Derivatives sync failed: " + (e.message ?: "network error")
+                            }
+                        }
+                    },
                     onSyncHistory = {
                         historySyncMessage = "Downloading 180 days of " + symbol + " " + interval + " history..."
                         scope.launch {
@@ -620,6 +633,8 @@ private fun SettingsPage(
     symbol: String,
     interval: String,
     syncMessage: String?,
+    derivativesMessage: String?,
+    onSyncDerivatives: () -> Unit,
     onSyncHistory: () -> Unit
 ) {
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -647,6 +662,20 @@ private fun SettingsPage(
         if (syncMessage != null) {
             Spacer(Modifier.height(8.dp))
             Text(syncMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("DERIVATIVES CONTEXT", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text("Download up to 30 days of historical funding and 5-minute open-interest observations. Binance retention limits apply to open interest.",
+            color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onSyncDerivatives, modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
+            Text("SYNC FUNDING + OPEN INTEREST", fontWeight = FontWeight.Bold)
+        }
+        if (derivativesMessage != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(derivativesMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         }
         Spacer(Modifier.height(12.dp))
         Text("Local market data stays on this device. The app does not request trading credentials or place orders.",
