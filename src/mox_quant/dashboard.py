@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
 
-from mox_quant.backtest import simulate_directional_strategy
+from mox_quant.backtest import align_funding_events, simulate_directional_strategy
 from mox_quant.cli import _enrich, _path, _store
 from mox_quant.config import settings
 from mox_quant.data_quality import inspect_candles
@@ -59,10 +59,11 @@ with col_a:
                 st.success(f"Saved {len(candles):,} candles.")
 with col_b:
     if st.button("Update derivatives", use_container_width=True):
-        start_ms = int((datetime.now(timezone.utc) - timedelta(days=30)).timestamp() * 1000)
-        with st.spinner("Downloading funding and open interest..."):
-            funding = client.fetch_funding(symbol, start_ms)
-            oi = client.fetch_open_interest_history(symbol, "5m", start_ms)
+        funding_start = int((datetime.now(timezone.utc) - timedelta(days=365)).timestamp() * 1000)
+        oi_start = int((datetime.now(timezone.utc) - timedelta(days=30)).timestamp() * 1000)
+        with st.spinner("Downloading up to 365 days of funding and 30 days of open interest..."):
+            funding = client.fetch_funding(symbol, funding_start)
+            oi = client.fetch_open_interest_history(symbol, "5m", oi_start)
             store.upsert_funding(symbol, funding)
             store.upsert_open_interest(symbol, "5m", oi)
         st.success(f"Funding: {len(funding):,} · open interest: {len(oi):,}")
@@ -181,20 +182,19 @@ if predictions_path.exists():
     if st.button("Run holdout backtest", use_container_width=True):
         predictions = pd.read_parquet(predictions_path)
         funding = store.load_funding(symbol)
-        if funding.empty:
-            predictions["funding_cost"] = 0.0
-        else:
-            mapping = funding.set_index("fundingTime")["fundingRate"].to_dict()
-            predictions["funding_cost"] = predictions["open_time"].map(mapping).fillna(0.0)
-        result = simulate_directional_strategy(
-            predictions[["close"]], predictions["probability_up"],
-            fee_bps=settings.taker_fee_bps, slippage_bps=settings.slippage_bps,
-            funding_rate=predictions["funding_cost"], interval=interval,
-        )
-        equity = result.pop("equity_curve")
-        equity_path = settings.model_dir / f"{symbol}_{interval}_{horizon}.equity.parquet"
-        pd.DataFrame({"equity": equity}).to_parquet(equity_path, index=False)
-        st.session_state["last_backtest"] = result
+        try:
+            funding_rates = align_funding_events(predictions["open_time"], funding)
+            result = simulate_directional_strategy(
+                predictions[["close"]], predictions["probability_up"],
+                fee_bps=settings.taker_fee_bps, slippage_bps=settings.slippage_bps,
+                funding_rate=funding_rates, interval=interval,
+            )
+            equity = result.pop("equity_curve")
+            equity_path = settings.model_dir / f"{symbol}_{interval}_{horizon}.equity.parquet"
+            pd.DataFrame({"equity": equity}).to_parquet(equity_path, index=False)
+            st.session_state["last_backtest"] = result
+        except ValueError as exc:
+            st.error(f"Backtest not run: {exc}")
     if "last_backtest" in st.session_state:
         st.json(st.session_state["last_backtest"])
 else:
