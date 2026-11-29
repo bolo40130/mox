@@ -43,10 +43,15 @@ class BinanceFuturesClient:
                     time.sleep(min(2 ** attempt, 8))
         raise BinanceDataError(f"Request failed for {path}: {error}") from error
 
-    def fetch_klines(self, symbol: str, interval: str, start_ms: int, end_ms: int | None = None):
+    @staticmethod
+    def _validate_symbol(symbol: str) -> str:
         symbol = symbol.upper()
         if symbol not in SUPPORTED_SYMBOLS:
             raise ValueError(f"Unsupported symbol {symbol}; supported: {sorted(SUPPORTED_SYMBOLS)}")
+        return symbol
+
+    def fetch_klines(self, symbol: str, interval: str, start_ms: int, end_ms: int | None = None):
+        symbol = self._validate_symbol(symbol)
         if interval not in INTERVAL_MS:
             raise ValueError(f"Unsupported interval: {interval}")
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -62,7 +67,7 @@ class BinanceFuturesClient:
             rows.extend(batch)
             next_cursor = int(batch[-1][0]) + step
             if next_cursor <= cursor:
-                break
+                raise BinanceDataError("Kline pagination did not advance; stopping to avoid a loop.")
             cursor = next_cursor
             if len(batch) < 1500:
                 break
@@ -74,26 +79,75 @@ class BinanceFuturesClient:
         numeric = [c for c in COLUMNS if c not in {"open_time", "close_time"}]
         frame[numeric] = frame[numeric].apply(pd.to_numeric, errors="coerce")
         frame = frame.drop_duplicates("open_time").sort_values("open_time")
-        # Never train on an unfinished candle.
         return frame[frame["close_time"] < pd.Timestamp.now(tz="UTC")].reset_index(drop=True)
 
     def fetch_funding(self, symbol: str, start_ms: int, end_ms: int | None = None):
-        rows = self._get("/fapi/v1/fundingRate", {
-            "symbol": symbol.upper(), "startTime": start_ms,
-            "endTime": end_ms or int(datetime.now(timezone.utc).timestamp() * 1000), "limit": 1000,
-        })
+        symbol = self._validate_symbol(symbol)
+        end_ms = end_ms or int(datetime.now(timezone.utc).timestamp() * 1000)
+        cursor, rows = start_ms, []
+        while cursor < end_ms:
+            batch = self._get("/fapi/v1/fundingRate", {
+                "symbol": symbol, "startTime": cursor, "endTime": end_ms, "limit": 1000,
+            })
+            if not batch:
+                break
+            rows.extend(batch)
+            next_cursor = int(batch[-1]["fundingTime"]) + 1
+            if next_cursor <= cursor:
+                raise BinanceDataError("Funding pagination did not advance.")
+            cursor = next_cursor
+            if len(batch) < 1000:
+                break
         frame = pd.DataFrame(rows)
         if not frame.empty:
             frame["fundingTime"] = pd.to_datetime(frame["fundingTime"], unit="ms", utc=True)
             frame["fundingRate"] = pd.to_numeric(frame["fundingRate"], errors="coerce")
+            if "markPrice" in frame:
+                frame["markPrice"] = pd.to_numeric(frame["markPrice"], errors="coerce")
+            frame = frame.drop_duplicates("fundingTime").sort_values("fundingTime").reset_index(drop=True)
         return frame
 
     def fetch_open_interest(self, symbol: str):
-        return self._get("/fapi/v1/openInterest", {"symbol": symbol.upper()})
+        return self._get("/fapi/v1/openInterest", {"symbol": self._validate_symbol(symbol)})
+
+    def fetch_open_interest_history(self, symbol: str, period: str, start_ms: int, end_ms: int | None = None):
+        symbol = self._validate_symbol(symbol)
+        if period not in {"5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d"}:
+            raise ValueError(f"Unsupported open-interest period: {period}")
+        end_ms = end_ms or int(datetime.now(timezone.utc).timestamp() * 1000)
+        cursor, rows = start_ms, []
+        while cursor < end_ms:
+            batch = self._get("/futures/data/openInterestHist", {
+                "symbol": symbol, "period": period, "startTime": cursor,
+                "endTime": end_ms, "limit": 500,
+            })
+            if not batch:
+                break
+            rows.extend(batch)
+            next_cursor = int(batch[-1]["timestamp"]) + 1
+            if next_cursor <= cursor:
+                raise BinanceDataError("Open-interest pagination did not advance.")
+            cursor = next_cursor
+            if len(batch) < 500:
+                break
+        frame = pd.DataFrame(rows)
+        if not frame.empty:
+            frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="ms", utc=True)
+            for column in ("sumOpenInterest", "sumOpenInterestValue"):
+                frame[column] = pd.to_numeric(frame[column], errors="coerce")
+            frame = frame.drop_duplicates("timestamp").sort_values("timestamp").reset_index(drop=True)
+        return frame
 
     def fetch_mark_price(self, symbol: str):
-        return self._get("/fapi/v1/premiumIndex", {"symbol": symbol.upper()})
+        return self._get("/fapi/v1/premiumIndex", {"symbol": self._validate_symbol(symbol)})
+
+    def fetch_order_book(self, symbol: str, limit: int = 100):
+        if limit not in {5, 10, 20, 50, 100, 500, 1000}:
+            raise ValueError("Unsupported order-book depth limit.")
+        return self._get("/fapi/v1/depth", {"symbol": self._validate_symbol(symbol), "limit": limit})
 
     def collect(self, symbol: str, interval: str, days: int):
+        if days < 1:
+            raise ValueError("days must be >= 1")
         start = datetime.now(timezone.utc) - timedelta(days=days)
         return self.fetch_klines(symbol, interval, int(start.timestamp() * 1000))
