@@ -14,6 +14,7 @@ from mox_quant.data_quality import inspect_candles
 from mox_quant.derivatives import merge_derivatives_features
 from mox_quant.forecast_history import evaluate_pending_forecasts, forecast_performance, record_forecast
 from mox_quant.modeling import predict_latest, train_model
+from mox_quant.paper_trading import PaperTradingLedger, apply_model_forecast
 from mox_quant.news_features import merge_news_features
 from mox_quant.providers.binance import BinanceFuturesClient, INTERVAL_MS
 from mox_quant.providers.news import fetch_news
@@ -264,3 +265,100 @@ def news(limit: int = 10):
 
 if __name__ == "__main__":
     app()
+
+
+@app.command()
+def paper_init(
+    initial_cash: float = 10_000.0,
+    account_id: str = "default",
+    quote_currency: str = "USD",
+):
+    """Create a local simulated trading account; no real money or exchange orders."""
+    ledger = PaperTradingLedger(settings.db_path)
+    account = ledger.create_account(account_id, initial_cash, quote_currency)
+    print(f"[green]Paper account created[/green] {account.account_id}: "
+          f"{account.cash:,.2f} {account.quote_currency} virtual capital.")
+
+
+@app.command()
+def paper_status(account_id: str = "default"):
+    """Show paper account cash, open positions, equity and realized return."""
+    ledger = PaperTradingLedger(settings.db_path)
+    positions = ledger.positions(account_id)
+    prices = {}
+    client = BinanceFuturesClient()
+    for position in positions:
+        if position.market == "perpetual":
+            try:
+                mark = client.fetch_mark_price(position.symbol)
+                prices[position.symbol] = float(mark["markPrice"])
+            except Exception as exc:
+                print(f"[yellow]Using entry price for {position.symbol}: {exc}[/yellow]")
+    summary = ledger.summary(prices, account_id)
+    performance = ledger.performance(account_id)
+    table = Table(title=f"Paper account {account_id}")
+    for key in ("initial_cash", "cash", "market_value", "unrealized_pnl", "equity",
+                "available_margin", "gross_exposure", "roi"):
+        table.add_row(key, f"{summary[key]:,.4f}" if key != "roi" else f"{summary[key] * 100:.2f}%")
+    print(table)
+    print(f"Orders: {performance['trades']} | Fees: {performance['fees_paid']:.4f} | "
+          f"Realized PnL: {performance['realized_pnl']:.4f}")
+
+
+@app.command()
+def paper_orders(account_id: str = "default", limit: int = 50):
+    """List the immutable simulated fill ledger for an account."""
+    ledger = PaperTradingLedger(settings.db_path)
+    table = Table(title=f"Paper fills — {account_id}")
+    for column in ("id", "created_at", "symbol", "market", "side", "quantity",
+                   "price", "fee", "realized_pnl", "reason"):
+        table.add_column(column)
+    for row in ledger.orders(account_id, limit):
+        table.add_row(*(str(row[column]) for column in (
+            "id", "created_at", "symbol", "market", "side", "quantity",
+            "price", "fee", "realized_pnl", "reason"
+        )))
+    print(table)
+
+
+@app.command()
+def paper_run(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    horizon: int = 12,
+    account_id: str = "default",
+    confidence_threshold: float = 0.62,
+    target_equity_fraction: float = 0.20,
+    leverage: float = 1.0,
+):
+    """Run one model decision and paper fill for a perpetual; never submits live orders."""
+    import pandas as pd
+
+    symbol = symbol.upper()
+    if symbol not in ("BTCUSDT", "ETHUSDT"):
+        raise typer.BadParameter("The initial autonomous runner supports BTCUSDT and ETHUSDT perpetuals.")
+    path = _path(symbol, interval)
+    if not path.exists():
+        raise typer.BadParameter("No historical candles; collect data and train a model first.")
+    ledger = PaperTradingLedger(settings.db_path)
+    ledger.account(account_id)
+    store = _store()
+    context_status = refresh_context(symbol, store)
+    for warning in context_status["warnings"]:
+        print(f"[yellow]Warning:[/yellow] {warning}")
+    latest = BinanceFuturesClient().collect(symbol, interval, 5)
+    frame = pd.concat([pd.read_parquet(path), latest]).drop_duplicates("open_time").sort_values("open_time")
+    frame.to_parquet(path, index=False)
+    store.upsert_candles(symbol, interval, latest)
+    enriched = _enrich(frame, symbol, interval, store)
+    forecast = predict_latest(enriched, symbol, interval, horizon, settings.model_dir)
+    price = float(frame["close"].iloc[-1])
+    decision = apply_model_forecast(
+        ledger, account_id=account_id, symbol=symbol, market="perpetual",
+        forecast=forecast, price=price, confidence_threshold=confidence_threshold,
+        target_equity_fraction=target_equity_fraction, leverage=leverage,
+        fee_bps=settings.taker_fee_bps + settings.slippage_bps,
+    )
+    ledger.snapshot({symbol: price}, account_id)
+    print({"forecast": forecast, "paper_decision": decision})
+    print(ledger.performance(account_id))
