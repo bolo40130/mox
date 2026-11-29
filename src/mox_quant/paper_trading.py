@@ -237,6 +237,8 @@ class PaperTradingLedger:
             if market == "equity":
                 if side == "sell" and quantity > old_qty + 1e-10:
                     raise ValueError("Cash equity orders cannot create short positions.")
+                if side == "sell":
+                    realized = quantity * (price - old_entry)
                 cash_delta = -notional - fee if side == "buy" else notional - fee
                 if account["cash"] + cash_delta < -1e-8:
                     raise ValueError("Insufficient paper cash for this equity order.")
@@ -395,12 +397,26 @@ class PaperTradingLedger:
                 "SELECT equity,roi,gross_exposure FROM paper_equity_snapshots "
                 "WHERE account_id=? ORDER BY id DESC LIMIT 1", (account_id,),
             ).fetchone()
+            history = db.execute(
+                "SELECT equity FROM paper_equity_snapshots WHERE account_id=? ORDER BY id",
+                (account_id,),
+            ).fetchall()
         equity = float(latest["equity"]) if latest else account.cash
+        high_watermark = 0.0
+        max_drawdown = 0.0
+        for row in history:
+            value = float(row["equity"])
+            high_watermark = max(high_watermark, value)
+            if high_watermark > 0:
+                max_drawdown = min(max_drawdown, value / high_watermark - 1.0)
+        realized = float(orders["realized_pnl"])
+        fees = float(orders["fees"])
         return {
             "initial_cash": account.initial_cash, "cash": account.cash,
             "equity": equity, "roi": equity / account.initial_cash - 1.0,
-            "trades": int(orders["trades"]), "fees_paid": float(orders["fees"]),
-            "realized_pnl": float(orders["realized_pnl"]),
+            "trades": int(orders["trades"]), "fees_paid": fees,
+            "realized_pnl": realized, "net_realized_pnl": realized - fees,
+            "max_drawdown": max_drawdown,
             "gross_exposure": float(latest["gross_exposure"]) if latest else 0.0,
         }
 
