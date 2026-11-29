@@ -39,6 +39,9 @@ class MarketApi {
                     }
                     Thread.sleep(retrySeconds.coerceIn(1L, 3L) * 1_000L)
                 }
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
             } catch (e: Exception) {
                 lastError = e
                 if (e.message?.startsWith("Binance HTTP ") == true && !e.message!!.contains("429") &&
