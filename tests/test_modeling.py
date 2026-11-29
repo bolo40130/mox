@@ -63,6 +63,11 @@ def test_daily_equity_model_accepts_trading_sessions_and_binds_market_type(tmp_p
         "open": close * 0.999, "high": close * 1.01,
         "low": close * 0.99, "close": close,
         "volume": rng.uniform(100_000, 1_000_000, n),
+        "quote_volume": rng.uniform(1_000_000, 10_000_000, n),
+        "trades": rng.integers(10_000, 100_000, n),
+        "taker_buy_base": rng.uniform(10_000, 100_000, n),
+        "taker_buy_quote": rng.uniform(1_000_000, 10_000_000, n),
+        "ignore": 0.0,
     })
     result = train_model(frame, "AAPL.US", "1d", 5, tmp_path, market_type="equity")
     assert result["model_path"].endswith("AAPL.US_1d_5.joblib")
