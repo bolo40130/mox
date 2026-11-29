@@ -61,6 +61,7 @@ class MarketStreamClient {
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (socket !== webSocket) return
                 runCatching {
                     val root = JSONObject(text)
                     val data = root.optJSONObject("data") ?: root
@@ -99,11 +100,11 @@ class MarketStreamClient {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                scheduleReconnect()
+                if (socket === webSocket) scheduleReconnect()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                scheduleReconnect()
+                if (socket === webSocket) scheduleReconnect()
             }
         })
     }
