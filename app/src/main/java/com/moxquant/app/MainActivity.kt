@@ -498,6 +498,19 @@ private fun MoxApp() {
                             paperBusy = false
                         }
                     },
+                    onResetAccount = {
+                        if (!paperBusy) scope.launch {
+                            paperBusy = true
+                            runCatching {
+                                val capital = paperInitialCapital.toDouble()
+                                withContext(Dispatchers.IO) { paperStore.resetAccount(capital, "USDT") }
+                                WorkManager.getInstance(context).cancelUniqueWork("mox-paper-trading")
+                                refreshPaperState()
+                                paperMessage = "模拟账户已重置，历史交易和统计已清空，风险参数已保留。"
+                            }.onFailure { paperMessage = "重置失败：" + (it.message ?: "未知错误") }
+                            paperBusy = false
+                        }
+                    },
                     onCreateAccount = {
                         if (!paperBusy) scope.launch {
                             paperBusy = true
@@ -592,12 +605,14 @@ private fun PaperTradingPage(
     message: String?,
     autoSupported: Boolean,
     onAutoToggle: (Boolean) -> Unit,
+    onResetAccount: () -> Unit,
     onCreateAccount: () -> Unit,
     onRunDecision: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var draftSettings by remember(settings) { mutableStateOf(settings) }
+    var showResetConfirm by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -670,7 +685,28 @@ private fun PaperTradingPage(
                             enabled = !busy && (account.autoEnabled || autoSupported)
                         )
                     }
+                    TextButton(
+                        onClick = { showResetConfirm = true },
+                        enabled = !busy,
+                        modifier = Modifier.align(Alignment.End)
+                    ) { Text("重置模拟账户", color = Down) }
                 }
+            }
+            if (showResetConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showResetConfirm = false },
+                    title = { Text("确认重置模拟账户？") },
+                    text = { Text("将把虚拟资金重设为上方输入的金额，并清空全部持仓、交易、决策、资金费率记录和收益曲线。风险参数会保留，自动交易会关闭。此操作无法撤销。") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showResetConfirm = false
+                            onResetAccount()
+                        }) { Text("确认重置", color = Down) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+                    }
+                )
             }
 
             Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {

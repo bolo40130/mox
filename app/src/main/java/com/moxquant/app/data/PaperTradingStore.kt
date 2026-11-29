@@ -242,6 +242,34 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+
+    /** Resets virtual capital and all paper-trading history while preserving risk settings. */
+    fun resetAccount(initialCash: Double, currency: String = "USDT") {
+        require(initialCash.isFinite() && initialCash > 0.0) {
+            "Initial virtual capital must be positive."
+        }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            db.execSQL(
+                "UPDATE paper_account SET initial_cash=?,cash=?,quote_currency=?,created_at=?,auto_enabled=0,auto_symbol=NULL WHERE id=1",
+                arrayOf(initialCash, initialCash, currency.uppercase(), now)
+            )
+            listOf(
+                "paper_positions", "paper_trades", "paper_decisions",
+                "paper_snapshots", "paper_funding_cursors", "paper_funding_payments"
+            ).forEach { table -> db.delete(table, null, null) }
+            db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
+                put("timestamp", now); put("equity", initialCash)
+                put("roi", 0.0); put("gross_exposure", 0.0)
+            })
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun account(): PaperAccount? = readableDatabase.rawQuery(
         "SELECT initial_cash,cash,quote_currency,auto_enabled,auto_symbol FROM paper_account WHERE id=1", null
     ).use { cursor ->
