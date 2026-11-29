@@ -20,7 +20,7 @@ from sklearn.metrics import (
 from mox_quant.data_quality import inspect_candles
 from mox_quant.features import add_direction_target, build_features
 from mox_quant.market_regime import apply_market_context_gate, classify_market_regime
-from mox_quant.validation import evaluate_walk_forward
+from mox_quant.validation import evaluate_walk_forward, expected_calibration_error
 
 EXCLUDED = {
     "open_time", "close_time", "ignore", "future_return", "target", "open", "high",
@@ -145,6 +145,7 @@ def train_model(
         "accuracy": accuracy,
         "balanced_accuracy": balanced_accuracy,
         "brier_score": brier,
+        "expected_calibration_error": expected_calibration_error(y, probabilities, bins=10),
         "brier_baseline": brier_baseline,
         "auc": auc,
         "majority_baseline_accuracy": baseline_accuracy,
