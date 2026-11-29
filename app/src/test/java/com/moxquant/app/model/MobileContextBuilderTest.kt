@@ -23,7 +23,10 @@ class MobileContextBuilderTest {
             NewsHeadline("id", "feed", "Bitcoin market update", "https://example.com", 2_000L, "BTC", 1.0)
         )
 
-        val context = MobileContextBuilder.build(candles, "BTC", funding, oi, news)
+        val context = MobileContextBuilder.build(candles, "BTC", funding, oi, news, candles.map {
+            it.copy(open = it.open / 2.0, high = it.high / 2.0, low = it.low / 2.0,
+                close = it.close / 2.0)
+        })
 
         assertEquals(0.0, context.fundingRate[0], 0.0)
         assertEquals(0.0002, context.fundingRate[1], 0.0)
@@ -32,5 +35,7 @@ class MobileContextBuilderTest {
         assertEquals(ln(2.0), context.newsCount1h[1], 1e-9)
         assertEquals(ln(2.0), context.newsCount1h[2], 1e-9)
         assertTrue(context.markBasis[1] > 0.0)
+        assertEquals(0.0, context.crossAssetReturn1[1], 0.0)
+        assertEquals(0.01, context.crossAssetReturn1[2], 1e-9)
     }
 }
