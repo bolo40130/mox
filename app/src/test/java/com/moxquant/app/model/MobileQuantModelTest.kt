@@ -59,6 +59,10 @@ class MobileQuantModelTest {
             "HIGH_VOLATILITY", "CONFLICTING_TREND", "NEAR_RESISTANCE", "NEAR_SUPPORT"
         ) })
         assertTrue(prediction.signal in setOf("NO_EDGE", "BULLISH_BIAS", "BEARISH_BIAS"))
+        assertNull(MobileQuantModel.predict(candles, 3, modelFile, otherAssetCandles = otherCandles))
+        assertNull(MobileQuantModel.predict(
+            candles, 4, modelFile, asset = "ETH", otherAssetCandles = otherCandles
+        ))
 
         val fundingRows = (0..candles.lastIndex step 96).map { index ->
             FundingObservation(index * 300_000L, 0.0001, candles[index].close)
