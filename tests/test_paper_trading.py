@@ -139,3 +139,19 @@ def test_low_confidence_direction_does_not_churn_existing_position(tmp_path):
     assert decision["action"] == "HOLD"
     assert decision["executed"] is False
     assert ledger.positions()[0].quantity == pytest.approx(0.02)
+
+
+def test_drawdown_circuit_breaker_forces_perpetual_position_flat(tmp_path):
+    ledger = PaperTradingLedger(tmp_path / "paper.sqlite3")
+    ledger.create_account(initial_cash=10_000)
+    ledger.execute_order(
+        "default", "BTCUSDT", "perpetual", "buy", 0.07, 50_000, fee_bps=0
+    )
+    ledger.snapshot({"BTCUSDT": 25_000})
+    result = apply_model_forecast(
+        ledger, account_id="default", symbol="BTCUSDT", market="perpetual",
+        forecast={"signal": "UP", "probability_up": 0.9}, price=25_000, fee_bps=0,
+    )
+    assert result["executed"] is True
+    assert "drawdown_halt=True" in ledger.decisions()[0]["rationale"]
+    assert ledger.positions() == []
