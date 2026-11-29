@@ -69,6 +69,8 @@ private data class ModelData(
     val scales: DoubleArray,
     val directionWeights: DoubleArray,
     val directionBias: Double,
+    val calibrationA: Double,
+    val calibrationB: Double,
     val returnWeights: DoubleArray,
     val returnBias: Double,
     val returnMean: Double,
@@ -130,6 +132,8 @@ object MobileQuantModel {
         val holdoutStart = (samples.size * 0.85).toInt().coerceAtLeast(trainEnd + horizon)
         require(holdoutStart < samples.size) { "Not enough data for a chronological holdout" }
         val trainRows = samples.subList(0, (trainEnd - horizon).coerceAtLeast(1))
+        val calibrationEnd = (holdoutStart - horizon).coerceAtLeast(trainEnd)
+        val calibrationRows = if (calibrationEnd > trainEnd) samples.subList(trainEnd, calibrationEnd) else emptyList()
         val holdoutRows = samples.subList(holdoutStart, samples.size)
         require(trainRows.size >= 250 && holdoutRows.size >= 50) { "Not enough data after chronological purge" }
 
@@ -194,13 +198,17 @@ object MobileQuantModel {
             returnBias -= learningRate * biasGradient / usedRows.size
         }
 
+        val calibration = fitPlatt(calibrationRows, means, scales, directionWeights, directionBias)
+        val calibrationA = calibration.first
+        val calibrationB = calibration.second
         var correct = 0
         var brier = 0.0
         var absoluteError = 0.0
         val residuals = ArrayList<Double>(holdoutRows.size)
         holdoutRows.forEach { row ->
             val x = normalize(row.x, means, scales)
-            val probability = sigmoid(dot(directionWeights, x) + directionBias)
+            val rawLogit = dot(directionWeights, x) + directionBias
+            val probability = sigmoid(calibrationA * rawLogit + calibrationB)
             val predictedReturn = (dot(returnWeights, x) + returnBias) * returnScale + returnMean
             if ((probability >= .5) == (row.direction > .5)) correct++
             brier += (probability - row.direction) * (probability - row.direction)
@@ -215,7 +223,7 @@ object MobileQuantModel {
         val edgeApproved = accuracy > baseline + 0.005 && brierScore < 0.25
         residuals.sort()
         val model = ModelData(
-            means, scales, directionWeights, directionBias, returnWeights, returnBias,
+            means, scales, directionWeights, directionBias, calibrationA, calibrationB, returnWeights, returnBias,
             returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
             accuracy, baseline, brierScore, returnMae, edgeApproved
         )
@@ -263,7 +271,8 @@ object MobileQuantModel {
             val exitIndex = candleIndex + horizon
             if (exitIndex >= ordered.size || entryIndex >= ordered.size) break
             val x = normalize(samples[index].x, model.means, model.scales)
-            val probability = sigmoid(dot(model.directionWeights, x) + model.directionBias)
+            val rawLogit = dot(model.directionWeights, x) + model.directionBias
+            val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
             val position = when {
                 !model.edgeApproved -> 0
                 probability >= .58 -> 1
@@ -326,7 +335,8 @@ object MobileQuantModel {
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val xRaw = featureAt(ordered, ordered.size - 1, prepare(ordered, context)) ?: return null
         val x = normalize(xRaw, model.means, model.scales)
-        val probability = sigmoid(dot(model.directionWeights, x) + model.directionBias)
+        val rawLogit = dot(model.directionWeights, x) + model.directionBias
+        val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
         val expectedReturn = (dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean
         val sourceCandle = ordered.lastOrNull() ?: return null
         val lastPrice = sourceCandle.close
@@ -455,6 +465,34 @@ object MobileQuantModel {
         return output
     }
 
+    private fun fitPlatt(
+        rows: List<Sample>,
+        means: DoubleArray,
+        scales: DoubleArray,
+        weights: DoubleArray,
+        bias: Double
+    ): Pair<Double, Double> {
+        if (rows.size < 50 || rows.count { it.direction > .5 } < 10 ||
+            rows.count { it.direction <= .5 } < 10) return 1.0 to 0.0
+        var slope = 1.0
+        var intercept = 0.0
+        repeat(180) { iteration ->
+            var slopeGradient = 0.0
+            var interceptGradient = 0.0
+            rows.forEach { row ->
+                val x = normalize(row.x, means, scales)
+                val rawLogit = dot(weights, x) + bias
+                val error = sigmoid(slope * rawLogit + intercept) - row.direction
+                slopeGradient += error * rawLogit
+                interceptGradient += error
+            }
+            val learningRate = 0.025 / (1.0 + iteration * 0.004)
+            slope -= learningRate * (slopeGradient / rows.size + 0.001 * (slope - 1.0))
+            intercept -= learningRate * interceptGradient / rows.size
+        }
+        return slope.coerceIn(0.05, 10.0) to intercept.coerceIn(-10.0, 10.0)
+    }
+
     private fun normalize(x: DoubleArray, means: DoubleArray, scales: DoubleArray) =
         DoubleArray(x.size) { ((x[it] - means[it]) / scales[it]).coerceIn(-8.0, 8.0) }
 
@@ -482,6 +520,8 @@ object MobileQuantModel {
         .put("scales", JSONArray(model.scales.toList()))
         .put("directionWeights", JSONArray(model.directionWeights.toList()))
         .put("directionBias", model.directionBias)
+        .put("calibrationA", model.calibrationA)
+        .put("calibrationB", model.calibrationB)
         .put("returnWeights", JSONArray(model.returnWeights.toList()))
         .put("returnBias", model.returnBias)
         .put("returnMean", model.returnMean)
@@ -505,7 +545,7 @@ object MobileQuantModel {
         }
         return ModelData(
             array("means"), array("scales"), array("directionWeights"), json.getDouble("directionBias"),
-            array("returnWeights"), json.getDouble("returnBias"), json.getDouble("returnMean"),
+            json.getDouble("calibrationA"), json.getDouble("calibrationB"), array("returnWeights"), json.getDouble("returnBias"), json.getDouble("returnMean"),
             json.getDouble("returnScale"), json.getDouble("residualLow"), json.getDouble("residualHigh"),
             json.getDouble("accuracy"), json.getDouble("baseline"), json.getDouble("brier"),
             json.getDouble("returnMae"), json.getBoolean("edgeApproved")
