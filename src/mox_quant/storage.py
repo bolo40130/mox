@@ -165,11 +165,16 @@ class MarketStore:
     def upsert_news(self, items: list[dict]) -> int:
         from datetime import datetime, timezone
         fetched = datetime.now(timezone.utc).isoformat()
-        rows = [(
-            item["id"], item["source_feed"], item.get("published_at"), fetched,
-            item["title"], item.get("url"), json.dumps(item.get("assets", [])),
-            float(item.get("sentiment_score", 0)), item.get("sentiment_method", "unknown"),
-        ) for item in items]
+        rows = []
+        for item in items:
+            score = float(item.get("sentiment_score", 0))
+            if not math.isfinite(score) or not -1.0 <= score <= 1.0:
+                raise ValueError("News sentiment scores must be finite values in [-1, 1].")
+            rows.append((
+                item["id"], item["source_feed"], item.get("published_at"), fetched,
+                item["title"], item.get("url"), json.dumps(item.get("assets", [])),
+                score, item.get("sentiment_method", "unknown"),
+            ))
         if not rows:
             return 0
         with self._connect() as db:
