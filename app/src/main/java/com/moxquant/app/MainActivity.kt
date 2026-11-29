@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Insights
@@ -494,6 +495,170 @@ private fun MoxApp() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PaperTradingPage(
+    account: PaperAccount?,
+    summary: PaperSummary?,
+    positions: List<PaperPosition>,
+    trades: List<PaperTrade>,
+    decisions: List<PaperDecision>,
+    forecast: MobileForecast?,
+    markPrice: Double?,
+    initialCapital: String,
+    onInitialCapital: (String) -> Unit,
+    busy: Boolean,
+    message: String?,
+    onCreateAccount: () -> Unit,
+    onRunDecision: () -> Unit,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("AI 模拟交易账户", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("虚拟资金 · BTC / ETH 永续 · 不会发送真实订单", color = TextMuted, fontSize = 10.sp)
+            }
+            TextButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, null); Text("刷新") }
+        }
+        if (account == null) {
+            Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("创建初始资金账户", color = TextMain, fontWeight = FontWeight.SemiBold)
+                    Text("这笔资金只存在手机本地，用于模拟买卖、手续费、盈亏和收益率。", color = TextMuted, fontSize = 11.sp)
+                    OutlinedTextField(
+                        value = initialCapital, onValueChange = onInitialCapital,
+                        label = { Text("初始虚拟资金 (USDT)") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(onClick = onCreateAccount, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
+                        Text(if (busy) "正在创建..." else "创建模拟账户")
+                    }
+                }
+            }
+        } else {
+            val value = summary
+            Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("虚拟账户总权益", color = TextMuted, fontSize = 11.sp)
+                        Spacer(Modifier.weight(1f))
+                        Text(account.quoteCurrency, color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(value?.let { compact(it.equity) } ?: compact(account.cash),
+                        color = TextMain, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PaperMetric("收益率", value?.let { String.format(Locale.US, "%+.2f%%", it.roi * 100) } ?: "—")
+                        PaperMetric("可用现金", value?.let { compact(it.cash) } ?: compact(account.cash))
+                        PaperMetric("未实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.unrealizedPnl) } ?: "—")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PaperMetric("已实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.realizedPnl) } ?: "—")
+                        PaperMetric("手续费", value?.let { compact(it.fees) } ?: "—")
+                        PaperMetric("最大回撤", value?.let { String.format(Locale.US, "%.2f%%", it.maxDrawdown * 100) } ?: "—")
+                    }
+                }
+            }
+
+            Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("AI 最新判断", color = TextMain, fontWeight = FontWeight.SemiBold)
+                    if (forecast == null) {
+                        Text("当前周期尚无可用模型预测。请先同步 BTC / ETH 历史数据并训练通过验证的模型。", color = TextMuted, fontSize = 11.sp)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(forecast.signal, color = when (forecast.signal) {
+                                "BULLISH_BIAS" -> Up
+                                "BEARISH_BIAS" -> Down
+                                else -> Gold
+                            }, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text("上涨概率 " + String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100),
+                                color = TextMain, fontSize = 11.sp)
+                        }
+                        Text("当前参考价格 " + (markPrice?.let { formatPrice(it) } ?: "—"),
+                            color = TextMuted, fontSize = 10.sp)
+                        Button(onClick = onRunDecision, enabled = !busy && markPrice != null,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
+                            if (busy) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
+                            else Icon(Icons.Default.PlayArrow, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (busy) "正在模拟执行..." else "运行一次 AI 判断并模拟买卖")
+                        }
+                    }
+                    if (message != null) Text(message, color = TextMuted, fontSize = 10.sp)
+                    Text("NO EDGE 会尝试平仓；低置信度方向信号保持现有仓位。单次目标仓位不超过权益的 20%，杠杆最高 3 倍。", color = TextMuted, fontSize = 9.sp)
+                }
+            }
+
+            Text("当前持仓", color = TextMain, fontWeight = FontWeight.SemiBold)
+            if (positions.isEmpty()) Text("目前空仓。", color = TextMuted, fontSize = 11.sp)
+            positions.forEach { position ->
+                Surface(color = Panel, shape = RoundedCornerShape(10.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(position.symbol, color = TextMain, fontWeight = FontWeight.SemiBold)
+                            Text("均价 " + formatPrice(position.averageEntry) + " · " + position.leverage + "x",
+                                color = TextMuted, fontSize = 10.sp)
+                        }
+                        Text(
+                            (if (position.quantity > 0) "多 " else "空 ") + String.format(Locale.US, "%.5f", abs(position.quantity)),
+                            color = if (position.quantity > 0) Up else Down, fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Text("最近模拟成交", color = TextMain, fontWeight = FontWeight.SemiBold)
+            if (trades.isEmpty()) Text("暂无成交记录。", color = TextMuted, fontSize = 11.sp)
+            trades.take(20).forEach { trade ->
+                Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(8.dp)).padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(trade.symbol + " · " + trade.side, color = if (trade.side == "BUY") Up else Down,
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(formatPrice(trade.price) + " × " + String.format(Locale.US, "%.5f", trade.quantity),
+                            color = TextMuted, fontSize = 9.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(String.format(Locale.US, "%+.2f", trade.realizedPnl), color = TextMain, fontSize = 10.sp)
+                        Text("fee " + String.format(Locale.US, "%.3f", trade.fee), color = TextMuted, fontSize = 9.sp)
+                    }
+                }
+            }
+            Text("AI 决策记录 (" + decisions.size + ")", color = TextMain, fontWeight = FontWeight.SemiBold)
+            decisions.take(10).forEach { decision ->
+                Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(8.dp)).padding(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(decision.symbol + " · " + decision.signal, color = TextMain, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        Text(decision.action, color = TextMuted, fontSize = 10.sp)
+                    }
+                    Text("P(up) " + String.format(Locale.US, "%.1f%%", decision.probabilityUp * 100),
+                        color = TextMuted, fontSize = 9.sp)
+                    Text(decision.rationale, color = TextMuted, fontSize = 9.sp, maxLines = 2)
+                }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun RowScope.PaperMetric(label: String, value: String) {
+    Column(Modifier.weight(1f).background(PanelAlt, RoundedCornerShape(8.dp)).padding(8.dp)) {
+        Text(label, color = TextMuted, fontSize = 8.sp)
+        Text(value, color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
