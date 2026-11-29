@@ -67,6 +67,18 @@ interface MarketDao {
 
     @Query("SELECT * FROM news_items ORDER BY publishedAt DESC LIMIT 200")
     suspend fun recentNews(): List<NewsEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putFunding(rows: List<FundingEntity>)
+
+    @Query("SELECT * FROM funding_observations WHERE symbol = :symbol ORDER BY fundingTime ASC")
+    suspend fun funding(symbol: String): List<FundingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putOpenInterest(rows: List<OpenInterestEntity>)
+
+    @Query("SELECT * FROM open_interest_observations WHERE symbol = :symbol AND period = :period ORDER BY timestamp ASC")
+    suspend fun openInterest(symbol: String, period: String): List<OpenInterestEntity>
 }
 
 @Entity(tableName = "news_items")
@@ -80,7 +92,24 @@ data class NewsEntity(
     val sentimentScore: Double
 )
 
-@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class], version = 2, exportSchema = false)
+@Entity(tableName = "funding_observations", primaryKeys = ["symbol", "fundingTime"])
+data class FundingEntity(
+    val symbol: String,
+    val fundingTime: Long,
+    val fundingRate: Double,
+    val markPrice: Double
+)
+
+@Entity(tableName = "open_interest_observations", primaryKeys = ["symbol", "period", "timestamp"])
+data class OpenInterestEntity(
+    val symbol: String,
+    val period: String,
+    val timestamp: Long,
+    val openInterest: Double,
+    val openInterestValue: Double
+)
+
+@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class], version = 3, exportSchema = false)
 abstract class MoxDatabase : RoomDatabase() {
     abstract fun marketDao(): MarketDao
 
@@ -98,6 +127,19 @@ abstract class MoxDatabase : RoomDatabase() {
                 )""")
             }
         }
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""CREATE TABLE IF NOT EXISTS funding_observations (
+                    symbol TEXT NOT NULL, fundingTime INTEGER NOT NULL, fundingRate REAL NOT NULL,
+                    markPrice REAL NOT NULL, PRIMARY KEY(symbol, fundingTime)
+                )""")
+                database.execSQL("""CREATE TABLE IF NOT EXISTS open_interest_observations (
+                    symbol TEXT NOT NULL, period TEXT NOT NULL, timestamp INTEGER NOT NULL,
+                    openInterest REAL NOT NULL, openInterestValue REAL NOT NULL,
+                    PRIMARY KEY(symbol, period, timestamp)
+                )""")
+            }
+        }
         @Volatile private var INSTANCE: MoxDatabase? = null
 
         fun get(context: Context): MoxDatabase = INSTANCE ?: synchronized(this) {
@@ -105,7 +147,7 @@ abstract class MoxDatabase : RoomDatabase() {
                 context.applicationContext,
                 MoxDatabase::class.java,
                 "mox-market.db"
-            ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
         }
     }
 }
@@ -155,4 +197,23 @@ class LocalMarketStore(context: Context) {
     suspend fun loadNews(): List<NewsHeadline> = dao.recentNews().map {
         NewsHeadline(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
     }
+
+    suspend fun saveFunding(symbol: String, rows: List<FundingObservation>) {
+        dao.putFunding(rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
+    }
+
+    suspend fun loadFunding(symbol: String): List<FundingObservation> = dao.funding(symbol).map {
+        FundingObservation(it.fundingTime, it.fundingRate, it.markPrice)
+    }
+
+    suspend fun saveOpenInterest(symbol: String, period: String, rows: List<OpenInterestObservation>) {
+        dao.putOpenInterest(rows.map {
+            OpenInterestEntity(symbol, period, it.timestamp, it.openInterest, it.openInterestValue)
+        })
+    }
+
+    suspend fun loadOpenInterest(symbol: String, period: String): List<OpenInterestObservation> =
+        dao.openInterest(symbol, period).map {
+            OpenInterestObservation(it.timestamp, it.openInterest, it.openInterestValue)
+        }
 }
