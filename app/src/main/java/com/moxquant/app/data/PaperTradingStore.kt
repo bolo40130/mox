@@ -420,6 +420,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     current * nextQuantity < 0 -> price
                     else -> existing.second
                 }
+                // Preserve the existing position's margin rate when reducing it.
+                // When adding in the same direction, derive the blended effective leverage
+                // from old and new initial margin rather than relabeling the whole position.
+                val nextLeverage = when {
+                    abs(nextQuantity) < 1e-12 -> effectiveLeverage
+                    current == 0.0 || current * nextQuantity < 0 -> effectiveLeverage
+                    current * signedDelta >= 0 -> {
+                        val oldMargin = abs(current * existing.second) / existing.third.coerceIn(1.0, 200.0)
+                        val addedMargin = opening * price / effectiveLeverage
+                        (abs(nextQuantity * price) / (oldMargin + addedMargin)).coerceIn(1.0, 200.0)
+                    }
+                    else -> existing.third.coerceIn(1.0, 200.0)
+                }
                 val nextCash = cash + realized - fee
                 val nextUnrealized = nextQuantity * (price - nextEntry)
                 val nextEquity = nextCash + nextUnrealized
@@ -438,7 +451,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     grossTotal to marginTotal
                 }
                 val gross = abs(nextQuantity * price) + otherRisk.first
-                val requiredMargin = abs(nextQuantity * price) / effectiveLeverage + otherRisk.second
+                val requiredMargin = abs(nextQuantity * price) / nextLeverage + otherRisk.second
                 if (nextEquity <= 0 || gross > nextEquity * 200.0 + 1e-8 ||
                     requiredMargin > nextEquity + 1e-8
                 ) throw IllegalArgumentException("Order exceeds available virtual margin or the 200x portfolio exposure limit.")
@@ -449,7 +462,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 } else {
                     db.insertWithOnConflict("paper_positions", null, ContentValues().apply {
                         put("symbol", symbol); put("quantity", nextQuantity); put("average_entry", nextEntry)
-                        put("leverage", effectiveLeverage); put("updated_at", System.currentTimeMillis())
+                        put("leverage", nextLeverage); put("updated_at", System.currentTimeMillis())
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
                 orderId = db.insertOrThrow("paper_trades", null, ContentValues().apply {
