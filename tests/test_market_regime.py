@@ -94,8 +94,9 @@ def test_context_gate_suppresses_signal_when_regime_is_unavailable():
 
 def test_tied_atr_distribution_is_not_mislabeled_as_extreme_volatility():
     frame = _candles(np.full(180, 100.0))
-    frame["high"] = np.where(np.arange(len(frame)) % 2 == 0, 101.0, 100.5)
-    frame["low"] = np.where(np.arange(len(frame)) % 2 == 0, 99.0, 99.5)
+    drift = np.arange(len(frame)) * 0.001
+    frame["high"] = 101.0 + drift
+    frame["low"] = 99.0 + drift
     report = classify_market_regime(frame)
     assert report["available"] is True
     assert report["risk_level"] != "HIGH"
