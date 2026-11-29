@@ -1,0 +1,29 @@
+import numpy as np
+import pandas as pd
+
+from mox_quant.modeling import train_model
+
+
+def test_training_purges_horizon_overlap(tmp_path):
+    n = 900
+    rng = np.random.default_rng(7)
+    returns = rng.normal(0.0002, 0.01, n)
+    close = 100 * np.exp(np.cumsum(returns))
+    times = pd.date_range("2024-01-01", periods=n, freq="5min", tz="UTC")
+    frame = pd.DataFrame({
+        "open_time": times,
+        "close_time": times + pd.Timedelta(minutes=5) - pd.Timedelta(milliseconds=1),
+        "open": close * (1 - 0.001), "high": close * 1.01,
+        "low": close * 0.99, "close": close,
+        "volume": rng.uniform(10, 100, n),
+        "quote_volume": rng.uniform(1000, 10000, n),
+        "trades": rng.integers(10, 100, n),
+        "taker_buy_base": rng.uniform(1, 10, n),
+        "taker_buy_quote": rng.uniform(100, 1000, n),
+        "ignore": 0,
+    })
+    result = train_model(frame, "BTCUSDT", "5m", 3, tmp_path)
+    metrics = result["metrics"]
+    assert metrics["samples_purged"] == 3
+    assert metrics["validation_method"] == "chronological_holdout_with_horizon_purge"
+    assert (tmp_path / "BTCUSDT_5m_3.joblib").exists()
