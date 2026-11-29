@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 import pandas as pd
 
@@ -15,11 +17,19 @@ class MarketStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
-    def _connect(self):
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.path, timeout=30)
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA foreign_keys=ON")
-        return connection
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA foreign_keys=ON")
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     def _initialize(self):
         with self._connect() as db:
@@ -57,9 +67,12 @@ class MarketStore:
         records = []
         for row in frame.to_dict(orient="records"):
             stamp = pd.Timestamp(row["open_time"]).isoformat()
-            payload = {k: (v.isoformat() if isinstance(v, pd.Timestamp) else
-                           None if pd.isna(v) else v.item() if hasattr(v, "item") else v)
-                       for k, v in row.items()}
+            payload = {
+                key: (value.isoformat() if isinstance(value, pd.Timestamp) else
+                      None if pd.isna(value) else
+                      value.item() if hasattr(value, "item") else value)
+                for key, value in row.items()
+            }
             records.append((symbol, interval, stamp, json.dumps(payload, allow_nan=False)))
         with self._connect() as db:
             db.executemany(
@@ -89,12 +102,15 @@ class MarketStore:
         rows = []
         for item in frame.to_dict(orient="records"):
             mark = item.get("markPrice")
-            rows.append((symbol, pd.Timestamp(item["fundingTime"]).isoformat(),
-                         float(item["fundingRate"]), None if mark in (None, "") else float(mark)))
+            rows.append((
+                symbol, pd.Timestamp(item["fundingTime"]).isoformat(),
+                float(item["fundingRate"]), None if mark in (None, "") else float(mark),
+            ))
         with self._connect() as db:
             db.executemany(
                 "INSERT INTO funding VALUES(?,?,?,?) "
-                "ON CONFLICT(symbol,funding_time) DO UPDATE SET rate=excluded.rate,mark_price=excluded.mark_price",
+                "ON CONFLICT(symbol,funding_time) DO UPDATE SET "
+                "rate=excluded.rate,mark_price=excluded.mark_price",
                 rows,
             )
         return len(rows)
@@ -112,9 +128,10 @@ class MarketStore:
     def upsert_open_interest(self, symbol: str, period: str, frame: pd.DataFrame) -> int:
         if frame.empty:
             return 0
-        rows = [(symbol, period, pd.Timestamp(r["timestamp"]).isoformat(),
-                 float(r["sumOpenInterest"]), float(r["sumOpenInterestValue"]))
-                for r in frame.to_dict(orient="records")]
+        rows = [(
+            symbol, period, pd.Timestamp(row["timestamp"]).isoformat(),
+            float(row["sumOpenInterest"]), float(row["sumOpenInterestValue"]),
+        ) for row in frame.to_dict(orient="records")]
         with self._connect() as db:
             db.executemany(
                 "INSERT INTO open_interest VALUES(?,?,?,?,?) "
@@ -143,9 +160,11 @@ class MarketStore:
             item["title"], item.get("url"), json.dumps(item.get("assets", [])),
             float(item.get("sentiment_score", 0)), item.get("sentiment_method", "unknown"),
         ) for item in items]
+        if not rows:
+            return 0
         with self._connect() as db:
-            db.executemany("INSERT OR IGNORE INTO news VALUES(?,?,?,?,?,?,?,?,?)", rows)
-        return len(rows)
+            cursor = db.executemany("INSERT OR IGNORE INTO news VALUES(?,?,?,?,?,?,?,?,?)", rows)
+            return max(cursor.rowcount, 0)
 
     def load_news(self, since: str | None = None) -> pd.DataFrame:
         query, params = "SELECT * FROM news", ()
