@@ -630,11 +630,11 @@ object MobileQuantModel {
     }
 
     private fun hasRegularIntervals(candles: List<Candle>): Boolean {
-        if (candles.size < 2) return false
-        val ordered = candles.sortedBy { it.openTime }
-        if (ordered.zipWithNext().any { (first, second) -> second.openTime <= first.openTime }) return false
-        val interval = inferIntervalMillis(ordered) ?: return false
-        return ordered.zipWithNext().all { (first, second) ->
+        if (candles.size < 2 ||
+            candles.zipWithNext().any { (first, second) -> second.openTime <= first.openTime }
+        ) return false
+        val interval = inferIntervalMillis(candles) ?: return false
+        return candles.zipWithNext().all { (first, second) ->
             second.openTime - first.openTime == interval
         }
     }
