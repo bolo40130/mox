@@ -22,6 +22,16 @@ data class MobileTrainingResult(
     val edgeApproved: Boolean
 )
 
+data class MobileBacktestResult(
+    val trades: Int,
+    val totalReturn: Double,
+    val maxDrawdown: Double,
+    val winRate: Double,
+    val profitFactor: Double,
+    val sharpe: Double,
+    val edgeApproved: Boolean
+)
+
 data class MobileForecast(
     val probabilityUp: Double,
     val expectedReturn: Double,
@@ -188,6 +198,84 @@ object MobileQuantModel {
         if (modelFile.exists()) modelFile.delete()
         check(temp.renameTo(modelFile)) { "Could not atomically save the local model" }
         return MobileTrainingResult(samples.size, accuracy, baseline, brierScore, returnMae, edgeApproved)
+    }
+
+    fun backtest(
+        candles: List<Candle>,
+        horizon: Int,
+        modelFile: File,
+        asset: String = "BTC",
+        fundingRows: List<FundingObservation> = emptyList(),
+        openInterestRows: List<OpenInterestObservation> = emptyList(),
+        newsRows: List<NewsHeadline> = emptyList(),
+        feeBps: Double = 5.0,
+        slippageBps: Double = 2.0
+    ): MobileBacktestResult? {
+        if (!modelFile.isFile || candles.size < 700) return null
+        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
+        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows)
+        val samples = buildSamples(ordered, horizon, context)
+        if (samples.size < 500) return null
+        val trainEnd = (samples.size * .70).toInt().coerceIn(250, samples.size - 100)
+        val holdoutStart = (samples.size * .85).toInt().coerceAtLeast(trainEnd + horizon)
+        if (holdoutStart >= samples.size) return null
+        val netReturns = ArrayList<Double>()
+        var index = holdoutStart
+        while (index < samples.size) {
+            val candleIndex = index + 50
+            val entryIndex = candleIndex + 1
+            val exitIndex = candleIndex + horizon
+            if (exitIndex >= ordered.size || entryIndex >= ordered.size) break
+            val x = normalize(samples[index].x, model.means, model.scales)
+            val probability = sigmoid(dot(model.directionWeights, x) + model.directionBias)
+            val position = when {
+                !model.edgeApproved -> 0
+                probability >= .58 -> 1
+                probability <= .42 -> -1
+                else -> 0
+            }
+            if (position != 0) {
+                val entry = ordered[entryIndex]
+                val exit = ordered[exitIndex]
+                val entryPrice = entry.open
+                val exitPrice = exit.close
+                if (entryPrice > 0 && exitPrice > 0) {
+                    val marketReturn = if (position > 0) exitPrice / entryPrice - 1.0 else entryPrice / exitPrice - 1.0
+                    val fundingCost = fundingRows.asSequence()
+                        .filter { it.fundingTime > entry.openTime && it.fundingTime <= exit.closeTime }
+                        .sumOf { it.fundingRate } * position
+                    val costs = 2.0 * (feeBps + slippageBps) / 10_000.0
+                    netReturns.add(marketReturn - costs - fundingCost)
+                }
+            }
+            index += horizon.coerceAtLeast(1)
+        }
+        var equity = 1.0
+        var peak = 1.0
+        var maxDrawdown = 0.0
+        var grossWins = 0.0
+        var grossLosses = 0.0
+        netReturns.forEach { value ->
+            equity *= 1.0 + value
+            peak = max(peak, equity)
+            maxDrawdown = max(maxDrawdown, (peak - equity) / peak)
+            if (value > 0) grossWins += value else grossLosses += abs(value)
+        }
+        val winRate = if (netReturns.isEmpty()) 0.0 else netReturns.count { it > 0 }.toDouble() / netReturns.size
+        val average = if (netReturns.isEmpty()) 0.0 else netReturns.average()
+        val variance = if (netReturns.size < 2) 0.0 else
+            netReturns.sumOf { (it - average) * (it - average) } / (netReturns.size - 1)
+        val deviation = sqrt(variance)
+        val sharpe = if (deviation > 1e-12) average / deviation * sqrt(netReturns.size.toDouble()) else 0.0
+        val profitFactor = when {
+            grossLosses > 0 -> grossWins / grossLosses
+            grossWins > 0 -> 99.0
+            else -> 0.0
+        }
+        return MobileBacktestResult(
+            netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe, model.edgeApproved
+        )
     }
 
     fun predict(
