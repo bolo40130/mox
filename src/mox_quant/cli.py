@@ -7,7 +7,7 @@ import typer
 from rich import print
 from rich.table import Table
 
-from mox_quant.backtest import simulate_directional_strategy
+from mox_quant.backtest import align_funding_events, simulate_directional_strategy
 from mox_quant.config import settings
 from mox_quant.cross_asset import merge_cross_asset_features
 from mox_quant.data_quality import inspect_candles
@@ -220,15 +220,14 @@ def backtest(
         raise typer.BadParameter("No saved holdout predictions; run train first.")
     predictions = pd.read_parquet(path)
     funding = _store().load_funding(symbol)
-    if not funding.empty:
-        funding_map = funding.set_index("fundingTime")["fundingRate"].to_dict()
-        predictions["funding_cost"] = predictions["open_time"].map(funding_map).fillna(0.0)
-    else:
-        predictions["funding_cost"] = 0.0
+    try:
+        funding_rates = align_funding_events(predictions["open_time"], funding)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     result = simulate_directional_strategy(
         predictions[["close"]], predictions["probability_up"],
         entry_threshold=entry_threshold, fee_bps=settings.taker_fee_bps,
-        slippage_bps=settings.slippage_bps, funding_rate=predictions["funding_cost"],
+        slippage_bps=settings.slippage_bps, funding_rate=funding_rates,
         interval=interval,
     )
     equity = result.pop("equity_curve")
