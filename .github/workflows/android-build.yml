@@ -22,7 +22,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
+          ref: ${{ github.sha }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -53,12 +53,19 @@ jobs:
       - name: Commit generated Gradle wrapper
         if: github.event_name != 'pull_request'
         run: |
+          TARGET_BRANCH="${{ github.ref_name }}"
+          BRANCH_SHA="$(git ls-remote origin "refs/heads/$TARGET_BRANCH" | cut -f1)"
+          CHECKED_OUT_SHA="$(git rev-parse HEAD)"
+          if [ "$CHECKED_OUT_SHA" != "$BRANCH_SHA" ]; then
+            echo "Branch advanced during this build; skipping wrapper commit."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add gradlew gradlew.bat gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
           if ! git diff --cached --quiet; then
             git commit -m "Add Gradle wrapper 8.9"
-            git push origin "HEAD:${{ github.ref_name }}"
+            git push origin "HEAD:$TARGET_BRANCH"
           fi
 
       - name: Upload installable debug APK
