@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import math
 import sqlite3
 import pandas as pd
@@ -190,6 +191,13 @@ class PaperTradingLedger:
         return [PaperPosition(r["symbol"], r["market"], r["quantity"], r["average_entry"], r["leverage"])
                 for r in rows]
 
+    def decision(self, decision_id: str) -> dict | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM paper_decisions WHERE decision_id=?", (decision_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
     def record_decision(
         self, account_id: str, symbol: str, market: Market, action: str,
         confidence: float, rationale: str, source: str = "model",
@@ -201,6 +209,11 @@ class PaperTradingLedger:
             raise ValueError("Decision confidence must be finite and in [0, 1].")
         decision_id = decision_id or str(uuid.uuid4())
         with self._connect() as db:
+            existing = db.execute(
+                "SELECT decision_id FROM paper_decisions WHERE decision_id=?", (decision_id,)
+            ).fetchone()
+            if existing:
+                return decision_id
             db.execute(
                 "INSERT INTO paper_decisions VALUES(?,?,?,?,?,?,?,?,?,NULL)",
                 (decision_id, account_id, symbol.upper(), market, action.upper(),
@@ -541,6 +554,18 @@ def apply_model_forecast(
     if not math.isfinite(probability_up) or not 0 <= probability_up <= 1:
         raise ValueError("Forecast probability must be finite and in [0, 1].")
     confidence = probability_up if signal in ("UP", "BULLISH_BIAS") else 1.0 - probability_up
+    source_id = forecast.get("as_of") or forecast.get("source_open_time") or forecast.get("sourceOpenTime")
+    decision_id = (
+        hashlib.sha256(f"{account_id}|{symbol.upper()}|{market}|{source_id}".encode()).hexdigest()
+        if source_id is not None else str(uuid.uuid4())
+    )
+    previous = ledger.decision(decision_id)
+    if previous:
+        return {
+            "decision_id": decision_id, "order_id": previous["order_id"],
+            "action": previous["action"], "executed": previous["order_id"] is not None,
+            "duplicate": True,
+        }
     positions = [p for p in ledger.positions(account_id) if p.symbol == symbol.upper() and p.market == market]
     current = positions[0].quantity if positions else 0.0
     summary = ledger.summary({symbol.upper(): price}, account_id)
@@ -576,20 +601,21 @@ def apply_model_forecast(
         f"threshold={confidence_threshold:.4f}; target_fraction={target_equity_fraction:.3f}; "
         f"current_quantity={current:.8f}; target_quantity={target_quantity:.8f}; drawdown_halt={drawdown_halt}"
     )
-    decision_id = ledger.record_decision(
+    ledger.record_decision(
         account_id, symbol, market, action, min(max(confidence, 0.0), 1.0),
-        rationale, source=source,
+        rationale, source=source, decision_id=decision_id,
     )
     order_id = None
     if action != "HOLD":
         order_id = ledger.execute_order(
             account_id, symbol, market, "buy" if delta > 0 else "sell",
             abs(delta), price, leverage=leverage, fee_bps=fee_bps,
-            reason=rationale, decision_id=decision_id,
+            reason=rationale, decision_id=decision_id, client_order_id=decision_id,
             max_symbol_fraction=max(0.35, target_equity_fraction + 0.02),
         )
     return {
         "decision_id": decision_id, "order_id": order_id, "action": action,
         "target_quantity": target_quantity, "current_quantity": current,
         "confidence": confidence, "signal": signal, "executed": order_id is not None,
+        "duplicate": False,
     }
