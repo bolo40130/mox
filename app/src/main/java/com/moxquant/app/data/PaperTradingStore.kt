@@ -263,8 +263,13 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val nextCash = cash + realized - fee
                 val nextUnrealized = nextQuantity * (price - nextEntry)
                 val nextEquity = nextCash + nextUnrealized
-                val otherGross = positions().filter { it.symbol != symbol }.sumOf {
-                    abs(it.quantity * it.averageEntry)
+                val otherGross = db.rawQuery(
+                    "SELECT quantity,average_entry FROM paper_positions WHERE symbol<>?",
+                    arrayOf(symbol)
+                ).use { cursor ->
+                    var total = 0.0
+                    while (cursor.moveToNext()) total += abs(cursor.getDouble(0) * cursor.getDouble(1))
+                    total
                 }
                 val gross = abs(nextQuantity * price) + otherGross
                 if (nextEquity <= 0 || abs(nextQuantity * price) > nextEquity * 0.35 * leverage ||
@@ -296,8 +301,15 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 if (!cursor.moveToFirst()) 0.0 to 0.0 else cursor.getDouble(0) to cursor.getDouble(1)
             }
             val finalEquity = afterCash + afterPosition.first * (price - afterPosition.second)
-            val exposure = abs(afterPosition.first * price) +
-                positions().filter { it.symbol != symbol }.sumOf { abs(it.quantity * it.averageEntry) }
+            val otherExposure = db.rawQuery(
+                "SELECT quantity,average_entry FROM paper_positions WHERE symbol<>?",
+                arrayOf(symbol)
+            ).use { cursor ->
+                var total = 0.0
+                while (cursor.moveToNext()) total += abs(cursor.getDouble(0) * cursor.getDouble(1))
+                total
+            }
+            val exposure = abs(afterPosition.first * price) + otherExposure
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                 put("timestamp", System.currentTimeMillis()); put("equity", finalEquity)
                 put("roi", finalEquity / initialCash - 1.0); put("gross_exposure", exposure)
