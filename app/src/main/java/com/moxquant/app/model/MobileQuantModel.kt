@@ -56,6 +56,8 @@ data class MobileForecast(
     val validationAccuracy: Double,
     val validationBaseline: Double,
     val validationBrier: Double,
+    val atrPercent: Double,
+    val realizedVolatilityPercent: Double,
     val sourceOpenTime: Long,
     val sourcePrice: Double
 )
@@ -438,6 +440,7 @@ object MobileQuantModel {
                 max(lastPrice * (1.0 + expectedReturn + model.residualLow), 0.01)),
             signal, model.accuracy, model.baseline, model.brier, model.returnMae,
             model.validationAccuracy, model.validationBaseline, model.validationBrier,
+            xRaw[11] * 100.0, xRaw[13] * 100.0,
             sourceCandle.openTime, sourceCandle.close
         )
     }
