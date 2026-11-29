@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -93,7 +94,10 @@ private fun MoxApp() {
         }
     }
 
-    LaunchedEffect(symbol, interval) { refreshMarket() }
+    LaunchedEffect(symbol, interval) {
+        state = MarketScreenState(symbol = symbol, interval = interval, isLoading = true)
+        refreshMarket()
+    }
 
     val streamClient = remember { MarketStreamClient() }
     DisposableEffect(symbol) {
@@ -180,7 +184,7 @@ private fun MarketPage(
     onSymbol: (String) -> Unit, onInterval: (String) -> Unit, onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier.fillMaxSize().background(Bg).padding(horizontal = 16.dp)) {
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf("BTCUSDT", "ETHUSDT").forEach { pair ->
@@ -325,7 +329,7 @@ private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
 
 @Composable
 private fun ForecastPage(modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("LOCAL MODEL", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
         Text("Forecast workspace", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
