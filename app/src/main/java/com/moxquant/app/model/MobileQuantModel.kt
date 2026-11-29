@@ -503,8 +503,9 @@ object MobileQuantModel {
             .filter { it.isFinite() && it >= 0.0 }
         val currentAtrPercent = atr[last] / max(close[last], 1e-12)
         val percentile = if (trailing.isEmpty()) 0.0 else
-            trailing.count { it <= currentAtrPercent }.toDouble() / trailing.size
-        val highVolatility = trailing.size >= 24 && percentile >= 0.90
+            trailing.count { it < currentAtrPercent }.toDouble() / trailing.size
+        val volatilityThreshold = trailing.sorted().getOrNull(((trailing.size - 1) * 0.90).toInt()) ?: 0.0
+        val highVolatility = trailing.size >= 24 && currentAtrPercent > volatilityThreshold
         val regime = when {
             highVolatility -> "HIGH_VOLATILITY"
             ema12[last] > ema26[last] && ema26[last] > ema50[last] -> "TREND_UP"
