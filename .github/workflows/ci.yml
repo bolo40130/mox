@@ -2,7 +2,7 @@ name: Python CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/autonomous-paper-trading]
   pull_request:
     branches: [main]
 
