@@ -331,8 +331,9 @@ private fun MoxApp() {
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
                                     mobileForecast = prediction
                                     trainingMessage = "Model saved on this device · samples " + result.samples +
-                                        " · holdout accuracy " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
-                                        " · majority baseline " + String.format(Locale.US, "%.1f%%", result.majorityBaseline * 100)
+                                        " · validation " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
+                                        " vs baseline " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
+                                        " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100)
                                 }
                             } catch (e: Exception) {
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
@@ -762,8 +763,9 @@ private fun ForecastPage(
                     Spacer(Modifier.height(8.dp))
                     Text("Empirical residual range: $" + formatPrice(forecast.lowerPrice) + " – $" +
                         formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
-                    Text("Majority baseline " + String.format(Locale.US, "%.1f%%", forecast.majorityBaseline * 100) +
-                        " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
+                    Text("Validation " + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
+                        " vs baseline " + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
+                        " · Holdout Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
                         " · Return MAE " + String.format(Locale.US, "%.3f%%", forecast.returnMae * 100),
                         color = TextMuted, fontSize = 9.sp)
                 }
