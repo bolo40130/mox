@@ -18,7 +18,12 @@ data class MobileContextFeatures(
     val newsSentiment1h: DoubleArray,
     val newsCount1h: DoubleArray,
     val newsSentiment24h: DoubleArray,
-    val newsCount24h: DoubleArray
+    val newsCount24h: DoubleArray,
+    val crossAssetReturn1: DoubleArray,
+    val crossAssetReturn12: DoubleArray,
+    val crossAssetVolatility20: DoubleArray,
+    val crossAssetEma20Distance: DoubleArray,
+    val crossAssetCorrelation20: DoubleArray
 )
 
 object MobileContextBuilder {
@@ -27,7 +32,8 @@ object MobileContextBuilder {
         asset: String,
         fundingRows: List<FundingObservation>,
         openInterestRows: List<OpenInterestObservation>,
-        newsRows: List<NewsHeadline>
+        newsRows: List<NewsHeadline>,
+        otherAssetCandles: List<Candle> = emptyList()
     ): MobileContextFeatures {
         val n = candles.size
         val fundingRate = DoubleArray(n)
@@ -39,6 +45,16 @@ object MobileContextBuilder {
         val newsCount1h = DoubleArray(n)
         val newsSentiment24h = DoubleArray(n)
         val newsCount24h = DoubleArray(n)
+        val crossReturn1 = DoubleArray(n)
+        val crossReturn12 = DoubleArray(n)
+        val crossVolatility20 = DoubleArray(n)
+        val crossEma20Distance = DoubleArray(n)
+        val crossCorrelation20 = DoubleArray(n)
+        val other = otherAssetCandles.sortedBy { it.openTime }
+        val otherClose = DoubleArray(other.size) { other[it].close }
+        val otherEma20 = ema(otherClose, 20)
+        val alignedOther = IntArray(n) { -1 }
+        var otherIndex = -1
 
         val funding = fundingRows.sortedBy { it.fundingTime }
         var fundingIndex = -1
@@ -56,6 +72,43 @@ object MobileContextBuilder {
 
         candles.forEachIndexed { index, candle ->
             val time = candle.openTime
+            while (otherIndex + 1 < other.size && other[otherIndex + 1].closeTime <= time) otherIndex++
+            alignedOther[index] = otherIndex
+            if (otherIndex >= 12) {
+                crossReturn1[index] = otherClose[otherIndex] / otherClose[otherIndex - 1] - 1.0
+                crossReturn12[index] = otherClose[otherIndex] / otherClose[otherIndex - 12] - 1.0
+                crossEma20Distance[index] = otherClose[otherIndex] / otherEma20[otherIndex] - 1.0
+                val returns = DoubleArray(20) { j ->
+                    val k = otherIndex - 19 + j
+                    if (k > 0) otherClose[k] / otherClose[k - 1] - 1.0 else 0.0
+                }
+                val meanReturn = returns.average()
+                crossVolatility20[index] = sqrt(returns.sumOf { (it - meanReturn) * (it - meanReturn) } / returns.size)
+            }
+            if (index >= 19 && (index - 19..index).all { alignedOther[it] > 0 }) {
+                val targetReturns = DoubleArray(20)
+                val otherReturns = DoubleArray(20)
+                for (offset in 0 until 20) {
+                    val targetIndex = index - 19 + offset
+                    val otherAt = alignedOther[targetIndex]
+                    targetReturns[offset] = candles[targetIndex].close / candles[targetIndex - 1].close - 1.0
+                    otherReturns[offset] = otherClose[otherAt] / otherClose[otherAt - 1] - 1.0
+                }
+                val targetMean = targetReturns.average()
+                val otherMean = otherReturns.average()
+                var covariance = 0.0
+                var targetVariance = 0.0
+                var otherVariance = 0.0
+                for (j in 0 until 20) {
+                    val a = targetReturns[j] - targetMean
+                    val b = otherReturns[j] - otherMean
+                    covariance += a * b
+                    targetVariance += a * a
+                    otherVariance += b * b
+                }
+                val denominator = sqrt(targetVariance * otherVariance)
+                if (denominator > 1e-12) crossCorrelation20[index] = (covariance / denominator).coerceIn(-1.0, 1.0)
+            }
             while (fundingIndex + 1 < funding.size && funding[fundingIndex + 1].fundingTime <= time) fundingIndex++
             if (fundingIndex >= 0) {
                 val row = funding[fundingIndex]
@@ -118,7 +171,17 @@ object MobileContextBuilder {
 
         return MobileContextFeatures(
             fundingRate, fundingZ, basis, oiChange, oiZ,
-            newsSentiment1h, newsCount1h, newsSentiment24h, newsCount24h
+            newsSentiment1h, newsCount1h, newsSentiment24h, newsCount24h,
+            crossReturn1, crossReturn12, crossVolatility20, crossEma20Distance, crossCorrelation20
         )
+    }
+
+    private fun ema(values: DoubleArray, period: Int): DoubleArray {
+        val output = DoubleArray(values.size)
+        if (values.isEmpty()) return output
+        val alpha = 2.0 / (period + 1.0)
+        output[0] = values[0]
+        for (i in 1 until values.size) output[i] = alpha * values[i] + (1.0 - alpha) * output[i - 1]
+        return output
     }
 }
