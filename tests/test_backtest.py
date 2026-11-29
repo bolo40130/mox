@@ -113,7 +113,7 @@ def test_funding_events_inside_daily_candles_are_not_dropped():
     opens = pd.Series(pd.date_range("2025-01-01", periods=4, freq="D", tz="UTC"))
     events = pd.DataFrame({
         "fundingTime": pd.date_range("2025-01-01", periods=12, freq="8h", tz="UTC"),
-        "fundingRate": [0.0001] * 10,
+        "fundingRate": [0.0001] * 12,
     })
     aligned = align_funding_events(opens, events)
     assert np.isclose(aligned.iloc[0], 0.0003)
