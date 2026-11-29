@@ -162,7 +162,11 @@ private fun MoxApp() {
         fun startStream() {
             if (page == 0) {
                 streamClient.connect(symbol, interval) { update ->
-                    val completedCandle = update.candle?.takeIf { update.candleClosed && it.close > 0.0 && it.high >= it.low }
+                    val completedCandle = update.candle?.takeIf {
+                        update.candleClosed && it.open > 0.0 && it.close > 0.0 && it.low > 0.0 &&
+                            it.high >= max(it.open, it.close) && it.low <= min(it.open, it.close) &&
+                            it.volume >= 0.0 && it.closeTime >= it.openTime
+                    }
                     if (completedCandle != null) {
                         scope.launch { runCatching { localStore.saveCandles(symbol, interval, listOf(completedCandle)) } }
                     }
