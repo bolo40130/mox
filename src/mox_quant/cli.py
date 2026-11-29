@@ -382,7 +382,6 @@ def paper_run(
             raise typer.BadParameter("No stock history; run stock-collect and stock-train first.")
         latest = StooqEquityClient().fetch_daily(symbol, 60)
         market_type = "equity"
-        enriched = None
     elif market == "perpetual":
         symbol = symbol.upper()
         if symbol not in ("BTCUSDT", "ETHUSDT"):
