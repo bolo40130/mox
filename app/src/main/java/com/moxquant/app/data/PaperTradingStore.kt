@@ -134,6 +134,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         writableDatabase.beginTransaction()
         try {
             writableDatabase.insertOrThrow("paper_account", null, values)
+            writableDatabase.insertOrThrow("paper_snapshots", null, ContentValues().apply {
+                put("timestamp", System.currentTimeMillis())
+                put("equity", initialCash)
+                put("roi", 0.0)
+                put("gross_exposure", 0.0)
+            })
             writableDatabase.setTransactionSuccessful()
         } finally {
             writableDatabase.endTransaction()
