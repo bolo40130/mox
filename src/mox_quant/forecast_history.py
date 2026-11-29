@@ -106,8 +106,7 @@ def evaluate_pending_forecasts(
         resolved = 0
         for forecast_id, horizon, source_time, source_close in pending:
             source_stamp = pd.Timestamp(source_time)
-            source_key = source_stamp.isoformat()
-            source_index = index_by_time.get(source_key)
+            source_index = index_by_time.get(source_stamp.isoformat())
             if source_index is None:
                 continue
             target_index = source_index + int(horizon)
@@ -139,7 +138,7 @@ def forecast_performance(path: Path, symbol: str, interval: str, horizon_bars: i
     initialize_forecast_history(path)
     with _connect(path) as db:
         rows = db.execute(
-            """SELECT probability_up,actual_direction,actual_return
+            """SELECT probability_up,actual_direction,actual_return,expected_return
                FROM forecast_history
                WHERE symbol=? AND interval=? AND horizon_bars=? AND actual_direction IS NOT NULL""",
             (symbol, interval, int(horizon_bars)),
@@ -149,6 +148,7 @@ def forecast_performance(path: Path, symbol: str, interval: str, horizon_bars: i
     probabilities = np.asarray([row[0] for row in rows], dtype=float)
     actual = np.asarray([row[1] for row in rows], dtype=int)
     returns = np.asarray([row[2] for row in rows], dtype=float)
+    expected_returns = np.asarray([row[3] for row in rows], dtype=float)
     predicted = (probabilities >= 0.5).astype(int)
     edges = (probabilities >= 0.60) | (probabilities <= 0.40)
     return {
@@ -157,6 +157,6 @@ def forecast_performance(path: Path, symbol: str, interval: str, horizon_bars: i
         "brier_score": float(np.mean((probabilities - actual) ** 2)),
         "edge_coverage": float(edges.mean()),
         "edge_accuracy": float((predicted[edges] == actual[edges]).mean()) if edges.any() else None,
-        "mean_absolute_return_error": float(np.mean(np.abs(returns))),
+        "expected_return_mae": float(np.mean(np.abs(returns - expected_returns))),
         "average_realized_return": float(returns.mean()),
     }
