@@ -1,6 +1,9 @@
 package com.moxquant.app.model
 
 import com.moxquant.app.data.Candle
+import com.moxquant.app.data.FundingObservation
+import com.moxquant.app.data.OpenInterestObservation
+import com.moxquant.app.data.NewsHeadline
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,7 +40,8 @@ private data class Indicators(
     val ema12: DoubleArray,
     val ema26: DoubleArray,
     val ema50: DoubleArray,
-    val macdSignal: DoubleArray
+    val macdSignal: DoubleArray,
+    val context: MobileContextFeatures
 )
 private data class ModelData(
     val means: DoubleArray,
@@ -63,14 +67,25 @@ object MobileQuantModel {
         "ema_12_distance", "ema_26_distance", "ema_50_distance",
         "rsi_14", "macd_histogram", "bollinger_position",
         "atr_percent", "volume_zscore", "realized_volatility_20",
-        "candle_body_percent", "candle_range_percent"
+        "candle_body_percent", "candle_range_percent",
+        "funding_rate", "funding_zscore", "mark_basis", "oi_change_1h", "oi_zscore",
+        "news_sentiment_1h", "news_count_1h", "news_sentiment_24h", "news_count_24h"
     )
 
-    fun train(candles: List<Candle>, horizon: Int, modelFile: File): MobileTrainingResult {
+    fun train(
+        candles: List<Candle>,
+        horizon: Int,
+        modelFile: File,
+        asset: String = "BTC",
+        fundingRows: List<FundingObservation> = emptyList(),
+        openInterestRows: List<OpenInterestObservation> = emptyList(),
+        newsRows: List<NewsHeadline> = emptyList()
+    ): MobileTrainingResult {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         require(candles.size >= 700) { "At least 700 closed candles are required; sync more history first" }
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
-        val samples = buildSamples(ordered, horizon)
+        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows)
+        val samples = buildSamples(ordered, horizon, context)
         require(samples.size >= 500) { "Not enough valid training samples after feature warm-up and horizon purge" }
 
         val trainEnd = (samples.size * 0.70).toInt().coerceIn(250, samples.size - 100)
@@ -174,10 +189,17 @@ object MobileQuantModel {
         return MobileTrainingResult(samples.size, accuracy, baseline, brierScore, returnMae, edgeApproved)
     }
 
-    fun predict(candles: List<Candle>, horizon: Int, modelFile: File): MobileForecast? {
+    fun predict(
+        candles: List<Candle>, horizon: Int, modelFile: File, asset: String = "BTC",
+        fundingRows: List<FundingObservation> = emptyList(),
+        openInterestRows: List<OpenInterestObservation> = emptyList(),
+        newsRows: List<NewsHeadline> = emptyList()
+    ): MobileForecast? {
         if (!modelFile.isFile || candles.size < 60) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
-        val xRaw = featureAt(candles.sortedBy { it.openTime }, candles.size - 1) ?: return null
+        val ordered = candles.sortedBy { it.openTime }
+        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows)
+        val xRaw = featureAt(ordered, ordered.size - 1, prepare(ordered, context)) ?: return null
         val x = normalize(xRaw, model.means, model.scales)
         val probability = sigmoid(dot(model.directionWeights, x) + model.directionBias)
         val expectedReturn = (dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean
@@ -196,9 +218,9 @@ object MobileQuantModel {
         )
     }
 
-    private fun buildSamples(candles: List<Candle>, horizon: Int): List<Sample> {
+    private fun buildSamples(candles: List<Candle>, horizon: Int, context: MobileContextFeatures): List<Sample> {
         val rows = ArrayList<Sample>()
-        val indicators = prepare(candles)
+        val indicators = prepare(candles, context)
         for (i in 50 until candles.size - horizon) {
             val x = featureAt(candles, i, indicators) ?: continue
             val futureReturn = candles[i + horizon].close / candles[i].close - 1.0
@@ -207,17 +229,14 @@ object MobileQuantModel {
         return rows
     }
 
-    private fun prepare(candles: List<Candle>): Indicators {
+    private fun prepare(candles: List<Candle>, context: MobileContextFeatures): Indicators {
         val close = DoubleArray(candles.size) { candles[it].close }
         val ema12 = ema(close, 12)
         val ema26 = ema(close, 26)
         val ema50 = ema(close, 50)
         val macd = DoubleArray(close.size) { ema12[it] - ema26[it] }
-        return Indicators(close, ema12, ema26, ema50, ema(macd, 9))
+        return Indicators(close, ema12, ema26, ema50, ema(macd, 9), context)
     }
-
-    private fun featureAt(candles: List<Candle>, i: Int): DoubleArray? =
-        featureAt(candles, i, prepare(candles))
 
     private fun featureAt(candles: List<Candle>, i: Int, indicators: Indicators): DoubleArray? {
         if (i < 50 || i >= candles.size) return null
@@ -226,6 +245,7 @@ object MobileQuantModel {
         val ema26 = indicators.ema26
         val ema50 = indicators.ema50
         val macdSignal = indicators.macdSignal
+        val context = indicators.context
         var gainSum = 0.0
         var lossSum = 0.0
         for (j in i - 13..i) {
@@ -288,7 +308,11 @@ object MobileQuantModel {
             volumeZ,
             realizedVol,
             (current.close - current.open) / max(current.open, 1e-12),
-            (current.high - current.low) / closePrice
+            (current.high - current.low) / closePrice,
+            context.fundingRate[i], context.fundingZScore[i], context.markBasis[i],
+            context.openInterestChange1h[i], context.openInterestZScore[i],
+            context.newsSentiment1h[i], context.newsCount1h[i],
+            context.newsSentiment24h[i], context.newsCount24h[i]
         )
     }
 
