@@ -68,6 +68,9 @@ interface MarketDao {
     @Query("SELECT * FROM news_items ORDER BY publishedAt DESC LIMIT 200")
     suspend fun recentNews(): List<NewsEntity>
 
+    @Query("DELETE FROM news_items WHERE publishedAt < :cutoff")
+    suspend fun pruneNews(cutoff: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putFunding(rows: List<FundingEntity>)
 
@@ -91,6 +94,9 @@ interface MarketDao {
 
     @Query("UPDATE forecast_records SET actualReturn = :actualReturn, actualDirection = :actualDirection, evaluatedAt = :evaluatedAt WHERE id = :id AND evaluatedAt IS NULL")
     suspend fun evaluateForecast(id: String, actualReturn: Double, actualDirection: Int, evaluatedAt: Long)
+
+    @Query("DELETE FROM forecast_records WHERE sourceOpenTime < :cutoff")
+    suspend fun pruneForecasts(cutoff: Long)
 }
 
 @Entity(tableName = "news_items")
@@ -234,6 +240,7 @@ class LocalMarketStore(context: Context) {
         dao.putNews(rows.map {
             NewsEntity(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
         })
+        dao.pruneNews(System.currentTimeMillis() - 180L * 24 * 60 * 60 * 1000)
     }
 
     suspend fun loadNews(): List<NewsHeadline> = dao.recentNews().map {
@@ -266,6 +273,7 @@ class LocalMarketStore(context: Context) {
             record.lowerPrice, record.upperPrice, record.signal, record.actualReturn,
             record.actualDirection, record.evaluatedAt
         ))
+        dao.pruneForecasts(System.currentTimeMillis() - 365L * 24 * 60 * 60 * 1000)
     }
 
     suspend fun loadForecasts(symbol: String, interval: String): List<ForecastRecord> =
