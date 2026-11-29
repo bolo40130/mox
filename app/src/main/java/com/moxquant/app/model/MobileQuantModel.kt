@@ -477,7 +477,8 @@ object MobileQuantModel {
         if (!modelFile.isFile || candles.size < 60 || otherAssetCandles.size < 700) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
-        if (!validCandles(ordered) || !validCandles(otherAssetCandles)) return null
+        if (!validCandles(ordered) || !validCandles(otherAssetCandles) ||
+            !hasRegularIntervals(otherAssetCandles)) return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (model.asset != asset || model.horizon != horizon || model.intervalMillis != intervalMillis) return null
         if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
