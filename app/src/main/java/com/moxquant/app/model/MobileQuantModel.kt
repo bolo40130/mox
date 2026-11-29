@@ -241,7 +241,7 @@ object MobileQuantModel {
                 val entryPrice = entry.open
                 val exitPrice = exit.close
                 if (entryPrice > 0 && exitPrice > 0) {
-                    val marketReturn = if (position > 0) exitPrice / entryPrice - 1.0 else entryPrice / exitPrice - 1.0
+                    val marketReturn = if (position > 0) exitPrice / entryPrice - 1.0 else (entryPrice - exitPrice) / entryPrice
                     val fundingCost = fundingRows.asSequence()
                         .filter { it.fundingTime > entry.openTime && it.fundingTime <= exit.closeTime }
                         .sumOf { it.fundingRate } * position
