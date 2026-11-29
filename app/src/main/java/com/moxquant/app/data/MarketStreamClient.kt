@@ -30,14 +30,20 @@ class MarketStreamClient {
         .pingInterval(20, TimeUnit.SECONDS)
         .connectTimeout(8, TimeUnit.SECONDS)
         .build()
-    private var socket: WebSocket? = null
-    private var active = false
-    private var retryDelay = 2_000L
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var active = false
+    @Volatile private var retryDelay = 2_000L
     private var currentSymbol = ""
     private var currentInterval = "1h"
     private var callback: ((MarketStreamUpdate) -> Unit)? = null
 
     private val reconnect = Runnable { openSocket() }
+
+    private fun hasValues(update: MarketStreamUpdate): Boolean =
+        update.lastPrice != null || update.priceChangePercent != null ||
+            update.highPrice != null || update.lowPrice != null || update.quoteVolume != null ||
+            update.markPrice != null || update.indexPrice != null || update.fundingRate != null ||
+            update.candle != null
 
     private fun finite(value: String): Double? = value.toDoubleOrNull()?.takeIf { it.isFinite() }
     private fun positive(value: String): Double? = finite(value)?.takeIf { it > 0.0 }
@@ -100,7 +106,7 @@ class MarketStreamClient {
                         }
                         else -> null
                     }
-                }.getOrNull()?.let { update ->
+                }.getOrNull()?.takeIf(::hasValues)?.let { update ->
                     main.post { if (active) callback?.invoke(update) }
                 }
             }
