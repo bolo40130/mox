@@ -223,7 +223,7 @@ class LocalMarketStore(context: Context) {
         dao.putCandles(rows.map {
             CandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
         })
-        dao.pruneCandles(System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
+        dao.pruneCandles(System.currentTimeMillis() - 1100L * 24 * 60 * 60 * 1000)
     }
 
     suspend fun loadCandles(symbol: String, interval: String): List<Candle> =
