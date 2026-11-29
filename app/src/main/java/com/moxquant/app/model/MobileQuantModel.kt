@@ -78,6 +78,9 @@ private data class Indicators(
     val context: MobileContextFeatures
 )
 private data class ModelData(
+    val asset: String,
+    val horizon: Int,
+    val intervalMillis: Long,
     val means: DoubleArray,
     val scales: DoubleArray,
     val directionWeights: DoubleArray,
@@ -145,9 +148,12 @@ object MobileQuantModel {
         val minimumCandles = max(750 + horizon, 550 + 11 * horizon)
         require(candles.size >= minimumCandles) { "At least $minimumCandles candles are required for this horizon and separate validation slices" }
         require(otherAssetCandles.size >= minimumCandles) { "Sync at least $minimumCandles paired BTC/ETH candles for cross-asset context" }
+        require(asset in setOf("BTC", "ETH")) { "Asset must be BTC or ETH" }
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         require(validCandles(ordered)) { "Primary history contains invalid OHLCV candles" }
         require(validCandles(otherAssetCandles)) { "Paired-market history contains invalid OHLCV candles" }
+        val intervalMillis = inferIntervalMillis(ordered)
+            ?: throw IllegalArgumentException("Could not infer a valid candle interval")
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
         val minimumSamples = max(700, 500 + 10 * horizon)
@@ -298,6 +304,7 @@ object MobileQuantModel {
         val edgeApproved = validationEdgeApproved && holdoutEdgeApproved
         residuals.sort()
         val model = ModelData(
+            asset, horizon, intervalMillis,
             means, scales, directionWeights, directionBias, calibrationA, calibrationB, returnWeights, returnBias,
             returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
             accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier,
@@ -340,6 +347,8 @@ object MobileQuantModel {
         if (!validCandles(ordered) || !validCandles(otherAssetCandles)) return null
         if (fundingRows.any { !it.fundingRate.isFinite() || !it.markPrice.isFinite() || it.markPrice < 0.0 }) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
+        val intervalMillis = inferIntervalMillis(ordered) ?: return null
+        if (model.asset != asset || model.horizon != horizon || model.intervalMillis != intervalMillis) return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
         if (samples.size < max(700, 500 + 10 * horizon)) return null
@@ -467,6 +476,7 @@ object MobileQuantModel {
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         if (!validCandles(ordered) || !validCandles(otherAssetCandles)) return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
+        if (model.asset != asset || model.horizon != horizon || model.intervalMillis != intervalMillis) return null
         if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val xRaw = featureAt(ordered, ordered.size - 1, prepare(ordered, context)) ?: return null
@@ -778,7 +788,10 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 6)
+        .put("version", 7)
+        .put("asset", model.asset)
+        .put("horizon", model.horizon)
+        .put("intervalMillis", model.intervalMillis)
         .put("features", JSONArray(featureNames))
         .put("means", JSONArray(model.means.toList()))
         .put("scales", JSONArray(model.scales.toList()))
@@ -806,12 +819,13 @@ object MobileQuantModel {
         fun array(name: String) = json.getJSONArray(name).let { values ->
             DoubleArray(values.length()) { values.getDouble(it) }
         }
-        require(json.optInt("version") == 6) { "Unsupported local model version" }
+        require(json.optInt("version") == 7) { "Unsupported local model version" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"
         }
         return ModelData(
+            json.getString("asset"), json.getInt("horizon"), json.getLong("intervalMillis"),
             array("means"), array("scales"), array("directionWeights"), json.getDouble("directionBias"),
             json.getDouble("calibrationA"), json.getDouble("calibrationB"), array("returnWeights"), json.getDouble("returnBias"), json.getDouble("returnMean"),
             json.getDouble("returnScale"), json.getDouble("residualLow"), json.getDouble("residualHigh"),
@@ -820,6 +834,9 @@ object MobileQuantModel {
             json.getDouble("validationBrier"), json.getDouble("returnMae"),
             json.getBoolean("validationEdgeApproved"), json.getBoolean("edgeApproved")
         ).also { model ->
+            require(model.asset in setOf("BTC", "ETH") && model.horizon in 1..288 && model.intervalMillis > 0L) {
+                "Local model market metadata is invalid"
+            }
             val arrays = listOf(model.means, model.scales, model.directionWeights, model.returnWeights)
             require(arrays.all { it.size == featureNames.size && it.all { value -> value.isFinite() } }) {
                 "Local model feature arrays are invalid"
