@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from mox_quant.backtest import simulate_directional_strategy
+from mox_quant.cli import _enrich, _path, _store
+from mox_quant.config import settings
+from mox_quant.data_quality import inspect_candles
+from mox_quant.modeling import predict_latest, train_model
+from mox_quant.providers.binance import BinanceFuturesClient
+from mox_quant.providers.news import fetch_news
+
+
+st.set_page_config(page_title="Mox Quant", page_icon="📈", layout="wide")
+st.title("Mox Quant")
+st.caption("BTC / ETH perpetual futures · quantitative research · read-only · no order execution")
+
+with st.sidebar:
+    st.header("Research settings")
+    symbol = st.selectbox("Market", ["BTCUSDT", "ETHUSDT"])
+    interval = st.selectbox("Base timeframe", ["5m", "15m", "1h", "4h", "1d"])
+    horizon = st.selectbox("Forecast horizon (bars)", [3, 12, 48, 288], index=1)
+    days = st.selectbox("History download", [30, 90, 180, 365], index=2)
+    st.caption("On 5m candles: 3=15m, 12=1h, 48=4h, 288=24h.")
+
+store = _store()
+client = BinanceFuturesClient()
+market_path = _path(symbol, interval)
+model_path = settings.model_dir / f"{symbol}_{interval}_{horizon}.joblib"
+predictions_path = settings.model_dir / f"{symbol}_{interval}_{horizon}.predictions.parquet"
+
+col_a, col_b, col_c = st.columns(3)
+with col_a:
+    if st.button("Update market history", use_container_width=True):
+        with st.spinner("Downloading closed candles..."):
+            candles = client.collect(symbol, interval, days)
+            if candles.empty:
+                st.error("No candles returned by the exchange.")
+            else:
+                market_path.parent.mkdir(parents=True, exist_ok=True)
+                if market_path.exists():
+                    candles = pd.concat([pd.read_parquet(market_path), candles])
+                candles = candles.drop_duplicates("open_time").sort_values("open_time")
+                candles.to_parquet(market_path, index=False)
+                store.upsert_candles(symbol, interval, candles)
+                st.success(f"Saved {len(candles):,} candles.")
+with col_b:
+    if st.button("Update derivatives", use_container_width=True):
+        start_ms = int((datetime.now(timezone.utc) - timedelta(days=30)).timestamp() * 1000)
+        with st.spinner("Downloading funding and open interest..."):
+            funding = client.fetch_funding(symbol, start_ms)
+            oi = client.fetch_open_interest_history(symbol, "5m", start_ms)
+            store.upsert_funding(symbol, funding)
+            store.upsert_open_interest(symbol, "5m", oi)
+        st.success(f"Funding: {len(funding):,} · open interest: {len(oi):,}")
+with col_c:
+    if st.button("Fetch latest news", use_container_width=True):
+        with st.spinner("Reading configured RSS feeds..."):
+            items = fetch_news()
+            store.upsert_news(items)
+        st.success(f"Fetched {len(items):,} news items.")
+
+if market_path.exists():
+    raw = pd.read_parquet(market_path).sort_values("open_time")
+    enriched = _enrich(raw, symbol, interval, store)
+    report = inspect_candles(raw, interval)
+    latest = raw.iloc[-1]
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Last closed price", f"{latest.close:,.4f}")
+    m2.metric("Candles", f"{len(raw):,}")
+    m3.metric("Data quality", "PASS" if report["ok"] else "CHECK")
+    m4.metric("Last candle", latest.close_time.strftime("%Y-%m-%d %H:%M UTC"))
+    st.subheader("Market history")
+    chart = enriched.tail(500).set_index("open_time")
+    display_columns = [c for c in ("close", "ema_gap_21", "rsi_14") if c in chart]
+    st.line_chart(chart[display_columns])
+    if not report["ok"]:
+        st.warning(f"Data quality issues: {report}")
+else:
+    raw = pd.DataFrame()
+    enriched = pd.DataFrame()
+    st.info("No local market history yet. Use Update market history or collect-bundle from the CLI.")
+
+st.divider()
+left, right = st.columns(2)
+with left:
+    st.subheader("Model")
+    if st.button("Train / refresh model", disabled=raw.empty, use_container_width=True):
+        with st.spinner("Training classifiers and return regressors on a purged chronological split..."):
+            result = train_model(enriched, symbol, interval, horizon, settings.model_dir)
+        st.session_state["last_training"] = result
+        st.success("Training completed. Review the holdout metrics below.")
+    saved_metrics = model_path.with_suffix(".metrics.json")
+    if saved_metrics.exists():
+        import json
+        metrics = json.loads(saved_metrics.read_text(encoding="utf-8"))
+        st.json(metrics)
+    elif "last_training" in st.session_state:
+        st.json(st.session_state["last_training"]["metrics"])
+    else:
+        st.caption("No trained model for this market / timeframe / horizon.")
+
+with right:
+    st.subheader("Latest forecast")
+    if st.button("Generate forecast", disabled=raw.empty or not model_path.exists(),
+                 use_container_width=True):
+        with st.spinner("Refreshing latest closed candles and calculating features..."):
+            latest = client.collect(symbol, interval, 5)
+            frame = pd.concat([raw, latest]).drop_duplicates("open_time").sort_values("open_time")
+            store.upsert_candles(symbol, interval, latest)
+            forecast = predict_latest(_enrich(frame, symbol, interval, store),
+                                      symbol, interval, horizon, settings.model_dir)
+            st.session_state["last_forecast"] = forecast
+    forecast = st.session_state.get("last_forecast")
+    if forecast:
+        f1, f2 = st.columns(2)
+        f1.metric("Directional signal", forecast["signal"])
+        f2.metric("Up probability (uncalibrated)", f"{forecast['probability_up']:.1%}")
+        f3, f4 = st.columns(2)
+        f3.metric("Expected return", f"{forecast['expected_return']:.2%}")
+        f4.metric("Expected price", f"{forecast['expected_price']:,.4f}")
+        st.caption("Empirical holdout residual band — not a guaranteed prediction interval.")
+        st.json(forecast["empirical_price_band"])
+        st.caption(f"Forecast timestamp: {forecast['as_of']}")
+    else:
+        st.caption("Generate a forecast after training a model.")
+
+st.divider()
+st.subheader("Holdout backtest")
+if predictions_path.exists():
+    if st.button("Run holdout backtest", use_container_width=True):
+        predictions = pd.read_parquet(predictions_path)
+        funding = store.load_funding(symbol)
+        if funding.empty:
+            predictions["funding_cost"] = 0.0
+        else:
+            mapping = funding.set_index("fundingTime")["fundingRate"].to_dict()
+            predictions["funding_cost"] = predictions["open_time"].map(mapping).fillna(0.0)
+        result = simulate_directional_strategy(
+            predictions[["close"]], predictions["probability_up"],
+            fee_bps=settings.taker_fee_bps, slippage_bps=settings.slippage_bps,
+            funding_rate=predictions["funding_cost"], interval=interval,
+        )
+        equity = result.pop("equity_curve")
+        equity_path = settings.model_dir / f"{symbol}_{interval}_{horizon}.equity.parquet"
+        pd.DataFrame({"equity": equity}).to_parquet(equity_path, index=False)
+        st.session_state["last_backtest"] = result
+    if "last_backtest" in st.session_state:
+        st.json(st.session_state["last_backtest"])
+else:
+    st.caption("Train the model first to create an untouched holdout prediction set.")
+
+st.caption("Research estimates only. No live trading. Probabilities are not calibrated and past performance does not predict future results.")
