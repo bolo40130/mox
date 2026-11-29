@@ -128,7 +128,7 @@ class MarketApi {
         days: Int,
         onProgress: ((Int, Int) -> Unit)? = null
     ): List<Candle> = withContext(Dispatchers.IO) {
-        require(days in 1..365) { "History range must be between 1 and 365 days" }
+        require(days in 1..1095) { "History range must be between 1 and 1095 days" }
         val intervalMillis = when (interval) {
             "5m" -> 300_000L
             "15m" -> 900_000L
