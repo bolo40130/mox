@@ -7,8 +7,14 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.metrics import accuracy_score, balanced_accuracy_score, brier_score_loss, roc_auc_score
+from sklearn.ensemble import (
+    HistGradientBoostingClassifier, HistGradientBoostingRegressor,
+    RandomForestClassifier, RandomForestRegressor,
+)
+from sklearn.metrics import (
+    accuracy_score, balanced_accuracy_score, brier_score_loss, mean_absolute_error,
+    mean_squared_error, roc_auc_score,
+)
 
 from mox_quant.features import add_direction_target, build_features
 
@@ -50,27 +56,44 @@ def train_model(
     if train.target.nunique() < 2 or test.target.nunique() < 2:
         raise ValueError("Train/test window has one class only; use a larger or different data window.")
 
-    models = [
+    classifiers = [
         HistGradientBoostingClassifier(
             max_iter=180, learning_rate=0.06, max_leaf_nodes=15,
             l2_regularization=1.0, random_state=42,
         ),
         RandomForestClassifier(
-            n_estimators=250, max_depth=8, min_samples_leaf=8,
+            n_estimators=200, max_depth=8, min_samples_leaf=8,
             max_features="sqrt", n_jobs=-1, random_state=42,
             class_weight="balanced_subsample",
         ),
     ]
-    for model in models:
+    regressors = [
+        HistGradientBoostingRegressor(
+            max_iter=180, learning_rate=0.05, max_leaf_nodes=15,
+            l2_regularization=1.0, loss="absolute_error", random_state=42,
+        ),
+        RandomForestRegressor(
+            n_estimators=180, max_depth=8, min_samples_leaf=8,
+            max_features="sqrt", n_jobs=-1, random_state=42,
+        ),
+    ]
+    for model in classifiers:
         model.fit(train[columns], train.target.astype(int))
+    for model in regressors:
+        model.fit(train[columns], train.future_return.astype(float))
 
-    probabilities = np.mean([m.predict_proba(test[columns])[:, 1] for m in models], axis=0)
+    probabilities = np.mean([m.predict_proba(test[columns])[:, 1] for m in classifiers], axis=0)
+    predicted_returns = np.mean([m.predict(test[columns]) for m in regressors], axis=0)
     y = test.target.astype(int).to_numpy()
+    actual_returns = test.future_return.astype(float).to_numpy()
     predictions = (probabilities >= 0.5).astype(int)
     edge_mask = (probabilities >= 0.60) | (probabilities <= 0.40)
     up_mask, down_mask = probabilities >= 0.60, probabilities <= 0.40
     auc = float(roc_auc_score(y, probabilities)) if len(np.unique(y)) == 2 else None
     majority = int(train.target.mean() >= 0.5)
+    residuals = actual_returns - predicted_returns
+    residual_quantiles = np.quantile(residuals, [0.10, 0.90]).tolist()
+    regression_mae = float(mean_absolute_error(actual_returns, predicted_returns))
     metrics = {
         "samples_total": int(len(data)),
         "samples_train": int(len(train)),
@@ -87,21 +110,29 @@ def train_model(
         "edge_accuracy": float((predictions[edge_mask] == y[edge_mask]).mean()) if edge_mask.any() else None,
         "up_precision": float((y[up_mask] == 1).mean()) if up_mask.any() else None,
         "down_precision": float((y[down_mask] == 0).mean()) if down_mask.any() else None,
+        "return_mae": regression_mae,
+        "return_rmse": float(np.sqrt(mean_squared_error(actual_returns, predicted_returns))),
+        "return_baseline_mae": float(mean_absolute_error(
+            actual_returns, np.full(len(actual_returns), train.future_return.median())
+        )),
         "test_start": test.open_time.iloc[0].isoformat(),
         "test_end": test.open_time.iloc[-1].isoformat(),
         "probability_mean": float(probabilities.mean()),
         "probability_std": float(probabilities.std()),
         "validation_method": "chronological_holdout_with_horizon_purge",
         "probabilities_calibrated": False,
+        "return_band_method": "holdout_residual_10th_90th_percentiles",
     }
     artifact = {
-        "schema_version": 2,
-        "models": models,
+        "schema_version": 3,
+        "classifiers": classifiers,
+        "regressors": regressors,
         "features": columns,
         "symbol": symbol,
         "interval": interval,
         "horizon_bars": horizon_bars,
         "metrics": metrics,
+        "residual_quantiles": residual_quantiles,
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "training_end": train.open_time.iloc[-1].isoformat(),
     }
@@ -123,7 +154,7 @@ def predict_latest(
     if not path.exists():
         raise FileNotFoundError(f"Model missing: {path}; run mox train first.")
     artifact = joblib.load(path)
-    if artifact.get("schema_version") != 2:
+    if artifact.get("schema_version") != 3:
         raise ValueError("Model artifact is outdated; retrain with the current Mox Quant version.")
     if (artifact["symbol"], artifact["interval"], artifact["horizon_bars"]) != (
         symbol, interval, horizon_bars
@@ -134,17 +165,29 @@ def predict_latest(
     if data.empty:
         raise ValueError("Not enough recent candles for feature calculation.")
     row = data.iloc[[-1]][artifact["features"]]
-    p_up = float(np.mean([m.predict_proba(row)[0, 1] for m in artifact["models"]]))
+    p_up = float(np.mean([m.predict_proba(row)[0, 1] for m in artifact["classifiers"]]))
+    expected_return = float(np.mean([m.predict(row)[0] for m in artifact["regressors"]]))
+    low_residual, high_residual = artifact["residual_quantiles"]
     last = data.iloc[-1]
+    price = float(last.close)
+    low_return = max(-0.99, expected_return + low_residual)
+    high_return = expected_return + high_residual
     return {
         "symbol": symbol,
         "interval": interval,
         "horizon_bars": horizon_bars,
         "as_of": last.close_time.isoformat(),
-        "last_close": float(last.close),
+        "last_close": price,
         "probability_up": p_up,
         "probability_down": 1 - p_up,
         "signal": "UP" if p_up >= 0.60 else ("DOWN" if p_up <= 0.40 else "NO_EDGE"),
+        "expected_return": expected_return,
+        "expected_price": price * (1 + expected_return),
+        "empirical_price_band": {
+            "low": price * (1 + low_return),
+            "high": price * (1 + high_return),
+            "method": "holdout residual band; not a guaranteed prediction interval",
+        },
         "evaluation": artifact["metrics"],
         "probabilities_calibrated": False,
         "warning": "Research estimate only; not a calibrated guarantee or trade instruction.",
