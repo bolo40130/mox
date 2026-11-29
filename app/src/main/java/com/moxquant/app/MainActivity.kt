@@ -40,10 +40,12 @@ import com.moxquant.app.model.MobileForecast
 import com.moxquant.app.model.MobileBacktestResult
 import com.moxquant.app.model.MobileQuantModel
 import com.moxquant.app.worker.MarketSyncWorker
+import com.moxquant.app.worker.NewsSyncWorker
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
+import java.util.concurrent.TimeUnit
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit
