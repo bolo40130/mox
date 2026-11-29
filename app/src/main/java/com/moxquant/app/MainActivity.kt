@@ -768,6 +768,14 @@ private fun ForecastPage(
                         MetricCard("HOLDOUT ACCURACY", String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100), Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard("ATR 14 RANGE", String.format(Locale.US, "%.3f%%", forecast.atrPercent), Modifier.weight(1f))
+                        MetricCard("REALIZED VOL 20", String.format(Locale.US, "%.3f%%", forecast.realizedVolatilityPercent), Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("ATR and realized volatility describe recent price movement; they are risk context, not a forecast of maximum loss.",
+                        color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+                    Spacer(Modifier.height(6.dp))
                     Text("Empirical residual range: $" + formatPrice(forecast.lowerPrice) + " – $" +
                         formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
                     Text("Validation " + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
