@@ -250,16 +250,15 @@ private fun MoxApp() {
                     onRecord = {
                         scope.launch {
                             val prediction = mobileForecast
-                            val latest = localStore.loadAllCandles(symbol, interval).lastOrNull()
-                            if (prediction != null && latest != null) {
-                                val recordId = symbol + "_" + interval + "_" + horizon + "_" + latest.openTime
+                            if (prediction != null) {
+                                val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
                                 localStore.saveForecast(ForecastRecord(
-                                    recordId, symbol, interval, horizon, latest.openTime, latest.close,
+                                    recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
                                     prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
                                     prediction.lowerPrice, prediction.upperPrice, prediction.signal,
                                     null, null, null
                                 ))
-                                trainingMessage = "Forecast recorded locally for candle " + latest.openTime
+                                trainingMessage = "Forecast recorded locally for candle " + prediction.sourceOpenTime
                             }
                         }
                     },
