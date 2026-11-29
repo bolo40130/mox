@@ -20,6 +20,7 @@ from sklearn.metrics import (
 from mox_quant.data_quality import inspect_candles
 from mox_quant.features import add_direction_target, build_features
 from mox_quant.market_regime import apply_market_context_gate, classify_market_regime
+from mox_quant.providers.binance import INTERVAL_MS
 from mox_quant.validation import evaluate_walk_forward, expected_calibration_error
 
 EXCLUDED = {
@@ -60,6 +61,12 @@ def train_model(
     data = data.dropna(subset=columns + ["target", "future_return"]).copy()
     if len(data) < 500:
         raise ValueError(f"Only {len(data)} usable rows; collect more history (minimum 500).")
+    expected_interval = pd.Timedelta(milliseconds=INTERVAL_MS[interval])
+    if not data["open_time"].diff().dropna().eq(expected_interval).all():
+        raise ValueError(
+            "Feature-complete training rows contain candle gaps; repair or recollect history "
+            "instead of compressing time before chronological splitting."
+        )
 
     split = int(len(data) * train_fraction)
     train_end = split - horizon_bars
