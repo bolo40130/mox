@@ -246,7 +246,7 @@ object MobileQuantModel {
                         .filter { it.fundingTime > entry.openTime && it.fundingTime <= exit.closeTime }
                         .sumOf { it.fundingRate } * position
                     val costs = 2.0 * (feeBps + slippageBps) / 10_000.0
-                    netReturns.add(marketReturn - costs - fundingCost)
+                    netReturns.add((marketReturn - costs - fundingCost).coerceAtLeast(-1.0))
                 }
             }
             index += horizon.coerceAtLeast(1)
