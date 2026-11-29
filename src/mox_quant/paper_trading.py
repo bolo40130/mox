@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,12 +42,20 @@ class PaperTradingLedger:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA foreign_keys=ON")
-        return db
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA foreign_keys=ON")
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def _initialize(self) -> None:
         with self._connect() as db:
@@ -221,7 +230,6 @@ class PaperTradingLedger:
             ).fetchone()
             old_qty = float(existing["quantity"]) if existing else 0.0
             old_entry = float(existing["average_entry"]) if existing else 0.0
-            old_leverage = float(existing["leverage"]) if existing else leverage
             signed_delta = quantity if side == "buy" else -quantity
             new_qty = old_qty + signed_delta
             realized = 0.0
@@ -263,7 +271,8 @@ class PaperTradingLedger:
                     float(row["quantity"]) * (float(row["average_entry"]) - float(row["average_entry"]))
                     for row in other_rows
                 )
-                equity = new_cash + unrealized
+                new_unrealized = new_qty * (price - new_entry) if new_qty else 0.0
+                equity = new_cash + unrealized + new_unrealized
                 if equity <= 0 or abs(new_qty * price) > equity * max_symbol_fraction * leverage:
                     raise ValueError("Order exceeds the paper account's per-symbol risk limit.")
                 if gross > equity * max_gross_leverage:
