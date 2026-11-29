@@ -27,8 +27,8 @@ def classify_market_regime(frame: pd.DataFrame, volatility_window: int = 96) -> 
         return {"available": False, "regime": "UNKNOWN", "risk_level": "UNKNOWN"}
     reference = float(trailing_atr.median())
     volatility_threshold = float(trailing_atr.quantile(0.90))
-    atr_percentile = float((trailing_atr <= atr).mean())
-    high_volatility = volatility_threshold > 0 and atr >= volatility_threshold
+    atr_percentile = float((trailing_atr < atr).mean())
+    high_volatility = volatility_threshold > 0 and atr > volatility_threshold
     adx = float(row["adx_14"])
     ema_gap = float(row["ema_gap_21"])
     plus_di = float(row["plus_di_14"])
