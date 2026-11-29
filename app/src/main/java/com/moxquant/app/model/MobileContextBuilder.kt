@@ -78,30 +78,35 @@ object MobileContextBuilder {
                 crossReturn1[index] = otherClose[otherIndex] / otherClose[otherIndex - 1] - 1.0
                 crossReturn12[index] = otherClose[otherIndex] / otherClose[otherIndex - 12] - 1.0
                 crossEma20Distance[index] = otherClose[otherIndex] / otherEma20[otherIndex] - 1.0
-                val returns = DoubleArray(20) { j ->
-                    val k = otherIndex - 19 + j
-                    if (k > 0) otherClose[k] / otherClose[k - 1] - 1.0 else 0.0
+                var returnSum = 0.0
+                for (j in otherIndex - 19..otherIndex) returnSum += otherClose[j] / otherClose[j - 1] - 1.0
+                val meanReturn = returnSum / 20.0
+                var returnVariance = 0.0
+                for (j in otherIndex - 19..otherIndex) {
+                    val value = otherClose[j] / otherClose[j - 1] - 1.0
+                    returnVariance += (value - meanReturn) * (value - meanReturn)
                 }
-                val meanReturn = returns.average()
-                crossVolatility20[index] = sqrt(returns.sumOf { (it - meanReturn) * (it - meanReturn) } / returns.size)
+                crossVolatility20[index] = sqrt(returnVariance / 20.0)
             }
             if (index >= 19 && (index - 19..index).all { alignedOther[it] > 0 }) {
-                val targetReturns = DoubleArray(20)
-                val otherReturns = DoubleArray(20)
+                var targetSum = 0.0
+                var otherSum = 0.0
                 for (offset in 0 until 20) {
                     val targetIndex = index - 19 + offset
                     val otherAt = alignedOther[targetIndex]
-                    targetReturns[offset] = candles[targetIndex].close / candles[targetIndex - 1].close - 1.0
-                    otherReturns[offset] = otherClose[otherAt] / otherClose[otherAt - 1] - 1.0
+                    targetSum += candles[targetIndex].close / candles[targetIndex - 1].close - 1.0
+                    otherSum += otherClose[otherAt] / otherClose[otherAt - 1] - 1.0
                 }
-                val targetMean = targetReturns.average()
-                val otherMean = otherReturns.average()
+                val targetMean = targetSum / 20.0
+                val otherMean = otherSum / 20.0
                 var covariance = 0.0
                 var targetVariance = 0.0
                 var otherVariance = 0.0
-                for (j in 0 until 20) {
-                    val a = targetReturns[j] - targetMean
-                    val b = otherReturns[j] - otherMean
+                for (offset in 0 until 20) {
+                    val targetIndex = index - 19 + offset
+                    val otherAt = alignedOther[targetIndex]
+                    val a = candles[targetIndex].close / candles[targetIndex - 1].close - 1.0 - targetMean
+                    val b = otherClose[otherAt] / otherClose[otherAt - 1] - 1.0 - otherMean
                     covariance += a * b
                     targetVariance += a * a
                     otherVariance += b * b
