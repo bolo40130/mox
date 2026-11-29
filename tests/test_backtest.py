@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mox_quant.backtest import simulate_directional_strategy
+from mox_quant.backtest import align_funding_events, simulate_directional_strategy
 
 
 def test_backtest_executes_one_bar_after_signal_and_accounts_for_costs():
@@ -79,3 +79,31 @@ def test_volatility_targeting_rejects_invalid_parameters():
         simulate_directional_strategy(frame, probs, volatility_lookback=1)
     with pytest.raises(ValueError):
         simulate_directional_strategy(frame, probs, max_exposure=1.5)
+
+
+def test_funding_events_align_only_at_settlement_and_require_full_coverage():
+    opens = pd.Series(pd.date_range("2025-01-01", periods=49, freq="h", tz="UTC"))
+    events = pd.DataFrame({
+        "fundingTime": pd.date_range("2025-01-01", periods=7, freq="8h", tz="UTC"),
+        "fundingRate": [0.0001, 0.0002, -0.0001, 0.0001, 0.0002, -0.0001, 0.0001],
+    })
+    aligned = align_funding_events(opens, events)
+    assert aligned.iloc[0] == 0.0001
+    assert aligned.iloc[1:8].eq(0.0).all()
+    assert aligned.iloc[8] == 0.0002
+    assert aligned.iloc[16] == -0.0001
+
+    incomplete = events.iloc[1:].reset_index(drop=True)
+    with pytest.raises(ValueError, match="beginning"):
+        align_funding_events(opens, incomplete)
+
+
+def test_funding_alignment_rejects_long_gaps_inside_holdout():
+    opens = pd.Series(pd.date_range("2025-01-01", periods=49, freq="h", tz="UTC"))
+    events = pd.DataFrame({
+        "fundingTime": pd.to_datetime(["2025-01-01T00:00:00Z", "2025-01-01T08:00:00Z",
+                                       "2025-01-02T00:00:00Z"]),
+        "fundingRate": [0.0001, 0.0002, 0.0001],
+    })
+    with pytest.raises(ValueError, match="settlement gap"):
+        align_funding_events(opens, events)
