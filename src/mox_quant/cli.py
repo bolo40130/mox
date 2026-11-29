@@ -12,6 +12,7 @@ from mox_quant.config import settings
 from mox_quant.cross_asset import merge_cross_asset_features
 from mox_quant.data_quality import inspect_candles
 from mox_quant.derivatives import merge_derivatives_features
+from mox_quant.forecast_history import evaluate_pending_forecasts, forecast_performance, record_forecast
 from mox_quant.modeling import predict_latest, train_model
 from mox_quant.news_features import merge_news_features
 from mox_quant.providers.binance import BinanceFuturesClient, INTERVAL_MS
@@ -180,8 +181,28 @@ def forecast(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
     frame = pd.concat([pd.read_parquet(path), latest]).drop_duplicates("open_time").sort_values("open_time")
     frame.to_parquet(path, index=False)
     store.upsert_candles(symbol, interval, latest)
-    print(predict_latest(_enrich(frame, symbol, interval, store), symbol, interval,
-                         horizon, settings.model_dir))
+    result = predict_latest(_enrich(frame, symbol, interval, store), symbol, interval,
+                            horizon, settings.model_dir)
+    record_id = record_forecast(settings.db_path, result)
+    print(result)
+    print(f"[green]Forecast recorded:[/green] #{record_id}")
+
+
+@app.command()
+def evaluate(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
+    """Resolve matured forecast records against actual closed candles and report live performance."""
+    import pandas as pd
+    symbol = symbol.upper()
+    path = _path(symbol, interval)
+    if not path.exists():
+        raise typer.BadParameter("No candle history available.")
+    resolved = evaluate_pending_forecasts(settings.db_path, pd.read_parquet(path), symbol, interval)
+    metrics = forecast_performance(settings.db_path, symbol, interval, horizon)
+    print(f"Newly resolved forecasts: {resolved}")
+    table = Table(title=f"{symbol} {interval} / {horizon}-bar realized forecast monitoring")
+    for key, value in metrics.items():
+        table.add_row(str(key), str(value))
+    print(table)
 
 
 @app.command()
