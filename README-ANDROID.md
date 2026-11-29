@@ -29,7 +29,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 ## First-run workflow
 
 1. Open **Market** and select a timeframe.
-2. In **Settings**, sync historical candles for BTCUSDT and ETHUSDT using the same timeframe. The model requires a horizon-dependent contiguous history (roughly 750 candles for short horizons and over 1,000 for the longest mobile horizons); daily candles need a multi-year range.
+2. In **Settings**, sync historical candles for BTCUSDT and ETHUSDT using the same timeframe. The model requires a horizon-dependent contiguous history: about 754 candles for a 4-bar horizon and 3,718 candles for the maximum 288-bar horizon; daily candles need a multi-year range.
 3. Sync up to 365 days of funding events and up to 30 days of open-interest history. The mobile holdout backtest requires funding coverage across its full test window.
 4. Open **News** and fetch the latest RSS headlines.
 5. Open **Forecast**, choose a horizon and train the on-device model.
