@@ -409,7 +409,8 @@ object MobileQuantModel {
             else -> 0.0
         }
         return MobileBacktestResult(
-            netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe, model.edgeApproved
+            netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe,
+            model.validationEdgeApproved
         )
     }
 
