@@ -23,13 +23,30 @@ class MarketApi {
             .header("User-Agent", "MOX-Quant-Android/0.1")
             .get()
             .build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Binance HTTP ${response.code}")
+        var lastError: Exception? = null
+        for (attempt in 0..2) {
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        return response.body?.string() ?: throw IllegalStateException("Empty Binance response")
+                    }
+                    val code = response.code
+                    val retryable = code == 429 || code in 500..599
+                    val retrySeconds = response.header("Retry-After")?.toLongOrNull()
+                        ?: (attempt + 1).toLong()
+                    if (!retryable || attempt == 2) {
+                        throw IllegalStateException("Binance HTTP $code")
+                    }
+                    Thread.sleep(retrySeconds.coerceIn(1L, 3L) * 1_000L)
+                }
+            } catch (e: Exception) {
+                lastError = e
+                if (e.message?.startsWith("Binance HTTP ") == true && !e.message!!.contains("429") &&
+                    !e.message!!.matches(Regex("Binance HTTP 5\\d\\d"))) throw e
+                if (attempt == 2) throw e
             }
-            return response.body?.string()
-                ?: throw IllegalStateException("Empty response from market data provider")
         }
+        throw IllegalStateException("Binance request failed", lastError)
     }
 
     suspend fun fetchTicker(symbol: String): MarketTicker = withContext(Dispatchers.IO) {
