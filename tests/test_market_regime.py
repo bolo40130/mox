@@ -45,7 +45,7 @@ def test_regime_reports_higher_timeframe_alignment_and_cross_asset_coupling():
     assert report["cross_asset_coupling"] == "HIGH"
 
 def test_support_resistance_excludes_current_candle_and_reports_atr_distance():
-    frame = _candles(np.full(180, 100.0))
+    frame = _candles(100.0 + np.sin(np.arange(180) * 0.3) * 0.5)
     frame.loc[frame.index[-1], "high"] = 200.0
     frame.loc[frame.index[-1], "low"] = 50.0
     report = classify_market_regime(frame)
