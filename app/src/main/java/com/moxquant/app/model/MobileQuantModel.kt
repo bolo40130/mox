@@ -151,7 +151,9 @@ object MobileQuantModel {
         require(asset in setOf("BTC", "ETH")) { "Asset must be BTC or ETH" }
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         require(validCandles(ordered)) { "Primary history contains invalid OHLCV candles" }
-        require(validCandles(otherAssetCandles)) { "Paired-market history contains invalid OHLCV candles" }
+        require(validCandles(otherAssetCandles) && hasRegularIntervals(otherAssetCandles)) {
+            "Paired-market history must contain valid, contiguous OHLCV candles"
+        }
         val intervalMillis = inferIntervalMillis(ordered)
             ?: throw IllegalArgumentException("Could not infer a valid candle interval")
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
@@ -344,7 +346,8 @@ object MobileQuantModel {
         }
         if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
-        if (!validCandles(ordered) || !validCandles(otherAssetCandles)) return null
+        if (!validCandles(ordered) || !validCandles(otherAssetCandles) ||
+            !hasRegularIntervals(otherAssetCandles)) return null
         if (fundingRows.any { !it.fundingRate.isFinite() || !it.markPrice.isFinite() || it.markPrice < 0.0 }) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
@@ -603,6 +606,16 @@ object MobileQuantModel {
             rows.add(Sample(x, if (futureReturn > 0) 1.0 else 0.0, futureReturn, i))
         }
         return rows
+    }
+
+    private fun hasRegularIntervals(candles: List<Candle>): Boolean {
+        if (candles.size < 2) return false
+        val ordered = candles.sortedBy { it.openTime }
+        if (ordered.zipWithNext().any { (first, second) -> second.openTime <= first.openTime }) return false
+        val interval = inferIntervalMillis(ordered) ?: return false
+        return ordered.zipWithNext().all { (first, second) ->
+            second.openTime - first.openTime == interval
+        }
     }
 
     private fun validCandles(candles: List<Candle>): Boolean = candles.isNotEmpty() && candles.all {
