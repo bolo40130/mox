@@ -11,6 +11,7 @@ from mox_quant.config import settings
 from mox_quant.data_quality import inspect_candles
 from mox_quant.derivatives import merge_derivatives_features
 from mox_quant.modeling import predict_latest, train_model
+from mox_quant.news_features import merge_news_features
 from mox_quant.providers.binance import BinanceFuturesClient
 from mox_quant.providers.news import fetch_news
 from mox_quant.storage import MarketStore
@@ -33,9 +34,10 @@ def _load_model_frame(symbol: str, interval: str):
         raise typer.BadParameter(f"No data at {path}; run collect first.")
     frame = pd.read_parquet(path)
     store = _store()
-    funding = store.load_funding(symbol)
-    oi = store.load_open_interest(symbol, "5m")
-    return merge_derivatives_features(frame, funding, oi)
+    frame = merge_derivatives_features(
+        frame, store.load_funding(symbol), store.load_open_interest(symbol, "5m")
+    )
+    return merge_news_features(frame, store.load_news(), symbol)
 
 
 @app.command()
@@ -56,7 +58,7 @@ def doctor():
 
 @app.command()
 def collect(symbol: str = "BTCUSDT", interval: str = "5m", days: int = 180):
-    """Download historical closed candles to Parquet and SQLite."""
+    """Download historical closed candles and persist Parquet plus SQLite."""
     import pandas as pd
     symbol = symbol.upper()
     if days < 2:
@@ -87,7 +89,7 @@ def collect_all(interval: str = "5m", days: int = 180):
 
 @app.command()
 def derivatives(days: int = 30, oi_period: str = "5m"):
-    """Collect funding history and available open-interest history for BTC and ETH."""
+    """Collect funding and historical open-interest data for BTC and ETH."""
     if days < 1:
         raise typer.BadParameter("days must be at least 1")
     client, store = BinanceFuturesClient(), _store()
@@ -98,9 +100,9 @@ def derivatives(days: int = 30, oi_period: str = "5m"):
         oi = client.fetch_open_interest_history(symbol, oi_period, start_ms)
         funding_count = store.upsert_funding(symbol, funding)
         oi_count = store.upsert_open_interest(symbol, oi_period, oi)
-        store.record_run(f"derivatives:{symbol}", started, datetime.now(timezone.utc).isoformat(),
-                         funding_count + oi_count, "success",
-                         f"funding={funding_count}; open_interest={oi_count}; period={oi_period}")
+        store.record_run(f"derivatives:{symbol}:{oi_period}", started,
+                         datetime.now(timezone.utc).isoformat(), funding_count + oi_count,
+                         "success", f"funding={funding_count}; open_interest={oi_count}")
         print(f"[green]{symbol}[/green] funding={funding_count}, open_interest={oi_count}")
 
 
@@ -144,9 +146,11 @@ def forecast(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
     frame = pd.concat([pd.read_parquet(path), latest]).drop_duplicates("open_time").sort_values("open_time")
     store = _store()
     store.upsert_candles(symbol, interval, latest)
-    enriched = merge_derivatives_features(frame, store.load_funding(symbol),
-                                           store.load_open_interest(symbol, "5m"))
-    print(predict_latest(enriched, symbol, interval, horizon, settings.model_dir))
+    frame = merge_derivatives_features(
+        frame, store.load_funding(symbol), store.load_open_interest(symbol, "5m")
+    )
+    frame = merge_news_features(frame, store.load_news(), symbol)
+    print(predict_latest(frame, symbol, interval, horizon, settings.model_dir))
 
 
 @app.command()
