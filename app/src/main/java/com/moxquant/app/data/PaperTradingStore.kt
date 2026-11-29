@@ -695,7 +695,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             drawdown
         }
         return PaperSummary(
-            account.initialCash, account.cash, equity, unrealized, totals.first, totals.second,
+            account.initialCash, account.cash, equity, unrealized, totals.first - totals.second, totals.second,
             fundingPnl, equity / account.initialCash - 1.0, snapshots, gross
         )
     }

@@ -666,7 +666,7 @@ private fun PaperTradingPage(
                         PaperMetric("未实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.unrealizedPnl) } ?: "—")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PaperMetric("已实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.realizedPnl) } ?: "—")
+                        PaperMetric("净已实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.realizedPnl) } ?: "—")
                         PaperMetric("手续费", value?.let { compact(it.fees) } ?: "—")
                         PaperMetric("最大回撤", value?.let { String.format(Locale.US, "%.2f%%", it.maxDrawdown * 100) } ?: "—")
                     }
@@ -857,8 +857,8 @@ private fun PaperTradingPage(
                             color = TextMuted, fontSize = 9.sp)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(String.format(Locale.US, "%+.2f", trade.realizedPnl), color = TextMain, fontSize = 10.sp)
-                        Text("fee " + String.format(Locale.US, "%.3f", trade.fee), color = TextMuted, fontSize = 9.sp)
+                        Text("净盈亏 " + String.format(Locale.US, "%+.2f", trade.realizedPnl - trade.fee), color = TextMain, fontSize = 10.sp)
+                        Text("手续费 " + String.format(Locale.US, "%.3f", trade.fee), color = TextMuted, fontSize = 9.sp)
                     }
                 }
             }
