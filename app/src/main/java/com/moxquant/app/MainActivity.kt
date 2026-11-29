@@ -162,6 +162,10 @@ private fun MoxApp() {
         fun startStream() {
             if (page == 0) {
                 streamClient.connect(symbol, interval) { update ->
+                    val completedCandle = update.candle?.takeIf { update.candleClosed && it.close > 0.0 && it.high >= it.low }
+                    if (completedCandle != null) {
+                        scope.launch { runCatching { localStore.saveCandles(symbol, interval, listOf(completedCandle)) } }
+                    }
                     val current = state.ticker
                     state = state.copy(
                         ticker = current?.copy(
