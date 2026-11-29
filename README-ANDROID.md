@@ -15,7 +15,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 - Public RSS headlines, BTC/ETH relevance filtering and transparent keyword sentiment, archived locally.
 - Historical funding-rate and 5-minute open-interest collection, stored locally; Binance retention limits are respected.
 - Lightweight logistic direction and linear expected-return model trained on the phone from causal technical, funding, open-interest, timestamp-safe news and BTC/ETH cross-asset features. Both BTC and ETH histories are required for consistent paired-market training; longer horizons require more contiguous candles. The model uses separate training, calibration, validation-gate and final holdout slices.
-- Separate validation-slice majority-baseline / Brier gating, untouched final holdout metrics and empirical residual price band; signal remains NO_EDGE unless the independent validation slice passes.
+- Separate validation-slice majority-baseline, balanced-accuracy and Brier-skill gating, plus untouched final holdout checks against direction and Brier baselines; signal remains NO_EDGE unless both validation and holdout evidence pass. The holdout is used only as a final approval gate, not for model fitting.
 - Local forecast ledger, exact-horizon realized scoring, Brier / direction-accuracy tracking and cost-aware holdout backtest with next-bar entry, fees, slippage and archived funding.
 - No exchange API key, account login, trading permissions or order execution.
 
