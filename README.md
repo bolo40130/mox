@@ -13,7 +13,7 @@ Online quantitative research and forecasting for **BTCUSDT** and **ETHUSDT perpe
 - News: configurable RSS collection, deduplication, source/publication timestamps, BTC/ETH relevance and transparent keyword sentiment baseline; rolling 1h/24h features expire naturally.
 - Model ensemble: gradient-boosted trees and random forests for directional probabilities and expected-return regression.
 - Forecast output: up/down probability, baseline-gated no-edge signal, expected return/price and a holdout-residual price band.
-- Validation: chronological train/calibration/test partitions with purge gaps, majority baseline, directional edge precision/coverage, Brier score, AUC, regression MAE/RMSE.
+- Validation: expanding-window walk-forward folds, a separate chronological probability-calibration slice, a final purged holdout, majority baseline, edge precision/coverage, Brier score, AUC and regression MAE/RMSE.
 - Backtesting: next-bar execution, configurable threshold, taker fees, slippage, funding events, drawdown, Sharpe, profit factor and equity-curve persistence.
 - Forecast ledger: each live forecast is recorded once per source candle and horizon, then scored against actual future closed candles when the horizon matures.
 - Local Streamlit dashboard for data collection, training, forecasts, data-quality review, backtesting and realized forecast monitoring.
@@ -62,8 +62,8 @@ See `.env.example`. Public market-data endpoints do not require API credentials.
 
 - The RSS sentiment scorer is a transparent keyword baseline, not a finance-trained language model. It is not yet a full article-level semantic news model.
 - A separate chronological calibration slice is used for sigmoid (Platt) probability calibration when it contains both classes. Calibration is not a guarantee; review Brier score and out-of-sample behavior.
-- The empirical price band is derived from holdout residual quantiles; it is not a guaranteed or formally calibrated prediction interval.
-- The current validation is a purged chronological holdout with a calibration segment, not yet a full multi-regime walk-forward study. Compare against majority-direction and median-return baselines.
+- The empirical price band is derived from final holdout residual quantiles; it is not a guaranteed or formally calibrated prediction interval.
+- Walk-forward folds use expanding historical windows and horizon purge gaps, followed by a separate calibration slice and final holdout. This is stronger than random splitting, but it is not yet a full multi-year, multi-regime study across distinct bull, bear and sideways cycles.
 - The backtest is a research simulation. It does not model every exchange-specific fill, liquidation, margin, funding settlement or market-impact detail. Results are not live performance.
 - Open-interest history availability and retention are limited by the exchange endpoint. Collection coverage is reported by the stored time series; do not assume all requested dates are available.
 - News features are only as historically complete as the locally archived RSS records. Running the collector over time improves the archive; old news history is not fabricated.
@@ -79,6 +79,7 @@ This is research software, not financial advice, not a promise of accuracy and n
 - `derivatives.py`, `news_features.py`, `cross_asset.py`, `timeframes.py`: timestamp-safe context joins
 - `storage.py`: SQLite persistence
 - `data_quality.py`: source integrity checks
+- `validation.py`: purged expanding-window validation
 - `modeling.py`: classifiers, regressors, calibration, holdout evaluation and inference
 - `forecast_history.py`: persistent forecast ledger and realized performance
 - `backtest.py`: cost-aware research simulation
