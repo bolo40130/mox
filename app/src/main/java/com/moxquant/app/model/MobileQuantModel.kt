@@ -443,7 +443,7 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 2)
+        .put("version", 3)
         .put("features", JSONArray(featureNames))
         .put("means", JSONArray(model.means.toList()))
         .put("scales", JSONArray(model.scales.toList()))
@@ -465,7 +465,7 @@ object MobileQuantModel {
         fun array(name: String) = json.getJSONArray(name).let { values ->
             DoubleArray(values.length()) { values.getDouble(it) }
         }
-        require(json.optInt("version") == 2) { "Unsupported local model version" }
+        require(json.optInt("version") == 3) { "Unsupported local model version" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"
