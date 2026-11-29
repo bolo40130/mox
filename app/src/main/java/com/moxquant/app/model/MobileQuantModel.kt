@@ -117,6 +117,7 @@ object MobileQuantModel {
     fun technicalSnapshot(candles: List<Candle>): TechnicalSnapshot? {
         if (candles.size < 51) return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        if (!validCandles(ordered)) return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
         val emptyContext = MobileContextBuilder.build(ordered, "BTC", emptyList(), emptyList(), emptyList())
@@ -145,6 +146,8 @@ object MobileQuantModel {
         require(candles.size >= minimumCandles) { "At least $minimumCandles candles are required for this horizon and separate validation slices" }
         require(otherAssetCandles.size >= minimumCandles) { "Sync at least $minimumCandles paired BTC/ETH candles for cross-asset context" }
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        require(validCandles(ordered)) { "Primary history contains invalid OHLCV candles" }
+        require(validCandles(otherAssetCandles)) { "Paired-market history contains invalid OHLCV candles" }
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
         val minimumSamples = max(700, 500 + 10 * horizon)
@@ -334,11 +337,7 @@ object MobileQuantModel {
         }
         if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
-        if (ordered.any {
-                !it.open.isFinite() || !it.high.isFinite() || !it.low.isFinite() ||
-                    !it.close.isFinite() || !it.volume.isFinite() ||
-                    it.open <= 0.0 || it.high <= 0.0 || it.low <= 0.0 || it.close <= 0.0 || it.volume < 0.0
-            }) return null
+        if (!validCandles(ordered) || !validCandles(otherAssetCandles)) return null
         if (fundingRows.any { !it.fundingRate.isFinite() || !it.markPrice.isFinite() || it.markPrice < 0.0 }) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
@@ -466,6 +465,7 @@ object MobileQuantModel {
         if (!modelFile.isFile || candles.size < 60 || otherAssetCandles.size < 700) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        if (!validCandles(ordered) || !validCandles(otherAssetCandles)) return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
@@ -591,6 +591,16 @@ object MobileQuantModel {
             }
         }
         return rows
+    }
+
+    private fun validCandles(candles: List<Candle>): Boolean = candles.isNotEmpty() && candles.all {
+        it.openTime >= 0L && it.closeTime >= it.openTime &&
+            it.open.isFinite() && it.high.isFinite() && it.low.isFinite() &&
+            it.close.isFinite() && it.volume.isFinite() &&
+            it.open > 0.0 && it.high > 0.0 && it.low > 0.0 && it.close > 0.0 &&
+            it.volume >= 0.0 &&
+            it.high >= maxOf(it.open, it.close, it.low) &&
+            it.low <= minOf(it.open, it.close, it.high)
     }
 
     private fun inferIntervalMillis(candles: List<Candle>): Long? {
