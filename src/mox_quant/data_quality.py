@@ -21,8 +21,11 @@ def inspect_candles(frame: pd.DataFrame, interval: str) -> dict:
     times = pd.to_datetime(ordered.open_time, utc=True, errors="coerce")
     close_times = pd.to_datetime(ordered.close_time, utc=True, errors="coerce")
     invalid_timestamps = int((times.isna() | close_times.isna()).sum())
+    timestamp_ms = times.astype("int64") // 1_000_000
+    misaligned_open_times = int(
+        (times.notna() & (timestamp_ms.mod(expected := INTERVAL_MS[interval]) != 0)).sum()
+    )
     delta_ms = times.diff().dt.total_seconds() * 1000
-    expected = INTERVAL_MS[interval]
     valid_deltas = delta_ms.dropna()
     gaps = int((valid_deltas > expected * 1.01).sum())
     irregular_intervals = int(
@@ -50,11 +53,12 @@ def inspect_candles(frame: pd.DataFrame, interval: str) -> dict:
     )
     return {
         "ok": not any((
-            invalid_timestamps, gaps, irregular_intervals, duplicates, invalid_ohlc,
+            invalid_timestamps, misaligned_open_times, gaps, irregular_intervals, duplicates, invalid_ohlc,
             nonpositive, negative_volume, null_numeric, nonfinite_numeric, wrong_duration,
         )),
         "rows": int(len(ordered)),
         "invalid_timestamps": invalid_timestamps,
+        "misaligned_open_times": misaligned_open_times,
         "gaps": gaps,
         "irregular_intervals": irregular_intervals,
         "duplicates": duplicates,
