@@ -696,13 +696,11 @@ private fun HistoryPage(
     val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
         (it.probabilityUp >= .5) == (it.actualDirection == 1)
     }.toDouble() / evaluated.size
-    val brier = if (evaluated.isEmpty()) null else evaluated.averageOf {
+    val brier = if (evaluated.isEmpty()) null else evaluated.map {
         val actual = it.actualDirection!!.toDouble()
         (it.probabilityUp - actual) * (it.probabilityUp - actual)
-    }
-    val returnMae = if (evaluated.isEmpty()) null else evaluated.averageOf {
-        kotlin.math.abs(it.expectedReturn - it.actualReturn!!)
-    }
+    }.average()
+    val returnMae = if (evaluated.isEmpty()) null else evaluated.map { kotlin.math.abs(it.expectedReturn - it.actualReturn!!) }.average()
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("PERFORMANCE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
