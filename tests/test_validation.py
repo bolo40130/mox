@@ -45,7 +45,7 @@ def test_walk_forward_rejects_invalid_horizon_or_too_few_folds():
 def test_expected_calibration_error_is_weighted_and_bounded():
     actual = np.array([1, 1, 0, 0], dtype=float)
     probabilities = np.array([0.9, 0.8, 0.2, 0.1])
-    assert expected_calibration_error(actual, probabilities, bins=2) == 0.15
+    assert np.isclose(expected_calibration_error(actual, probabilities, bins=2), 0.15)
 
 
 def test_expected_calibration_error_rejects_invalid_inputs():
