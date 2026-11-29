@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+import pandas as pd
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -107,6 +108,24 @@ class PaperTradingLedger:
                     reason TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     UNIQUE(account_id, client_order_id)
+                );
+                CREATE TABLE IF NOT EXISTS paper_funding_cursors (
+                    account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
+                    symbol TEXT NOT NULL,
+                    last_funding_time TEXT NOT NULL,
+                    PRIMARY KEY(account_id, symbol)
+                );
+                CREATE TABLE IF NOT EXISTS paper_funding_payments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    account_id TEXT NOT NULL REFERENCES paper_accounts(account_id),
+                    symbol TEXT NOT NULL,
+                    funding_time TEXT NOT NULL,
+                    position_quantity REAL NOT NULL,
+                    mark_price REAL NOT NULL,
+                    funding_rate REAL NOT NULL,
+                    payment REAL NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(account_id, symbol, funding_time)
                 );
                 CREATE TABLE IF NOT EXISTS paper_equity_snapshots (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -377,6 +396,69 @@ class PaperTradingLedger:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def apply_funding(
+        self, account_id: str, symbol: str, events: list[dict], mark_price: float | None = None
+    ) -> float:
+        """Apply each newly settled perpetual funding event once to the virtual wallet."""
+        symbol = symbol.upper()
+        if mark_price is not None and (not math.isfinite(mark_price) or mark_price <= 0):
+            raise ValueError("Funding fallback mark price must be positive and finite.")
+        normalized = []
+        for event in events:
+            stamp = pd.Timestamp(event["fundingTime"])
+            rate = float(event["fundingRate"])
+            raw_mark = event.get("markPrice")
+            event_mark = None if raw_mark is None or pd.isna(raw_mark) or raw_mark == "" else float(raw_mark)
+            if pd.isna(stamp) or not math.isfinite(rate):
+                raise ValueError("Funding events require valid timestamps and finite rates.")
+            if event_mark is not None and (not math.isfinite(event_mark) or event_mark <= 0):
+                raise ValueError("Funding event mark prices must be positive and finite.")
+            normalized.append((stamp.tz_convert("UTC").isoformat(), rate, event_mark))
+        normalized.sort(key=lambda item: item[0])
+        total_payment = 0.0
+        with self._connect() as db:
+            position = db.execute(
+                "SELECT quantity,updated_at FROM paper_positions "
+                "WHERE account_id=? AND symbol=? AND market='perpetual'",
+                (account_id, symbol),
+            ).fetchone()
+            cursor = db.execute(
+                "SELECT last_funding_time FROM paper_funding_cursors WHERE account_id=? AND symbol=?",
+                (account_id, symbol),
+            ).fetchone()
+            last_time = cursor["last_funding_time"] if cursor else (
+                position["updated_at"] if position else ""
+            )
+            quantity = float(position["quantity"]) if position else 0.0
+            latest = last_time
+            for stamp, rate, event_mark in normalized:
+                if stamp <= last_time:
+                    continue
+                effective_mark = event_mark if event_mark is not None else mark_price
+                if quantity != 0.0 and effective_mark is None:
+                    raise ValueError("An open perpetual position requires a mark price for funding.")
+                payment = -quantity * float(effective_mark or 0.0) * rate
+                db.execute(
+                    "INSERT OR IGNORE INTO paper_funding_payments(account_id,symbol,funding_time,"
+                    "position_quantity,mark_price,funding_rate,payment,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (account_id, symbol, stamp, quantity, float(effective_mark or 0.0),
+                     rate, payment, _now()),
+                )
+                total_payment += payment
+                latest = max(latest, stamp)
+            if latest:
+                db.execute(
+                    "INSERT INTO paper_funding_cursors(account_id,symbol,last_funding_time) VALUES(?,?,?) "
+                    "ON CONFLICT(account_id,symbol) DO UPDATE SET last_funding_time=excluded.last_funding_time",
+                    (account_id, symbol, latest),
+                )
+            if total_payment:
+                db.execute(
+                    "UPDATE paper_accounts SET cash=cash+? WHERE account_id=?",
+                    (total_payment, account_id),
+                )
+        return total_payment
+
     def snapshot(self, prices: dict[str, float], account_id: str = "default") -> int:
         summary = self.summary(prices, account_id)
         stamp = _now()
@@ -406,6 +488,10 @@ class PaperTradingLedger:
                 "SELECT equity FROM paper_equity_snapshots WHERE account_id=? ORDER BY id",
                 (account_id,),
             ).fetchall()
+            funding = db.execute(
+                "SELECT COALESCE(SUM(payment),0) AS funding_pnl FROM paper_funding_payments WHERE account_id=?",
+                (account_id,),
+            ).fetchone()
         equity = float(latest["equity"]) if latest else account.cash
         high_watermark = 0.0
         max_drawdown = 0.0
@@ -421,6 +507,7 @@ class PaperTradingLedger:
             "equity": equity, "roi": equity / account.initial_cash - 1.0,
             "trades": int(orders["trades"]), "fees_paid": fees,
             "realized_pnl": realized, "net_realized_pnl": realized - fees,
+            "funding_pnl": float(funding["funding_pnl"]),
             "max_drawdown": max_drawdown,
             "gross_exposure": float(latest["gross_exposure"]) if latest else 0.0,
         }
