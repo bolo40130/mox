@@ -1,0 +1,388 @@
+package com.moxquant.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.work.*
+import com.moxquant.app.data.*
+import com.moxquant.app.worker.MarketSyncWorker
+import kotlinx.coroutines.launch
+import java.text.NumberFormat
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.min
+
+private val Bg = Color(0xFF0B0E11)
+private val Panel = Color(0xFF151A21)
+private val PanelAlt = Color(0xFF1E2329)
+private val Stroke = Color(0xFF2B3139)
+private val TextMain = Color(0xFFEAECEF)
+private val TextMuted = Color(0xFF848E9C)
+private val Gold = Color(0xFFF0B90B)
+private val Up = Color(0xFF0ECB81)
+private val Down = Color(0xFFF6465D)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request = PeriodicWorkRequestBuilder<MarketSyncWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(constraints).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "mox-public-market-sync", ExistingPeriodicWorkPolicy.KEEP, request
+        )
+        setContent { MoxApp() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoxApp() {
+    val context = LocalContext.current
+    val repository = remember {
+        MarketRepository(MarketApi(), LocalMarketStore(context.applicationContext))
+    }
+    val scope = rememberCoroutineScope()
+    var symbol by remember { mutableStateOf("BTCUSDT") }
+    var interval by remember { mutableStateOf("1h") }
+    var page by remember { mutableIntStateOf(0) }
+    var state by remember { mutableStateOf(MarketScreenState()) }
+
+    suspend fun refreshMarket() {
+        state = state.copy(isLoading = state.candles.isEmpty(), isRefreshing = true, error = null)
+        if (state.candles.isEmpty()) {
+            runCatching { repository.loadCached(symbol, interval) }.onSuccess {
+                state = state.copy(ticker = it.first, candles = it.second)
+            }
+        }
+        try {
+            val result = repository.refresh(symbol, interval)
+            state = MarketScreenState(
+                symbol = symbol, interval = interval, ticker = result.first,
+                candles = result.second, lastUpdated = System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            state = state.copy(isLoading = false, isRefreshing = false, isOffline = true,
+                error = e.message ?: "Network unavailable")
+        }
+    }
+
+    LaunchedEffect(symbol, interval) { refreshMarket() }
+
+    MaterialTheme {
+        Scaffold(
+            containerColor = Bg,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("◈", color = Gold, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("MOX QUANT", color = TextMain, fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                                Text("PERPETUAL MARKET INTELLIGENCE", color = TextMuted,
+                                    fontSize = 8.sp, letterSpacing = 1.sp)
+                            }
+                        }
+                    },
+                    actions = {
+                        Surface(color = PanelAlt, shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.padding(end = 14.dp)) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(6.dp).background(if (state.isOffline) Down else Up, CircleShape))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (state.isOffline) "OFFLINE" else "LIVE DATA",
+                                    color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg)
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Panel, contentColor = TextMain) {
+                    NavigationBarItem(selected = page == 0, onClick = { page = 0 },
+                        icon = { Icon(Icons.Default.ShowChart, null) }, label = { Text("行情") })
+                    NavigationBarItem(selected = page == 1, onClick = { page = 1 },
+                        icon = { Icon(Icons.Default.Insights, null) }, label = { Text("预测") })
+                    NavigationBarItem(selected = page == 2, onClick = { page = 2 },
+                        icon = { Icon(Icons.Default.History, null) }, label = { Text("记录") })
+                    NavigationBarItem(selected = page == 3, onClick = { page = 3 },
+                        icon = { Icon(Icons.Default.Settings, null) }, label = { Text("设置") })
+                }
+            }
+        ) { padding ->
+            when (page) {
+                0 -> MarketPage(state, symbol, interval, { symbol = it }, { interval = it },
+                    { scope.launch { refreshMarket() } }, Modifier.padding(padding))
+                1 -> ForecastPage(Modifier.padding(padding))
+                2 -> HistoryPage(Modifier.padding(padding))
+                else -> SettingsPage(Modifier.padding(padding))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketPage(
+    state: MarketScreenState, symbol: String, interval: String,
+    onSymbol: (String) -> Unit, onInterval: (String) -> Unit, onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier.fillMaxSize().background(Bg).padding(horizontal = 16.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf("BTCUSDT", "ETHUSDT").forEach { pair ->
+                val selected = symbol == pair
+                Surface(onClick = { onSymbol(pair) }, color = if (selected) Color(0xFF332B12) else Panel,
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (selected) Gold else Stroke)) {
+                    Text(pair, Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        color = if (selected) Gold else TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Button(onClick = onRefresh, enabled = !state.isRefreshing,
+                colors = ButtonDefaults.buttonColors(containerColor = PanelAlt, contentColor = TextMain),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
+                if (state.isRefreshing) CircularProgressIndicator(Modifier.size(14.dp), color = Gold, strokeWidth = 2.dp)
+                else Icon(Icons.Default.Refresh, null, Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("刷新", fontSize = 11.sp)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        val ticker = state.ticker
+        Text(symbol, color = TextMuted, fontSize = 11.sp)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(ticker?.let { "$" + formatPrice(it.lastPrice) } ?: "—",
+                color = TextMain, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(10.dp))
+            if (ticker != null) Text(String.format(Locale.US, "%+.2f%%", ticker.priceChangePercent),
+                color = if (ticker.priceChangePercent >= 0) Up else Down,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 5.dp))
+        }
+        Text("24h rolling · Quote volume " + (ticker?.let { "$" + compact(it.quoteVolume) } ?: "—"),
+            color = TextMuted, fontSize = 10.sp)
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("24H HIGH", ticker?.let { "$" + formatPrice(it.highPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard("24H LOW", ticker?.let { "$" + formatPrice(it.lowPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard("FUNDING", ticker?.let { String.format(Locale.US, "%.4f%%", it.fundingRate * 100) } ?: "—", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("MARK PRICE", ticker?.let { "$" + formatPrice(it.markPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard("OPEN INTEREST", ticker?.let { compact(it.openInterest) } ?: "—", Modifier.weight(1f))
+            MetricCard("SPREAD", ticker?.spreadBps?.let { String.format(Locale.US, "%.2f bps", it) } ?: "—", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("PRICE CHART", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
+            Spacer(Modifier.weight(1f))
+            Text("BINANCE USDⓈ-M", color = TextMuted, fontSize = 9.sp)
+        }
+        Spacer(Modifier.height(9.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("5m", "15m", "1h", "4h", "1d").forEach { tf ->
+                val selected = interval == tf
+                Surface(onClick = { onInterval(tf) }, color = if (selected) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(tf, Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        color = if (selected) Bg else TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (state.candles.isNotEmpty()) {
+            CandleChart(state.candles.takeLast(110), Modifier.fillMaxWidth().height(270.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Last " + state.candles.size + " closed candles", color = TextMuted, fontSize = 9.sp)
+                Text(state.lastUpdated?.let {
+                    "Updated " + java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(java.util.Date(it))
+                } ?: "Cached", color = TextMuted, fontSize = 9.sp)
+            }
+        } else if (state.isLoading) {
+            Box(Modifier.fillMaxWidth().height(250.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Gold)
+            }
+        } else {
+            Box(Modifier.fillMaxWidth().height(200.dp).background(Panel, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center) {
+                Text("No cached candles yet. Connect and refresh.", color = TextMuted, fontSize = 12.sp)
+            }
+        }
+        if (state.error != null) {
+            Spacer(Modifier.height(8.dp))
+            Text("Connection issue: " + state.error + ". Showing cached data where available.",
+                color = Down, fontSize = 10.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
+            Column(Modifier.padding(12.dp)) {
+                Text("MARKET CONTEXT", color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                Text("Read-only public market feed. Mark/index price, funding, open interest and order-book spread are context indicators, not standalone signals.",
+                    color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+    }
+}
+
+@Composable
+private fun MetricCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier.background(Panel, RoundedCornerShape(8.dp))
+        .border(1.dp, Stroke, RoundedCornerShape(8.dp)).padding(9.dp)) {
+        Text(label, color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = .5.sp)
+        Spacer(Modifier.height(5.dp))
+        Text(value, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
+    Canvas(modifier.background(Bg)) {
+        if (candles.isEmpty()) return@Canvas
+        val low = candles.minOf { it.low }
+        val high = candles.maxOf { it.high }
+        val range = max(high - low, high * 0.0001)
+        val priceHeight = size.height * .77f
+        val volumeTop = size.height * .83f
+        val maxVolume = max(candles.maxOf { it.volume }, 1e-12)
+        val slot = size.width / candles.size
+        val bodyWidth = max(1.5f, slot * .58f)
+        repeat(4) { i ->
+            val y = priceHeight * i / 3f
+            drawLine(Stroke, Offset(0f, y), Offset(size.width, y), 1f)
+        }
+        candles.forEachIndexed { index, candle ->
+            val x = slot * (index + .5f)
+            fun y(price: Double) = priceHeight - ((price - low) / range * priceHeight).toFloat()
+            val color = if (candle.close >= candle.open) Up else Down
+            drawLine(color, Offset(x, y(candle.high)), Offset(x, y(candle.low)), 1.2f, StrokeCap.Round)
+            val top = min(y(candle.open), y(candle.close))
+            val bottom = max(y(candle.open), y(candle.close))
+            drawRect(color, Offset(x - bodyWidth / 2f, top),
+                androidx.compose.ui.geometry.Size(bodyWidth, max(1.5f, bottom - top)))
+            val volumeHeight = (candle.volume / maxVolume * (size.height - volumeTop)).toFloat()
+            drawRect(color.copy(alpha = .45f), Offset(x - bodyWidth / 2f, size.height - volumeHeight),
+                androidx.compose.ui.geometry.Size(bodyWidth, volumeHeight))
+        }
+    }
+}
+
+@Composable
+private fun ForecastPage(modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
+        Text("LOCAL MODEL", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Spacer(Modifier.height(8.dp))
+        Text("Forecast workspace", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp)) {
+            Column(Modifier.padding(16.dp)) {
+                Text("MODEL STATUS", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text("Not deployed on device yet", color = Gold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(7.dp))
+                Text("The Python research models must be converted and validated for Android inference before this screen can show a real forecast. No simulated probabilities or placeholder buy/sell signals are displayed.",
+                    color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        MetricCard("CURRENT SIGNAL", "NO EDGE", Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
+        Text("Planned on-device analysis", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        listOf("Walk-forward validated BTC / ETH probabilities", "Expected return and uncertainty range",
+            "Funding, open-interest and cross-asset context", "Forecast ledger with realized accuracy",
+            "Cost-aware historical strategy simulation").forEach {
+            Text("•  " + it, color = TextMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
+        }
+    }
+}
+
+@Composable
+private fun HistoryPage(modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
+        Text("PERFORMANCE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Spacer(Modifier.height(8.dp))
+        Text("Forecast history", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+            Text("Forecast records and realized outcomes will be stored locally. Evaluation runs only after the exact target candle has closed; missing candles are never counted as wins or losses.",
+                Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        MetricCard("HISTORY STATUS", "Awaiting local model integration", Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun SettingsPage(modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
+        Text("PREFERENCES", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Spacer(Modifier.height(8.dp))
+        Text("App settings", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        SettingRow("Device", "ROG Phone 7 · Snapdragon 8 Gen 2")
+        SettingRow("Architecture", "Native Android · Kotlin · Jetpack Compose")
+        SettingRow("Market source", "Binance USDⓈ-M public REST API")
+        SettingRow("Storage", "Room / SQLite · On-device")
+        SettingRow("Background refresh", "Network constrained · every 15 minutes")
+        SettingRow("Permissions", "Internet only · no exchange API key")
+        SettingRow("Trading", "Disabled · read-only research")
+        Spacer(Modifier.height(12.dp))
+        Text("Local market data stays on this device. The app does not request trading credentials or place orders.",
+            color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
+    }
+}
+
+@Composable
+private fun SettingRow(label: String, value: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        Text(label.uppercase(Locale.getDefault()), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(value, color = TextMain, fontSize = 13.sp)
+    }
+    HorizontalDivider(color = Stroke)
+}
+
+private fun formatPrice(value: Double): String = NumberFormat.getNumberInstance(Locale.US).apply {
+    maximumFractionDigits = if (value >= 1000) 2 else 4
+    minimumFractionDigits = 2
+}.format(value)
+
+private fun compact(value: Double): String = when {
+    value >= 1_000_000_000 -> String.format(Locale.US, "%.2fB", value / 1_000_000_000)
+    value >= 1_000_000 -> String.format(Locale.US, "%.2fM", value / 1_000_000)
+    value >= 1_000 -> String.format(Locale.US, "%.2fK", value / 1_000)
+    else -> String.format(Locale.US, "%.2f", value)
+}
