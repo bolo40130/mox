@@ -5,7 +5,6 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.math.sin
 import kotlin.random.Random
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,12 +38,12 @@ class MobileQuantModelTest {
         assertTrue(result.samples > 1_000)
         assertTrue(result.holdoutAccuracy in 0.0..1.0)
         assertTrue(result.brierScore.isFinite())
-        assertTrue(forecast != null)
-        assertTrue(forecast!!.probabilityUp in 0.0..1.0)
-        assertTrue(forecast.expectedPrice.isFinite())
-        assertTrue(forecast.lowerPrice.isFinite())
-        assertTrue(forecast.upperPrice.isFinite())
-        assertTrue(forecast.signal in setOf("NO_EDGE", "BULLISH_BIAS", "BEARISH_BIAS"))
+        val prediction = requireNotNull(forecast)
+        assertTrue(prediction.probabilityUp in 0.0..1.0)
+        assertTrue(prediction.expectedPrice.isFinite())
+        assertTrue(prediction.lowerPrice.isFinite())
+        assertTrue(prediction.upperPrice.isFinite())
+        assertTrue(prediction.signal in setOf("NO_EDGE", "BULLISH_BIAS", "BEARISH_BIAS"))
 
         directory.deleteRecursively()
     }
