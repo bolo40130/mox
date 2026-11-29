@@ -8,8 +8,9 @@ def merge_derivatives_features(
     candles: pd.DataFrame,
     funding: pd.DataFrame | None = None,
     open_interest: pd.DataFrame | None = None,
+    oi_period: str = "5m",
 ) -> pd.DataFrame:
-    """Backward as-of joins only: derivative observations never flow into earlier candles."""
+    """Backward as-of joins with staleness limits; no future observations are joined."""
     if candles.empty:
         return candles.copy()
     result = candles.copy().sort_values("open_time").reset_index(drop=True)
@@ -24,21 +25,25 @@ def merge_derivatives_features(
             keep.append("markPrice")
         result = pd.merge_asof(
             result, rates[keep], left_on="open_time", right_on="fundingTime",
-            direction="backward", allow_exact_matches=True,
+            direction="backward", tolerance=pd.Timedelta("12h"), allow_exact_matches=True,
         )
         result = result.rename(columns={"fundingRate": "funding_rate"})
         if "markPrice" in result:
             result = result.rename(columns={"markPrice": "funding_mark_price"})
             result["funding_mark_basis"] = result["funding_mark_price"] / result["close"] - 1
         result = result.drop(columns=["fundingTime"], errors="ignore")
+        for column in ("funding_rate", "funding_mark_basis"):
+            if column in result:
+                result[column] = result[column].fillna(0.0)
 
     if open_interest is not None and not open_interest.empty:
         oi = open_interest.copy()
         oi["timestamp"] = pd.to_datetime(oi["timestamp"], utc=True)
         oi = oi.sort_values("timestamp").drop_duplicates("timestamp")
+        tolerance = pd.Timedelta(oi_period) * 3
         result = pd.merge_asof(
             result, oi, left_on="open_time", right_on="timestamp",
-            direction="backward", allow_exact_matches=False,
+            direction="backward", tolerance=tolerance, allow_exact_matches=False,
         )
         result = result.drop(columns=["timestamp"], errors="ignore")
         for source, target in (
@@ -50,4 +55,6 @@ def merge_derivatives_features(
                 mean = result[source].rolling(24, min_periods=8).mean()
                 std = result[source].rolling(24, min_periods=8).std()
                 result[f"{target}_z24"] = (result[source] - mean) / std.replace(0, np.nan)
+                result[target] = result[target].fillna(0.0)
+                result[f"{target}_z24"] = result[f"{target}_z24"].fillna(0.0)
     return result
