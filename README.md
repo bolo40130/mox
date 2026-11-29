@@ -5,6 +5,7 @@ Online quantitative research and forecasting for **BTCUSDT** and **ETHUSDT perpe
 ## Capabilities
 
 - Binance USDⓈ-M perpetual market data: historical closed OHLCV candles, funding history, mark prices, current open interest, historical open-interest series and order-book snapshots.
+- Multi-timeframe collection: 5m, 15m, 1h, 4h and 1d data; higher-timeframe features are joined only after the higher-timeframe candle has closed.
 - Local persistence: Parquet for analytical datasets and SQLite (WAL mode) for candles, derivative observations, timestamped news and collection-run metadata.
 - Technical features: multi-period returns, EMA distance, RSI, MACD, Bollinger position/width, ATR, realized volatility, volume z-score, taker-buy ratio and time-of-week cycles.
 - Derivatives context: funding rates, mark-price basis, open-interest changes and rolling z-scores.
@@ -26,9 +27,9 @@ Requires Python 3.11+.
     cp .env.example .env
     mox doctor
 
-Collect both markets, plus derivatives and recent news:
+Collect both markets at all supported timeframes, plus derivative data and recent news:
 
-    mox collect-all --interval 5m --days 180
+    mox collect-bundle --days 180
     mox derivatives --days 30
     mox news
     mox quality --symbol BTCUSDT --interval 5m
@@ -51,20 +52,20 @@ See `.env.example`. Public market-data endpoints do not require API credentials.
 - The RSS sentiment scorer is a transparent keyword baseline, not a finance-trained language model. It is not yet a full article-level semantic news model.
 - The model probabilities are explicitly marked **uncalibrated**. A 70% model score must not be interpreted as a proven 70% win probability.
 - The empirical price band is derived from holdout residual quantiles; it is not a guaranteed or formally calibrated prediction interval.
-- The current validation is a purged chronological holdout, not yet a full multi-regime walk-forward study. Compare against the majority-direction and median-return baselines.
+- The current validation is a purged chronological holdout, not yet a full multi-regime walk-forward study. Compare against majority-direction and median-return baselines.
 - The backtest is a research simulation. It does not model every exchange-specific fill, liquidation, margin, funding settlement or market-impact detail. Results are not live performance.
 - Open-interest history availability and retention are limited by the exchange endpoint. Collection coverage is reported by the stored time series; do not assume all requested dates are available.
 - News features are only as historically complete as the locally archived RSS records. Running the collector over time improves the archive; old news history is not fabricated.
 
 ## Data integrity and safety
 
-This is research software, not financial advice, not a promise of accuracy and not an execution bot. Never trust a forecast without out-of-sample validation. Only closed candles are ingested. Derivative and news joins are backward-looking and must not expose future observations to historical rows. Do not connect trading keys or enable automatic order placement in this project.
+This is research software, not financial advice, not a promise of accuracy and not an execution bot. Never trust a forecast without out-of-sample validation. Only closed candles are ingested. Derivative, news, cross-asset and higher-timeframe joins are backward-looking and must not expose future observations to historical rows. Do not connect trading keys or enable automatic order placement in this project.
 
 ## Architecture
 
 - `providers/`: Binance and RSS adapters
 - `features.py`: causal technical indicators and targets
-- `derivatives.py`, `news_features.py`, `cross_asset.py`: timestamp-safe context joins
+- `derivatives.py`, `news_features.py`, `cross_asset.py`, `timeframes.py`: timestamp-safe context joins
 - `storage.py`: SQLite persistence
 - `data_quality.py`: source integrity checks
 - `modeling.py`: classifiers, regressors, holdout evaluation and inference
