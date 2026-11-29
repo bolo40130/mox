@@ -49,6 +49,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             paper.executeForecast(
                 symbol = symbol, signal = forecast.signal,
                 probabilityUp = forecast.probabilityUp, price = ticker.markPrice,
+                sourceOpenTime = forecast.sourceOpenTime,
                 confidenceThreshold = 0.62, targetFraction = 0.20,
                 leverage = 1.0, feeBps = 7.0
             )
