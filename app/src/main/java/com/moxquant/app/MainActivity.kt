@@ -32,11 +32,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.work.*
 import com.moxquant.app.data.*
+import com.moxquant.app.model.MobileForecast
+import com.moxquant.app.model.MobileQuantModel
 import com.moxquant.app.worker.MarketSyncWorker
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
@@ -81,6 +84,13 @@ private fun MoxApp() {
     var newsItems by remember { mutableStateOf(emptyList<NewsHeadline>()) }
     var newsLoading by remember { mutableStateOf(false) }
     var newsMessage by remember { mutableStateOf<String?>(null) }
+    var horizon by remember { mutableIntStateOf(4) }
+    var isTraining by remember { mutableStateOf(false) }
+    var trainingMessage by remember { mutableStateOf<String?>(null) }
+    var mobileForecast by remember { mutableStateOf<MobileForecast?>(null) }
+    val modelFile = remember(symbol, interval, horizon) {
+        File(context.filesDir, "models/" + symbol + "_" + interval + "_" + horizon + ".json")
+    }
 
     suspend fun refreshMarket() {
         state = state.copy(isLoading = state.candles.isEmpty(), isRefreshing = true, error = null)
@@ -107,6 +117,12 @@ private fun MoxApp() {
     }
     LaunchedEffect(page) {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(symbol, interval, horizon) {
+        mobileForecast = withContext(Dispatchers.Default) {
+            runCatching { MobileQuantModel.predict(localStore.loadAllCandles(symbol, interval), horizon, modelFile) }.getOrNull()
+        }
+        trainingMessage = null
     }
 
     val streamClient = remember { MarketStreamClient() }
@@ -200,7 +216,34 @@ private fun MoxApp() {
                         }
                     }, modifier = Modifier.padding(padding)
                 )
-                2 -> ForecastPage(Modifier.padding(padding))
+                2 -> ForecastPage(
+                    symbol = symbol, interval = interval, horizon = horizon, forecast = mobileForecast,
+                    isTraining = isTraining, trainingMessage = trainingMessage,
+                    onHorizon = { horizon = it },
+                    onTrain = {
+                        scope.launch {
+                            isTraining = true
+                            trainingMessage = "Preparing local candle history..."
+                            try {
+                                val history = localStore.loadAllCandles(symbol, interval)
+                                trainingMessage = "Training on " + history.size + " local candles. Keep the app open while training runs."
+                                val result = withContext(Dispatchers.Default) {
+                                    MobileQuantModel.train(history, horizon, modelFile)
+                                }
+                                mobileForecast = withContext(Dispatchers.Default) {
+                                    MobileQuantModel.predict(history, horizon, modelFile)
+                                }
+                                trainingMessage = "Model saved on this device · samples " + result.samples +
+                                    " · holdout accuracy " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
+                                    " · majority baseline " + String.format(Locale.US, "%.1f%%", result.majorityBaseline * 100)
+                            } catch (e: Exception) {
+                                trainingMessage = "Training failed: " + (e.message ?: "not enough valid data")
+                            } finally {
+                                isTraining = false
+                            }
+                        }
+                    }, modifier = Modifier.padding(padding)
+                )
                 3 -> HistoryPage(Modifier.padding(padding))
                 else -> SettingsPage(
                     modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
@@ -455,31 +498,103 @@ private fun NewsPage(
 }
 
 @Composable
-private fun ForecastPage(modifier: Modifier = Modifier) {
+private fun ForecastPage(
+    symbol: String,
+    interval: String,
+    horizon: Int,
+    forecast: MobileForecast?,
+    isTraining: Boolean,
+    trainingMessage: String?,
+    onHorizon: (Int) -> Unit,
+    onTrain: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val store = remember { LocalMarketStore(context.applicationContext) }
+    var candleCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(symbol, interval) { candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0) }
+
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("LOCAL MODEL", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("ON-DEVICE MODEL", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
         Text("Forecast workspace", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(5.dp))
+        Text(symbol + " · " + interval + " · local training on this phone", color = TextMuted, fontSize = 10.sp)
         Spacer(Modifier.height(14.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp)) {
-            Column(Modifier.padding(16.dp)) {
-                Text("MODEL STATUS", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                Text("Not deployed on device yet", color = Gold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(7.dp))
-                Text("The Python research models must be converted and validated for Android inference before this screen can show a real forecast. No simulated probabilities or placeholder buy/sell signals are displayed.",
-                    color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
+        Text("FORECAST HORIZON · CANDLES", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(7.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            listOf(1, 4, 12, 24, 48).forEach { value ->
+                Surface(onClick = { onHorizon(value) }, color = if (horizon == value) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(value.toString(), Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                        color = if (horizon == value) Bg else TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
-        MetricCard("CURRENT SIGNAL", "NO EDGE", Modifier.fillMaxWidth())
-        Spacer(Modifier.height(10.dp))
-        Text("Planned on-device analysis", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        listOf("Walk-forward validated BTC / ETH probabilities", "Expected return and uncertainty range",
-            "Funding, open-interest and cross-asset context", "Forecast ledger with realized accuracy",
-            "Cost-aware historical strategy simulation").forEach {
-            Text("•  " + it, color = TextMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
+            Column(Modifier.padding(13.dp)) {
+                Text("LOCAL DATASET", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                Text(candleCount.toString() + " closed candles cached", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("For more training data, sync 180 days from Settings. At least 700 candles are required.",
+                    color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+            }
         }
+        Spacer(Modifier.height(10.dp))
+        Button(onClick = onTrain, enabled = !isTraining && candleCount >= 700,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg, disabledContainerColor = PanelAlt)) {
+            if (isTraining) CircularProgressIndicator(Modifier.size(16.dp), color = Bg, strokeWidth = 2.dp)
+            else Icon(Icons.Default.Insights, null, Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (isTraining) "TRAINING ON DEVICE..." else "TRAIN / REFRESH LOCAL MODEL",
+                fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        }
+        if (trainingMessage != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(trainingMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+        if (forecast != null) {
+            Text("LATEST MODEL ESTIMATE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(forecast.signal.replace("_", " "), color = when (forecast.signal) {
+                        "BULLISH_BIAS" -> Up
+                        "BEARISH_BIAS" -> Down
+                        else -> Gold
+                    }, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard("MODEL P(UP)", String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100), Modifier.weight(1f))
+                        MetricCard("EXPECTED RETURN", String.format(Locale.US, "%+.3f%%", forecast.expectedReturn * 100), Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard("EXPECTED PRICE", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
+                        MetricCard("HOLDOUT ACCURACY", String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100), Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Empirical residual range: $" + formatPrice(forecast.lowerPrice) + " – $" +
+                        formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
+                    Text("Majority baseline " + String.format(Locale.US, "%.1f%%", forecast.majorityBaseline * 100) +
+                        " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore),
+                        color = TextMuted, fontSize = 9.sp)
+                }
+            }
+        } else {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
+                Text("No local model available for this pair, timeframe and horizon. Sync sufficient candle history, then train the model on the device.",
+                    Modifier.padding(14.dp), color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("MODEL LIMITATIONS", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text("This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical candle features. Its probabilities are not separately calibrated. The signal is gated to NO EDGE unless chronological holdout accuracy beats the majority baseline. This is not the same ensemble as the Python research pipeline and is not a trading instruction.",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
     }
 }
 
