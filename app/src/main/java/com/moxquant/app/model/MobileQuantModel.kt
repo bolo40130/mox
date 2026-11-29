@@ -639,14 +639,19 @@ object MobileQuantModel {
         }
     }
 
-    private fun validCandles(candles: List<Candle>): Boolean = candles.isNotEmpty() && candles.all {
-        it.openTime >= 0L && it.closeTime >= it.openTime &&
-            it.open.isFinite() && it.high.isFinite() && it.low.isFinite() &&
-            it.close.isFinite() && it.volume.isFinite() &&
-            it.open > 0.0 && it.high > 0.0 && it.low > 0.0 && it.close > 0.0 &&
-            it.volume >= 0.0 &&
-            it.high >= maxOf(it.open, it.close, it.low) &&
-            it.low <= minOf(it.open, it.close, it.high)
+    private fun validCandles(candles: List<Candle>): Boolean {
+        if (candles.size < 2) return false
+        val interval = inferIntervalMillis(candles) ?: return false
+        return candles.all {
+            it.openTime >= 0L && it.closeTime >= it.openTime &&
+                it.openTime % interval == 0L && it.closeTime - it.openTime == interval - 1L &&
+                it.open.isFinite() && it.high.isFinite() && it.low.isFinite() &&
+                it.close.isFinite() && it.volume.isFinite() &&
+                it.open > 0.0 && it.high > 0.0 && it.low > 0.0 && it.close > 0.0 &&
+                it.volume >= 0.0 &&
+                it.high >= maxOf(it.open, it.close, it.low) &&
+                it.low <= minOf(it.open, it.close, it.high)
+        }
     }
 
     private fun inferIntervalMillis(candles: List<Candle>): Long? {
