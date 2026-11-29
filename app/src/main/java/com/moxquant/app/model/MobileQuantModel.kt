@@ -132,8 +132,9 @@ object MobileQuantModel {
         otherAssetCandles: List<Candle> = emptyList()
     ): MobileTrainingResult {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
-        require(candles.size >= 700) { "At least 700 closed candles are required; sync more history first" }
-        require(otherAssetCandles.size >= 700) { "Sync at least 700 paired BTC/ETH candles for cross-asset context" }
+        val minimumCandles = max(750 + horizon, 550 + 11 * horizon)
+        require(candles.size >= minimumCandles) { "At least $minimumCandles candles are required for this horizon and separate validation slices" }
+        require(otherAssetCandles.size >= minimumCandles) { "Sync at least $minimumCandles paired BTC/ETH candles for cross-asset context" }
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
