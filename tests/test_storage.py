@@ -28,3 +28,23 @@ def test_news_is_deduplicated_and_insert_count_is_accurate(tmp_path):
     assert store.upsert_news([item]) == 1
     assert store.upsert_news([item]) == 0
     assert len(store.load_news()) == 1
+
+
+def test_derivative_storage_rejects_nonfinite_observations(tmp_path):
+    store = MarketStore(tmp_path / "market.sqlite3")
+    funding = pd.DataFrame({
+        "fundingTime": pd.to_datetime(["2025-01-01T00:00:00Z"]),
+        "fundingRate": [float("inf")],
+        "markPrice": [100.0],
+    })
+    import pytest
+    with pytest.raises(ValueError, match="finite rates"):
+        store.upsert_funding("BTCUSDT", funding)
+
+    open_interest = pd.DataFrame({
+        "timestamp": pd.to_datetime(["2025-01-01T00:00:00Z"]),
+        "sumOpenInterest": [0.0],
+        "sumOpenInterestValue": [100.0],
+    })
+    with pytest.raises(ValueError, match="positive finite values"):
+        store.upsert_open_interest("BTCUSDT", "5m", open_interest)
