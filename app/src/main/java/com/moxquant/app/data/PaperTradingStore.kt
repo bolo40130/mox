@@ -12,7 +12,8 @@ data class PaperAccount(
     val initialCash: Double,
     val cash: Double,
     val quoteCurrency: String,
-    val autoEnabled: Boolean
+    val autoEnabled: Boolean,
+    val autoSymbol: String?
 )
 
 data class PaperPosition(
@@ -74,7 +75,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             cash REAL NOT NULL,
             quote_currency TEXT NOT NULL,
             created_at INTEGER NOT NULL,
-            auto_enabled INTEGER NOT NULL DEFAULT 0
+            auto_enabled INTEGER NOT NULL DEFAULT 0,
+            auto_symbol TEXT
         )""")
         db.execSQL("""CREATE TABLE paper_positions (
             symbol TEXT PRIMARY KEY,
@@ -136,15 +138,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     }
 
     fun account(): PaperAccount? = readableDatabase.rawQuery(
-        "SELECT initial_cash,cash,quote_currency,auto_enabled FROM paper_account WHERE id=1", null
+        "SELECT initial_cash,cash,quote_currency,auto_enabled,auto_symbol FROM paper_account WHERE id=1", null
     ).use { cursor ->
         if (!cursor.moveToFirst()) null else PaperAccount(
-            cursor.getDouble(0), cursor.getDouble(1), cursor.getString(2), cursor.getInt(3) == 1
+            cursor.getDouble(0), cursor.getDouble(1), cursor.getString(2), cursor.getInt(3) == 1,
+            if (cursor.isNull(4)) null else cursor.getString(4)
         )
     }
 
-    fun setAutoEnabled(enabled: Boolean) {
-        writableDatabase.execSQL("UPDATE paper_account SET auto_enabled=? WHERE id=1", arrayOf(if (enabled) 1 else 0))
+    fun setAutoEnabled(enabled: Boolean, symbol: String? = null) {
+        writableDatabase.execSQL(
+            "UPDATE paper_account SET auto_enabled=?,auto_symbol=? WHERE id=1",
+            arrayOf(if (enabled) 1 else 0, if (enabled) symbol else null)
+        )
     }
 
     fun positions(): List<PaperPosition> = readableDatabase.rawQuery(
