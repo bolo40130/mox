@@ -9,7 +9,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 - REST market data: 24-hour ticker, closed candles, mark/index price, funding rate, current open interest and top-of-book spread.
 - WebSocket ticker and mark-price updates while the market screen is active, with reconnect backoff.
 - Multi-timeframe charts: 5m, 15m, 1h, 4h and 1d.
-- Paginated 180-day historical candle collection for the selected pair/timeframe.
+- Paginated historical candle collection with interval-aware ranges from 30 days up to 3 years, stored locally for training.
 - Room / SQLite local persistence and cached market view when offline.
 - Network-constrained WorkManager background refresh.
 - Public RSS headlines, BTC/ETH relevance filtering and transparent keyword sentiment, archived locally.
