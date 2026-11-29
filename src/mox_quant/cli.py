@@ -274,6 +274,8 @@ def stock_collect(symbol: str, days: int = 1500):
     import pandas as pd
 
     ticker = StooqEquityClient.normalize_symbol(symbol).upper()
+    if not ticker.endswith(".US"):
+        raise typer.BadParameter("The initial paper equity account supports US-listed stocks (USD) only.")
     frame = StooqEquityClient().fetch_daily(ticker, days)
     path = _path(ticker, "1d")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -294,6 +296,8 @@ def stock_train(symbol: str, horizon: int = 5):
     import pandas as pd
 
     ticker = StooqEquityClient.normalize_symbol(symbol).upper()
+    if not ticker.endswith(".US"):
+        raise typer.BadParameter("The initial equity model supports US-listed stocks (USD) only.")
     path = _path(ticker, "1d")
     if not path.exists():
         raise typer.BadParameter("No stock history; run stock-collect first.")
@@ -375,6 +379,8 @@ def paper_run(
 
     if market == "equity":
         symbol = StooqEquityClient.normalize_symbol(symbol).upper()
+        if not symbol.endswith(".US"):
+            raise typer.BadParameter("The initial paper equity account supports US-listed stocks (USD) only.")
         if interval != "1d":
             raise typer.BadParameter("Equity paper trading currently supports daily bars only (1d).")
         path = _path(symbol, "1d")
