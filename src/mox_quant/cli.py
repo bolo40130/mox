@@ -437,3 +437,50 @@ def paper_run(
     ledger.snapshot({symbol: price}, account_id)
     print({"forecast": forecast, "paper_decision": decision})
     print(ledger.performance(account_id))
+
+
+@app.command()
+def paper_auto(
+    symbols: str = "BTCUSDT:perpetual,ETHUSDT:perpetual,AAPL:equity",
+    interval: str = "5m",
+    horizon: int = 12,
+    account_id: str = "default",
+    poll_seconds: int = 900,
+    cycles: int = 0,
+):
+    """Keep evaluating configured stocks and perpetuals; all orders remain simulated."""
+    import time
+
+    if not 60 <= poll_seconds <= 86_400:
+        raise typer.BadParameter("poll-seconds must be between 60 and 86400.")
+    if cycles < 0:
+        raise typer.BadParameter("cycles cannot be negative; use 0 for continuous operation.")
+    ledger = PaperTradingLedger(settings.db_path)
+    ledger.account(account_id)
+    instruments = []
+    for item in symbols.split(","):
+        parts = item.strip().split(":")
+        if len(parts) != 2 or parts[1] not in {"equity", "perpetual"}:
+            raise typer.BadParameter("Use SYMBOL:equity or SYMBOL:perpetual entries.")
+        instruments.append((parts[0], parts[1]))
+    if not instruments:
+        raise typer.BadParameter("At least one paper instrument is required.")
+
+    completed_cycles = 0
+    print("[green]Paper agent running[/green] · Ctrl+C to stop · no live orders.")
+    while cycles == 0 or completed_cycles < cycles:
+        for ticker, market in instruments:
+            selected_interval = "1d" if market == "equity" else interval
+            selected_horizon = 5 if market == "equity" else horizon
+            try:
+                paper_run(
+                    symbol=ticker, interval=selected_interval, horizon=selected_horizon,
+                    account_id=account_id, market=market,
+                )
+            except Exception as exc:
+                print(f"[yellow]Skipped {ticker} ({market}): {exc}[/yellow]")
+        completed_cycles += 1
+        if cycles == 0 or completed_cycles < cycles:
+            print(f"Cycle {completed_cycles} complete; next evaluation in {poll_seconds}s.")
+            time.sleep(poll_seconds)
+    print(ledger.performance(account_id))
