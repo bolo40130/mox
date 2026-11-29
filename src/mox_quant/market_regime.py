@@ -139,3 +139,30 @@ def classify_market_regime(frame: pd.DataFrame, volatility_window: int = 96) -> 
             "method": "nearest prior 20/50-bar swing levels; current candle excluded",
         }
     return report
+
+
+def apply_market_context_gate(candidate_signal: str, report: dict) -> dict:
+    """Conservatively suppress signals exposed to conflicting or extreme context."""
+    if candidate_signal not in {"UP", "DOWN", "NO_EDGE"}:
+        raise ValueError("candidate_signal must be UP, DOWN or NO_EDGE")
+    reasons = []
+    if candidate_signal != "NO_EDGE":
+        if report.get("risk_level") == "HIGH":
+            reasons.append("high_volatility")
+        consensus = report.get("higher_timeframe_consensus")
+        if consensus == "MIXED":
+            reasons.append("mixed_higher_timeframes")
+        elif consensus in {"UP", "DOWN"} and consensus != candidate_signal:
+            reasons.append("higher_timeframe_conflict")
+        levels = report.get("price_levels", {})
+        if candidate_signal == "UP" and levels.get("near_resistance") is True:
+            reasons.append("near_prior_resistance")
+        if candidate_signal == "DOWN" and levels.get("near_support") is True:
+            reasons.append("near_prior_support")
+    approved = candidate_signal != "NO_EDGE" and not reasons
+    return {
+        "signal": candidate_signal if approved else "NO_EDGE",
+        "approved": approved,
+        "reasons": reasons,
+        "method": "model edge plus volatility, higher-timeframe and prior swing-level context",
+    }
