@@ -76,7 +76,7 @@ def train_model(
         regular_sessions = deltas.eq(expected_interval).all()
     if not regular_sessions:
         raise ValueError(
-            "Feature-complete training rows contain missing or irregular sessions; "
+            "Feature-complete training rows contain candle gaps or irregular sessions; "
             "repair or recollect history instead of compressing time before chronological splitting."
         )
 
