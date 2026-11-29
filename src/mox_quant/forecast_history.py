@@ -54,6 +54,10 @@ def initialize_forecast_history(path: Path) -> None:
             "CREATE INDEX IF NOT EXISTS idx_forecast_pending "
             "ON forecast_history(symbol, interval, evaluated_at)"
         )
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_forecast_unique "
+            "ON forecast_history(symbol, interval, horizon_bars, source_open_time)"
+        )
 
 
 def record_forecast(path: Path, forecast: dict) -> int:
@@ -66,8 +70,8 @@ def record_forecast(path: Path, forecast: dict) -> int:
             pd.Timestamp(forecast["as_of"]) - pd.Timedelta(milliseconds=duration_ms - 1)
         ).isoformat()
     with _connect(path) as db:
-        cursor = db.execute(
-            """INSERT INTO forecast_history(
+        db.execute(
+            """INSERT OR IGNORE INTO forecast_history(
                 symbol,interval,horizon_bars,source_open_time,as_of,source_close,
                 probability_up,expected_return,expected_price,signal,created_at
             ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
@@ -78,7 +82,12 @@ def record_forecast(path: Path, forecast: dict) -> int:
                 float(forecast["expected_price"]), forecast["signal"], created,
             ),
         )
-        return int(cursor.lastrowid)
+        row = db.execute(
+            """SELECT id FROM forecast_history
+               WHERE symbol=? AND interval=? AND horizon_bars=? AND source_open_time=?""",
+            (forecast["symbol"], forecast["interval"], int(forecast["horizon_bars"]), source_open_time),
+        ).fetchone()
+        return int(row[0])
 
 
 def evaluate_pending_forecasts(
