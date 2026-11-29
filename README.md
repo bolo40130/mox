@@ -15,6 +15,7 @@ Online quantitative research and forecasting for **BTCUSDT** and **ETHUSDT perpe
 - Forecast output: up/down probability, no-edge zone, expected return/price and a holdout-residual price band.
 - Validation: chronological holdout with a purge gap equal to the forecast horizon, majority baseline, directional edge precision/coverage, Brier score, AUC, regression MAE/RMSE.
 - Backtesting: next-bar execution, configurable threshold, taker fees, slippage, funding events, drawdown, Sharpe, profit factor and equity-curve persistence.
+- Local Streamlit dashboard for data collection, training, forecasts, data-quality review and backtesting.
 - Data-quality checks: gaps, duplicates, invalid OHLC, nonpositive prices, negative volume and missing numeric values.
 
 ## Quick start
@@ -43,6 +44,14 @@ Train and forecast:
 
 Repeat the train/forecast/backtest commands for ETHUSDT. The 5-minute horizons 3, 12, 48 and 288 correspond to 15m, 1h, 4h and 24h. A horizon is measured in bars, not minutes.
 
+## Dashboard
+
+Run the local web interface:
+
+    streamlit run src/mox_quant/dashboard.py
+
+The dashboard defaults to a local Streamlit server. It is a research interface only; it has no exchange order-placement controls.
+
 ## Configuration
 
 See `.env.example`. Public market-data endpoints do not require API credentials. Keep secrets out of Git. Data is stored locally under `data/`; model artifacts and holdout predictions are stored under `models/`.
@@ -70,6 +79,7 @@ This is research software, not financial advice, not a promise of accuracy and n
 - `data_quality.py`: source integrity checks
 - `modeling.py`: classifiers, regressors, holdout evaluation and inference
 - `backtest.py`: cost-aware research simulation
+- `dashboard.py`: local Streamlit interface
 - `cli.py`: command-line workflow
 
 ## Extension path
