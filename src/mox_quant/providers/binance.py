@@ -138,6 +138,10 @@ class BinanceFuturesClient:
             frame = frame.drop_duplicates("timestamp").sort_values("timestamp").reset_index(drop=True)
         return frame
 
+    def fetch_24h_ticker(self, symbol: str):
+        """Return the public 24-hour rolling ticker statistics for one perpetual symbol."""
+        return self._get("/fapi/v1/ticker/24hr", {"symbol": self._validate_symbol(symbol)})
+
     def fetch_mark_price(self, symbol: str):
         return self._get("/fapi/v1/premiumIndex", {"symbol": self._validate_symbol(symbol)})
 
