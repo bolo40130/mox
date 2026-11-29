@@ -5,6 +5,9 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.math.sin
 import kotlin.random.Random
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,6 +63,11 @@ class MobileQuantModelTest {
         assertTrue(backtest.trades >= 0)
         assertTrue(backtest.totalReturn.isFinite())
         assertTrue(backtest.maxDrawdown in 0.0..1.0)
+
+        val corrupted = JSONObject(modelFile.readText(Charsets.UTF_8))
+            .put("directionWeights", JSONArray())
+        modelFile.writeText(corrupted.toString(), Charsets.UTF_8)
+        assertNull(MobileQuantModel.predict(candles, 4, modelFile, otherAssetCandles = otherCandles))
 
         directory.deleteRecursively()
     }
