@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -25,3 +26,30 @@ def test_backtest_uses_interval_specific_annualization():
     five_min = simulate_directional_strategy(frame, probs, fee_bps=0, slippage_bps=0, interval="5m")
     hourly = simulate_directional_strategy(frame, probs, fee_bps=0, slippage_bps=0, interval="1h")
     assert five_min["annualized_volatility"] > hourly["annualized_volatility"]
+
+
+@pytest.mark.parametrize("probability", [np.nan, np.inf, -0.01, 1.01])
+def test_backtest_rejects_invalid_probabilities(probability):
+    frame = pd.DataFrame({"close": [100.0, 101.0]})
+    with pytest.raises(ValueError):
+        simulate_directional_strategy(frame, pd.Series([0.7, probability]))
+
+
+@pytest.mark.parametrize("fee,slippage", [(-1, 0), (0, -1), (np.inf, 0)])
+def test_backtest_rejects_invalid_cost_assumptions(fee, slippage):
+    frame = pd.DataFrame({"close": [100.0, 101.0]})
+    with pytest.raises(ValueError):
+        simulate_directional_strategy(
+            frame, pd.Series([0.7, 0.7]), fee_bps=fee, slippage_bps=slippage
+        )
+
+
+def test_backtest_rejects_nonfinite_prices_and_unaligned_funding():
+    frame = pd.DataFrame({"close": [100.0, np.inf]})
+    with pytest.raises(ValueError):
+        simulate_directional_strategy(frame, pd.Series([0.7, 0.7]))
+    clean = pd.DataFrame({"close": [100.0, 101.0]})
+    with pytest.raises(ValueError):
+        simulate_directional_strategy(
+            clean, pd.Series([0.7, 0.7]), funding_rate=pd.Series([0.0001])
+        )
