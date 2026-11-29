@@ -61,6 +61,67 @@ class MarketApi {
         )
     }
 
+    suspend fun fetchFundingHistory(symbol: String, days: Int): List<FundingObservation> = withContext(Dispatchers.IO) {
+        require(days in 1..365)
+        val endTime = System.currentTimeMillis()
+        var cursor = endTime - days.toLong() * 86_400_000L
+        val result = ArrayList<FundingObservation>()
+        var pages = 0
+        while (cursor < endTime) {
+            val array = JSONArray(get("/fapi/v1/fundingRate?symbol=" + symbol + "&startTime=" + cursor + "&limit=1000"))
+            if (array.length() == 0) break
+            for (i in 0 until array.length()) {
+                val row = array.getJSONObject(i)
+                result.add(FundingObservation(
+                    row.optLong("fundingTime"),
+                    row.optString("fundingRate").toDoubleOrNull() ?: 0.0,
+                    row.optString("markPrice").toDoubleOrNull() ?: 0.0
+                ))
+            }
+            val next = array.getJSONObject(array.length() - 1).optLong("fundingTime") + 1L
+            if (next <= cursor) break
+            cursor = next
+            pages++
+            if (array.length() < 1000) break
+            kotlinx.coroutines.delay(120)
+            if (pages > 400) throw IllegalStateException("Funding pagination safety limit reached")
+        }
+        result.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
+    }
+
+    suspend fun fetchOpenInterestHistory(
+        symbol: String, period: String = "5m", days: Int = 30
+    ): List<OpenInterestObservation> = withContext(Dispatchers.IO) {
+        require(days in 1..30) { "Binance historical open interest is limited to a recent window" }
+        val endTime = System.currentTimeMillis()
+        var cursor = endTime - days.toLong() * 86_400_000L
+        val result = ArrayList<OpenInterestObservation>()
+        var pages = 0
+        while (cursor < endTime) {
+            val array = JSONArray(get(
+                "/futures/data/openInterestHist?symbol=" + symbol +
+                    "&period=" + period + "&startTime=" + cursor + "&limit=500"
+            ))
+            if (array.length() == 0) break
+            for (i in 0 until array.length()) {
+                val row = array.getJSONObject(i)
+                result.add(OpenInterestObservation(
+                    row.optLong("timestamp"),
+                    row.optString("sumOpenInterest").toDoubleOrNull() ?: 0.0,
+                    row.optString("sumOpenInterestValue").toDoubleOrNull() ?: 0.0
+                ))
+            }
+            val next = array.getJSONObject(array.length() - 1).optLong("timestamp") + 1L
+            if (next <= cursor) break
+            cursor = next
+            pages++
+            if (array.length() < 500) break
+            kotlinx.coroutines.delay(150)
+            if (pages > 100) throw IllegalStateException("Open-interest pagination safety limit reached")
+        }
+        result.distinctBy { it.timestamp }.sortedBy { it.timestamp }
+    }
+
     suspend fun fetchHistoricalCandles(
         symbol: String,
         interval: String,
