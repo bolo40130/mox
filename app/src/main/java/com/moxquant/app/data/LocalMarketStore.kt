@@ -1,0 +1,108 @@
+package com.moxquant.app.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+
+@Entity(tableName = "candles", primaryKeys = ["symbol", "interval", "openTime"])
+data class CandleEntity(
+    val symbol: String,
+    val interval: String,
+    val openTime: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
+    val volume: Double,
+    val closeTime: Long
+)
+
+@Entity(tableName = "ticker_snapshots")
+data class TickerEntity(
+    @PrimaryKey val symbol: String,
+    val lastPrice: Double,
+    val priceChangePercent: Double,
+    val highPrice: Double,
+    val lowPrice: Double,
+    val quoteVolume: Double,
+    val markPrice: Double,
+    val indexPrice: Double,
+    val fundingRate: Double,
+    val openInterest: Double,
+    val spreadBps: Double?,
+    val updatedAt: Long
+)
+
+@Dao
+interface MarketDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putCandles(rows: List<CandleEntity>)
+
+    @Query("SELECT * FROM candles WHERE symbol = :symbol AND interval = :interval ORDER BY openTime DESC LIMIT 300")
+    suspend fun candles(symbol: String, interval: String): List<CandleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putTicker(ticker: TickerEntity)
+
+    @Query("SELECT * FROM ticker_snapshots WHERE symbol = :symbol LIMIT 1")
+    suspend fun ticker(symbol: String): TickerEntity?
+
+    @Query("DELETE FROM candles WHERE openTime < :cutoff")
+    suspend fun pruneCandles(cutoff: Long)
+}
+
+@Database(entities = [CandleEntity::class, TickerEntity::class], version = 1, exportSchema = false)
+abstract class MoxDatabase : RoomDatabase() {
+    abstract fun marketDao(): MarketDao
+
+    companion object {
+        @Volatile private var INSTANCE: MoxDatabase? = null
+
+        fun get(context: Context): MoxDatabase = INSTANCE ?: synchronized(this) {
+            INSTANCE ?: Room.databaseBuilder(
+                context.applicationContext,
+                MoxDatabase::class.java,
+                "mox-market.db"
+            ).build().also { INSTANCE = it }
+        }
+    }
+}
+
+class LocalMarketStore(context: Context) {
+    private val dao = MoxDatabase.get(context).marketDao()
+
+    suspend fun saveTicker(value: MarketTicker) = dao.putTicker(
+        TickerEntity(
+            value.symbol, value.lastPrice, value.priceChangePercent, value.highPrice,
+            value.lowPrice, value.quoteVolume, value.markPrice, value.indexPrice,
+            value.fundingRate, value.openInterest, value.spreadBps, value.updatedAt
+        )
+    )
+
+    suspend fun loadTicker(symbol: String): MarketTicker? = dao.ticker(symbol)?.let {
+        MarketTicker(
+            it.symbol, it.lastPrice, it.priceChangePercent, it.highPrice, it.lowPrice,
+            it.quoteVolume, it.markPrice, it.indexPrice, it.fundingRate,
+            it.openInterest, it.spreadBps, it.updatedAt
+        )
+    }
+
+    suspend fun saveCandles(symbol: String, interval: String, rows: List<Candle>) {
+        dao.putCandles(rows.map {
+            CandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
+        })
+        dao.pruneCandles(System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
+    }
+
+    suspend fun loadCandles(symbol: String, interval: String): List<Candle> =
+        dao.candles(symbol, interval).asReversed().map {
+            Candle(it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
+        }
+}
