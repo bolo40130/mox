@@ -13,6 +13,14 @@ class MarketRepository(
         return history
     }
 
+    suspend fun syncDerivatives(symbol: String, days: Int = 30): Pair<Int, Int> {
+        val funding = api.fetchFundingHistory(symbol, days)
+        val openInterest = api.fetchOpenInterestHistory(symbol, "5m", minOf(days, 30))
+        local.saveFunding(symbol, funding)
+        local.saveOpenInterest(symbol, "5m", openInterest)
+        return funding.size to openInterest.size
+    }
+
     suspend fun refresh(symbol: String, interval: String): Pair<MarketTicker, List<Candle>> {
         val ticker = api.fetchTicker(symbol)
         val candles = api.fetchCandles(symbol, interval)
