@@ -340,7 +340,7 @@ private fun MoxApp() {
                                         " · validation " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
                                         " vs baseline " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
                                         " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
-                                        " · signal gate " + if (result.edgeApproved) "PASSED" else "NO EDGE"
+                                        " · signal gate " + (if (result.edgeApproved) "PASSED" else "NO EDGE")
                                 }
                             } catch (e: Exception) {
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
