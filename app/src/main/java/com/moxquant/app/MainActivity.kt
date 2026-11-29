@@ -464,7 +464,7 @@ private fun MarketPage(
         if (state.candles.isNotEmpty()) {
             CandleChart(state.candles.takeLast(110), Modifier.fillMaxWidth().height(270.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Last " + state.candles.size + " closed candles", color = TextMuted, fontSize = 9.sp)
+                Text("最近 " + state.candles.size + " 根K线 · 当前柱可能尚未收盘", color = TextMuted, fontSize = 9.sp)
                 Text(state.lastUpdated?.let {
                     "Updated " + java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(java.util.Date(it))
                 } ?: "Cached", color = TextMuted, fontSize = 9.sp)
