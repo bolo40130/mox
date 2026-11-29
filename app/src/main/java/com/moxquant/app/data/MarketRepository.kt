@@ -33,8 +33,9 @@ class MarketRepository(
 
     private fun validateCandles(rows: List<Candle>): List<Candle> = rows.asSequence()
         .filter { candle ->
-            val prices = listOf(candle.open, candle.high, candle.low, candle.close)
-            prices.all { it.isFinite() && it > 0.0 } &&
+            candle.open.isFinite() && candle.high.isFinite() && candle.low.isFinite() &&
+                candle.close.isFinite() && candle.open > 0.0 && candle.high > 0.0 &&
+                candle.low > 0.0 && candle.close > 0.0 &&
                 candle.volume.isFinite() && candle.volume >= 0.0 &&
                 candle.closeTime >= candle.openTime &&
                 candle.high >= maxOf(candle.open, candle.close, candle.low) &&
