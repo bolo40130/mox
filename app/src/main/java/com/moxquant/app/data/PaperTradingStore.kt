@@ -1,0 +1,344 @@
+package com.moxquant.app.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.max
+
+data class PaperAccount(
+    val initialCash: Double,
+    val cash: Double,
+    val quoteCurrency: String,
+    val autoEnabled: Boolean
+)
+
+data class PaperPosition(
+    val symbol: String,
+    val quantity: Double,
+    val averageEntry: Double,
+    val leverage: Double
+)
+
+data class PaperTrade(
+    val id: Long,
+    val symbol: String,
+    val side: String,
+    val quantity: Double,
+    val price: Double,
+    val fee: Double,
+    val realizedPnl: Double,
+    val signal: String,
+    val createdAt: Long
+)
+
+data class PaperDecision(
+    val id: String,
+    val symbol: String,
+    val signal: String,
+    val probabilityUp: Double,
+    val action: String,
+    val rationale: String,
+    val createdAt: Long
+)
+
+data class PaperSummary(
+    val initialCash: Double,
+    val cash: Double,
+    val equity: Double,
+    val unrealizedPnl: Double,
+    val realizedPnl: Double,
+    val fees: Double,
+    val roi: Double,
+    val maxDrawdown: Double,
+    val grossExposure: Double
+)
+
+data class PaperExecution(
+    val action: String,
+    val executed: Boolean,
+    val orderId: Long?,
+    val message: String
+)
+
+/** Device-local virtual portfolio. This store has no broker or exchange order integration. */
+class PaperTradingStore(context: Context) : SQLiteOpenHelper(
+    context.applicationContext, "mox-paper.db", null, 1
+) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE paper_account (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            initial_cash REAL NOT NULL,
+            cash REAL NOT NULL,
+            quote_currency TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            auto_enabled INTEGER NOT NULL DEFAULT 0
+        )""")
+        db.execSQL("""CREATE TABLE paper_positions (
+            symbol TEXT PRIMARY KEY,
+            quantity REAL NOT NULL,
+            average_entry REAL NOT NULL,
+            leverage REAL NOT NULL,
+            updated_at INTEGER NOT NULL
+        )""")
+        db.execSQL("""CREATE TABLE paper_decisions (
+            id TEXT PRIMARY KEY,
+            symbol TEXT NOT NULL,
+            signal TEXT NOT NULL,
+            probability_up REAL NOT NULL,
+            action TEXT NOT NULL,
+            rationale TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        )""")
+        db.execSQL("""CREATE TABLE paper_trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            side TEXT NOT NULL,
+            quantity REAL NOT NULL,
+            price REAL NOT NULL,
+            notional REAL NOT NULL,
+            fee REAL NOT NULL,
+            realized_pnl REAL NOT NULL,
+            signal TEXT NOT NULL,
+            decision_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        )""")
+        db.execSQL("""CREATE TABLE paper_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp INTEGER NOT NULL,
+            equity REAL NOT NULL,
+            roi REAL NOT NULL,
+            gross_exposure REAL NOT NULL
+        )""")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    fun createAccount(initialCash: Double, currency: String = "USDT") {
+        require(initialCash.isFinite() && initialCash > 0.0) { "Initial virtual capital must be positive." }
+        val values = ContentValues().apply {
+            put("id", 1)
+            put("initial_cash", initialCash)
+            put("cash", initialCash)
+            put("quote_currency", currency.uppercase())
+            put("created_at", System.currentTimeMillis())
+            put("auto_enabled", 0)
+        }
+        writableDatabase.beginTransaction()
+        try {
+            writableDatabase.insertOrThrow("paper_account", null, values)
+            writableDatabase.setTransactionSuccessful()
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
+    fun account(): PaperAccount? = readableDatabase.rawQuery(
+        "SELECT initial_cash,cash,quote_currency,auto_enabled FROM paper_account WHERE id=1", null
+    ).use { cursor ->
+        if (!cursor.moveToFirst()) null else PaperAccount(
+            cursor.getDouble(0), cursor.getDouble(1), cursor.getString(2), cursor.getInt(3) == 1
+        )
+    }
+
+    fun setAutoEnabled(enabled: Boolean) {
+        writableDatabase.execSQL("UPDATE paper_account SET auto_enabled=? WHERE id=1", arrayOf(if (enabled) 1 else 0))
+    }
+
+    fun positions(): List<PaperPosition> = readableDatabase.rawQuery(
+        "SELECT symbol,quantity,average_entry,leverage FROM paper_positions ORDER BY symbol", null
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(PaperPosition(
+                cursor.getString(0), cursor.getDouble(1), cursor.getDouble(2), cursor.getDouble(3)
+            ))
+        }
+    }
+
+    fun trades(limit: Int = 100): List<PaperTrade> = readableDatabase.rawQuery(
+        "SELECT id,symbol,side,quantity,price,fee,realized_pnl,signal,created_at " +
+            "FROM paper_trades ORDER BY id DESC LIMIT ?", arrayOf(limit.coerceIn(1, 1000).toString())
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(PaperTrade(
+                cursor.getLong(0), cursor.getString(1), cursor.getString(2),
+                cursor.getDouble(3), cursor.getDouble(4), cursor.getDouble(5),
+                cursor.getDouble(6), cursor.getString(7), cursor.getLong(8)
+            ))
+        }
+    }
+
+    fun decisions(limit: Int = 100): List<PaperDecision> = readableDatabase.rawQuery(
+        "SELECT id,symbol,signal,probability_up,action,rationale,created_at " +
+            "FROM paper_decisions ORDER BY created_at DESC LIMIT ?", arrayOf(limit.coerceIn(1, 1000).toString())
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(PaperDecision(
+                cursor.getString(0), cursor.getString(1), cursor.getString(2),
+                cursor.getDouble(3), cursor.getString(4), cursor.getString(5), cursor.getLong(6)
+            ))
+        }
+    }
+
+    fun executeForecast(
+        symbol: String,
+        signal: String,
+        probabilityUp: Double,
+        price: Double,
+        confidenceThreshold: Double = 0.62,
+        targetFraction: Double = 0.20,
+        leverage: Double = 1.0,
+        feeBps: Double = 7.0
+    ): PaperExecution {
+        require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
+        require(confidenceThreshold in 0.5..0.99 && targetFraction in 0.01..0.35)
+        require(leverage in 1.0..3.0 && feeBps.isFinite() && feeBps >= 0.0)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val account = db.rawQuery(
+                "SELECT initial_cash,cash FROM paper_account WHERE id=1", null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) throw IllegalStateException("Create a virtual account first.")
+                cursor.getDouble(0) to cursor.getDouble(1)
+            }
+            val initialCash = account.first
+            val cash = account.second
+            val existing = db.rawQuery(
+                "SELECT quantity,average_entry,leverage FROM paper_positions WHERE symbol=?",
+                arrayOf(symbol)
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) Triple(0.0, 0.0, leverage)
+                else Triple(cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2))
+            }
+            val current = existing.first
+            val unrealized = current * (price - existing.second)
+            val equity = cash + unrealized
+            if (equity <= 0.0) throw IllegalStateException("Virtual equity is depleted; trading stopped.")
+
+            val normalizedSignal = signal.uppercase()
+            val direction: Int? = when {
+                normalizedSignal in setOf("BULLISH_BIAS", "UP") && probabilityUp >= confidenceThreshold -> 1
+                normalizedSignal in setOf("BEARISH_BIAS", "DOWN") && probabilityUp <= 1.0 - confidenceThreshold -> -1
+                normalizedSignal == "NO_EDGE" || normalizedSignal == "HOLD" -> 0
+                else -> null
+            }
+            val target = when (direction) {
+                null -> current
+                0 -> 0.0
+                else -> direction * equity * targetFraction / price
+            }
+            val delta = target - current
+            val forcedExit = direction == 0 && abs(current) > 1e-12
+            val action = if (direction == null || (!forcedExit && abs(delta * price) < max(1.0, equity * 0.005))) {
+                "HOLD"
+            } else if (delta > 0) "BUY" else "SELL"
+
+            val decisionId = UUID.randomUUID().toString()
+            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; confidenceThreshold=$confidenceThreshold"
+            db.insertOrThrow("paper_decisions", null, ContentValues().apply {
+                put("id", decisionId); put("symbol", symbol); put("signal", normalizedSignal)
+                put("probability_up", probabilityUp); put("action", action)
+                put("rationale", rationale); put("created_at", System.currentTimeMillis())
+            })
+
+            var orderId: Long? = null
+            if (action != "HOLD") {
+                val quantity = abs(delta)
+                val notional = quantity * price
+                val fee = notional * feeBps / 10_000.0
+                val signedDelta = if (action == "BUY") quantity else -quantity
+                val nextQuantity = current + signedDelta
+                val closing = if (current * signedDelta < 0) minOf(abs(current), quantity) else 0.0
+                val realized = closing * (price - existing.second) * if (current >= 0) 1.0 else -1.0
+                val nextEntry = when {
+                    abs(nextQuantity) < 1e-12 -> 0.0
+                    current == 0.0 || current * signedDelta >= 0 ->
+                        (abs(current) * existing.second + quantity * price) / abs(nextQuantity)
+                    current * nextQuantity < 0 -> price
+                    else -> existing.second
+                }
+                val nextCash = cash + realized - fee
+                val nextUnrealized = nextQuantity * (price - nextEntry)
+                val nextEquity = nextCash + nextUnrealized
+                val otherGross = positions().filter { it.symbol != symbol }.sumOf {
+                    abs(it.quantity * it.averageEntry)
+                }
+                val gross = abs(nextQuantity * price) + otherGross
+                if (nextEquity <= 0 || abs(nextQuantity * price) > nextEquity * 0.35 * leverage ||
+                    gross > nextEquity * 1.5 || abs(nextQuantity * price) / leverage > nextEquity
+                ) throw IllegalArgumentException("Order exceeds the virtual account risk limits.")
+
+                db.execSQL("UPDATE paper_account SET cash=? WHERE id=1", arrayOf(nextCash))
+                if (abs(nextQuantity) < 1e-12) {
+                    db.delete("paper_positions", "symbol=?", arrayOf(symbol))
+                } else {
+                    db.insertWithOnConflict("paper_positions", null, ContentValues().apply {
+                        put("symbol", symbol); put("quantity", nextQuantity); put("average_entry", nextEntry)
+                        put("leverage", leverage); put("updated_at", System.currentTimeMillis())
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                orderId = db.insertOrThrow("paper_trades", null, ContentValues().apply {
+                    put("symbol", symbol); put("side", action); put("quantity", quantity); put("price", price)
+                    put("notional", notional); put("fee", fee); put("realized_pnl", realized)
+                    put("signal", normalizedSignal); put("decision_id", decisionId)
+                    put("created_at", System.currentTimeMillis())
+                })
+            }
+            val afterCash = db.rawQuery("SELECT cash FROM paper_account WHERE id=1", null).use {
+                if (it.moveToFirst()) it.getDouble(0) else cash
+            }
+            val afterPosition = db.rawQuery(
+                "SELECT quantity,average_entry FROM paper_positions WHERE symbol=?", arrayOf(symbol)
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) 0.0 to 0.0 else cursor.getDouble(0) to cursor.getDouble(1)
+            }
+            val finalEquity = afterCash + afterPosition.first * (price - afterPosition.second)
+            val exposure = abs(afterPosition.first * price) +
+                positions().filter { it.symbol != symbol }.sumOf { abs(it.quantity * it.averageEntry) }
+            db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
+                put("timestamp", System.currentTimeMillis()); put("equity", finalEquity)
+                put("roi", finalEquity / initialCash - 1.0); put("gross_exposure", exposure)
+            })
+            db.setTransactionSuccessful()
+            return PaperExecution(action, orderId != null, orderId, rationale)
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun summary(markPrices: Map<String, Double>): PaperSummary? {
+        val account = account() ?: return null
+        val positions = positions()
+        var unrealized = 0.0
+        var gross = 0.0
+        positions.forEach { position ->
+            val mark = markPrices[position.symbol] ?: position.averageEntry
+            if (!mark.isFinite() || mark <= 0.0) return null
+            unrealized += position.quantity * (mark - position.averageEntry)
+            gross += abs(position.quantity * mark)
+        }
+        val equity = account.cash + unrealized
+        val totals = readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(realized_pnl),0),COALESCE(SUM(fee),0) FROM paper_trades", null
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getDouble(0) to cursor.getDouble(1) else 0.0 to 0.0
+        }
+        val snapshots = readableDatabase.rawQuery("SELECT equity FROM paper_snapshots ORDER BY id", null).use { cursor ->
+            var peak = 0.0
+            var drawdown = 0.0
+            while (cursor.moveToNext()) {
+                val value = cursor.getDouble(0)
+                peak = max(peak, value)
+                if (peak > 0) drawdown = minOf(drawdown, value / peak - 1.0)
+            }
+            drawdown
+        }
+        return PaperSummary(
+            account.initialCash, account.cash, equity, unrealized, totals.first, totals.second,
+            equity / account.initialCash - 1.0, snapshots, gross
+        )
+    }
+}
