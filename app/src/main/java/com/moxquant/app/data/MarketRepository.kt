@@ -10,7 +10,7 @@ class MarketRepository(
     suspend fun syncHistory(symbol: String, interval: String, days: Int): List<Candle> {
         val history = api.fetchHistoricalCandles(symbol, interval, days)
         local.saveCandles(symbol, interval, history)
-        return local.loadCandles(symbol, interval)
+        return history
     }
 
     suspend fun refresh(symbol: String, interval: String): Pair<MarketTicker, List<Candle>> {
