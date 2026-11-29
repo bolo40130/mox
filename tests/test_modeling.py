@@ -43,3 +43,9 @@ def test_training_purges_horizon_overlap_and_saves_holdout_predictions(tmp_path)
     invalid.loc[invalid.index[-1], "close"] = np.nan
     with pytest.raises(ValueError, match="invalid candle history"):
         predict_latest(invalid, "BTCUSDT", "5m", 3, tmp_path)
+
+    feature_gap = frame.copy()
+    feature_gap["synthetic_context"] = 0.1
+    feature_gap.loc[feature_gap.index[400], "synthetic_context"] = np.nan
+    with pytest.raises(ValueError, match="Feature-complete training rows contain candle gaps"):
+        train_model(feature_gap, "BTCUSDT", "5m", 3, tmp_path / "feature-gap")
