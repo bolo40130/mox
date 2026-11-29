@@ -354,6 +354,12 @@ object MobileQuantModel {
         if (!hasFundingCoverage(
                 fundingRows, ordered[firstEntryIndex].openTime, ordered[lastExitIndex].closeTime
             )) return null
+        val fundingEvents = fundingRows.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
+        val fundingTimes = LongArray(fundingEvents.size) { fundingEvents[it].fundingTime }
+        val fundingPrefix = DoubleArray(fundingEvents.size + 1)
+        for (i in fundingEvents.indices) {
+            fundingPrefix[i + 1] = fundingPrefix[i] + fundingEvents[i].fundingRate
+        }
         val netReturns = ArrayList<Double>()
         var index = holdoutStart
         var nextAllowedCandleIndex = 0
@@ -382,9 +388,9 @@ object MobileQuantModel {
                 val exitPrice = exit.close
                 if (entryPrice > 0 && exitPrice > 0) {
                     val marketReturn = if (position > 0) exitPrice / entryPrice - 1.0 else (entryPrice - exitPrice) / entryPrice
-                    val fundingCost = fundingRows.asSequence()
-                        .filter { it.fundingTime > entry.openTime && it.fundingTime <= exit.closeTime }
-                        .sumOf { it.fundingRate } * position
+                    val fundingStart = upperBound(fundingTimes, entry.openTime)
+                    val fundingEnd = upperBound(fundingTimes, exit.closeTime)
+                    val fundingCost = (fundingPrefix[fundingEnd] - fundingPrefix[fundingStart]) * position
                     val costs = 2.0 * (feeBps + slippageBps) / 10_000.0
                     netReturns.add((marketReturn - costs - fundingCost).coerceAtLeast(-1.0))
                     nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
@@ -418,6 +424,16 @@ object MobileQuantModel {
             netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe,
             model.validationEdgeApproved
         )
+    }
+
+    private fun upperBound(values: LongArray, target: Long): Int {
+        var low = 0
+        var high = values.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (values[middle] <= target) low = middle + 1 else high = middle
+        }
+        return low
     }
 
     private fun hasFundingCoverage(
