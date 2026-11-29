@@ -16,6 +16,7 @@ from mox_quant.modeling import predict_latest, train_model
 from mox_quant.news_features import merge_news_features
 from mox_quant.providers.binance import BinanceFuturesClient, INTERVAL_MS
 from mox_quant.providers.news import fetch_news
+from mox_quant.refresh import refresh_context
 from mox_quant.storage import MarketStore
 from mox_quant.timeframes import merge_timeframe_features
 
@@ -165,16 +166,19 @@ def train(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
 
 @app.command()
 def forecast(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
-    """Refresh recent closed candles and generate a forecast."""
+    """Refresh latest candles, derivatives and RSS news before forecasting."""
     import pandas as pd
     symbol = symbol.upper()
     path = _path(symbol, interval)
     if not path.exists():
         raise typer.BadParameter("No historical data; run collect first.")
+    store = _store()
+    context_status = refresh_context(symbol, store)
+    for warning in context_status["warnings"]:
+        print(f"[yellow]Warning:[/yellow] {warning}")
     latest = BinanceFuturesClient().collect(symbol, interval, 5)
     frame = pd.concat([pd.read_parquet(path), latest]).drop_duplicates("open_time").sort_values("open_time")
     frame.to_parquet(path, index=False)
-    store = _store()
     store.upsert_candles(symbol, interval, latest)
     print(predict_latest(_enrich(frame, symbol, interval, store), symbol, interval,
                          horizon, settings.model_dir))
@@ -220,8 +224,8 @@ def backtest(
 def news(limit: int = 10):
     """Fetch, deduplicate and display latest timestamped RSS headlines."""
     items = fetch_news()
-    processed = _store().upsert_news(items)
-    print(f"Fetched {len(items)} items; inserted {processed} new records into the local news store.")
+    inserted = _store().upsert_news(items)
+    print(f"Fetched {len(items)} items; inserted {inserted} new records into the local news store.")
     for item in items[:limit]:
         print(f"{item['published_at'] or 'timestamp unavailable'} | "
               f"{','.join(item['assets']) or 'general'} | {item['sentiment_score']:+.2f} | "
