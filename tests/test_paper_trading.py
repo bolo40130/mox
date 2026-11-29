@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from mox_quant.paper_trading import PaperTradingLedger
+from mox_quant.paper_trading import PaperTradingLedger, apply_model_forecast
 
 
 def test_equity_paper_orders_track_cash_position_and_roi(tmp_path):
@@ -84,3 +84,43 @@ def test_performance_and_equity_snapshots_are_persistent(tmp_path):
     assert result["equity"] == pytest.approx(2_050)
     assert result["roi"] == pytest.approx(0.025)
     assert result["trades"] == 1
+
+
+def test_forecast_policy_opens_and_closes_equity_positions(tmp_path):
+    ledger = PaperTradingLedger(tmp_path / "paper.sqlite3")
+    ledger.create_account(initial_cash=10_000)
+    opened = apply_model_forecast(
+        ledger, account_id="default", symbol="AAPL", market="equity",
+        forecast={"signal": "UP", "probability_up": 0.8}, price=100, fee_bps=0,
+    )
+    assert opened["executed"] is True
+    assert ledger.positions()[0].quantity == pytest.approx(20)
+
+    closed = apply_model_forecast(
+        ledger, account_id="default", symbol="AAPL", market="equity",
+        forecast={"signal": "DOWN", "probability_up": 0.2}, price=110, fee_bps=0,
+    )
+    assert closed["executed"] is True
+    assert ledger.positions() == []
+    assert ledger.account().cash == pytest.approx(10_200)
+
+
+def test_forecast_policy_opens_short_perpetual_and_no_edge_closes(tmp_path):
+    ledger = PaperTradingLedger(tmp_path / "paper.sqlite3")
+    ledger.create_account(initial_cash=10_000)
+    opened = apply_model_forecast(
+        ledger, account_id="default", symbol="BTCUSDT", market="perpetual",
+        forecast={"signal": "DOWN", "probability_up": 0.15}, price=50_000,
+        leverage=2, fee_bps=0,
+    )
+    assert opened["executed"] is True
+    assert ledger.positions()[0].quantity < 0
+
+    closed = apply_model_forecast(
+        ledger, account_id="default", symbol="BTCUSDT", market="perpetual",
+        forecast={"signal": "NO_EDGE", "probability_up": 0.5}, price=49_000,
+        leverage=2, fee_bps=0,
+    )
+    assert closed["executed"] is True
+    assert ledger.positions() == []
+    assert ledger.account().cash == pytest.approx(10_040)
