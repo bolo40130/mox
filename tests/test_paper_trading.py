@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import pytest
+import pandas as pd
+import time
 
 from mox_quant.paper_trading import PaperTradingLedger, apply_model_forecast
 
@@ -155,3 +157,23 @@ def test_drawdown_circuit_breaker_forces_perpetual_position_flat(tmp_path):
     assert result["executed"] is True
     assert "drawdown_halt=True" in ledger.decisions()[0]["rationale"]
     assert ledger.positions() == []
+
+
+def test_perpetual_funding_is_applied_once_and_not_before_position_open(tmp_path):
+    ledger = PaperTradingLedger(tmp_path / "paper.sqlite3")
+    ledger.create_account(initial_cash=10_000)
+    historical = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=1)).isoformat()
+    assert ledger.apply_funding("default", "BTCUSDT", [{
+        "fundingTime": historical, "fundingRate": 0.001, "markPrice": 100.0,
+    }]) == 0.0
+
+    ledger.execute_order(
+        "default", "BTCUSDT", "perpetual", "buy", 1.0, 100.0, fee_bps=0
+    )
+    time.sleep(0.01)
+    settled = pd.Timestamp.now(tz="UTC").isoformat()
+    event = {"fundingTime": settled, "fundingRate": 0.001, "markPrice": 100.0}
+    assert ledger.apply_funding("default", "BTCUSDT", [event]) == pytest.approx(-0.1)
+    assert ledger.apply_funding("default", "BTCUSDT", [event]) == 0.0
+    assert ledger.account().cash == pytest.approx(9_999.9)
+    assert ledger.performance()["funding_pnl"] == pytest.approx(-0.1)
