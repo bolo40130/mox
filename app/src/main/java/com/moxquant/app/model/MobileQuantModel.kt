@@ -850,9 +850,10 @@ object MobileQuantModel {
             json.getDouble("validationBrier"), json.getDouble("returnMae"),
             json.getBoolean("validationEdgeApproved"), json.getBoolean("edgeApproved")
         ).also { model ->
-            require(model.asset in setOf("BTC", "ETH") && model.horizon in 1..288 && model.intervalMillis > 0L) {
-                "Local model market metadata is invalid"
-            }
+            require(
+                model.asset in setOf("BTC", "ETH") && model.horizon in 1..288 &&
+                    model.intervalMillis in setOf(300_000L, 900_000L, 3_600_000L, 14_400_000L, 86_400_000L)
+            ) { "Local model market metadata is invalid" }
             val arrays = listOf(model.means, model.scales, model.directionWeights, model.returnWeights)
             require(arrays.all { it.size == featureNames.size && it.all { value -> value.isFinite() } }) {
                 "Local model feature arrays are invalid"
@@ -865,9 +866,11 @@ object MobileQuantModel {
                 model.validationBaseline, model.validationBrier, model.returnMae
             )
             require(scalars.all { value -> value.isFinite() }) { "Local model contains non-finite values" }
-            require(model.returnScale > 0.0 && model.residualLow <= model.residualHigh) {
-                "Local model regression calibration is invalid"
-            }
+            require(
+                model.returnScale > 0.0 && model.returnMae >= 0.0 &&
+                    model.calibrationA > 0.0 && model.residualLow <= model.residualHigh &&
+                    (!model.edgeApproved || model.validationEdgeApproved)
+            ) { "Local model calibration or approval state is invalid" }
             require(listOf(model.accuracy, model.baseline, model.brier, model.validationAccuracy,
                 model.validationBaseline, model.validationBrier).all { it in 0.0..1.0 }) {
                 "Local model evaluation metrics are outside valid ranges"
