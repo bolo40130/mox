@@ -170,7 +170,17 @@ private fun MoxApp() {
         }
         val prices = if (activeMark != null) cachedMarks + (symbol to activeMark) else cachedMarks
         if (prices.isNotEmpty()) {
-            withContext(Dispatchers.IO) { paperStore.liquidateBreachedPositions(prices) }
+            withContext(Dispatchers.IO) {
+                listOf("BTCUSDT", "ETHUSDT").forEach { marketSymbol ->
+                    val markPrice = prices[marketSymbol]
+                    if (markPrice != null) {
+                        paperStore.applyFunding(
+                            marketSymbol, localStore.loadFunding(marketSymbol), markPrice
+                        )
+                    }
+                }
+                paperStore.liquidateBreachedPositions(prices)
+            }
         }
         val snapshot = withContext(Dispatchers.IO) {
             Triple(paperStore.account(), paperStore.positions(), paperStore.trades(100))
