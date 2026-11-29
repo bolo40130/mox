@@ -31,6 +31,7 @@ class MarketStreamClient {
     private var active = false
     private var retryDelay = 2_000L
     private var currentSymbol = ""
+    private var currentInterval = "1h"
     private var callback: ((MarketStreamUpdate) -> Unit)? = null
 
     private val reconnect = Runnable { openSocket() }
@@ -38,6 +39,7 @@ class MarketStreamClient {
     fun connect(symbol: String, interval: String, onUpdate: (MarketStreamUpdate) -> Unit) {
         close()
         currentSymbol = symbol.lowercase(Locale.US)
+        currentInterval = interval
         callback = onUpdate
         active = true
         retryDelay = 2_000L
@@ -46,7 +48,7 @@ class MarketStreamClient {
 
     private fun openSocket() {
         if (!active || currentSymbol.isBlank()) return
-        val streams = currentSymbol + "@ticker/" + currentSymbol + "@markPrice@1s/" + currentSymbol + "@kline_" + interval
+        val streams = currentSymbol + "@ticker/" + currentSymbol + "@markPrice@1s/" + currentSymbol + "@kline_" + currentInterval
         val request = Request.Builder()
             .url("wss://fstream.binance.com/stream?streams=" + streams)
             .build()
