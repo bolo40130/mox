@@ -1,10 +1,13 @@
-# Mox Quant
+# MOX Quant — Android-first perpetual market intelligence
 
-Online quantitative research and forecasting for **BTCUSDT** and **ETHUSDT perpetual futures**. The first release is read-only: it does not place exchange orders or manage funds.
+MOX is being developed first as an installable, local-first Android app for **ASUS ROG Phone 7 (Snapdragon 8 Gen 2)**. It connects to public market-data and news sources, stores research data and mobile models on-device, and remains read-only: it does not place exchange orders or manage funds.
+
+See [README-ANDROID.md](README-ANDROID.md) for the mobile app implementation and device build instructions. The Python research pipeline below remains a separate reference and research environment; it is not embedded in Android.
 
 ## Capabilities
 
-- Binance USDⓈ-M perpetual market data: historical closed OHLCV candles, funding history, mark prices, current open interest, historical open-interest series and order-book snapshots.
+- Native Android app: Binance-inspired dark interface, BTC/ETH multi-timeframe market view, public REST/WebSocket feeds, local Room database, multi-year candle sync, funding/OI history, RSS headlines, cross-asset mobile model, local forecast ledger and holdout backtest. See [Android app details](README-ANDROID.md).
+- Python research pipeline: Binance USDⓈ-M perpetual market data: historical closed OHLCV candles, funding history, mark prices, current open interest, historical open-interest series and order-book snapshots.
 - Multi-timeframe collection: 5m, 15m, 1h, 4h and 1d data; higher-timeframe features are joined only after the higher-timeframe candle has closed.
 - Local persistence: Parquet for analytical datasets and SQLite (WAL mode) for candles, derivative observations, timestamped news, forecast history and collection-run metadata.
 - Technical features: multi-period returns, EMA distance, RSI, MACD, Bollinger position/width, ATR, ADX, stochastic oscillator, VWAP deviation, OBV, Chaikin money flow, Donchian position, realized volatility, volume z-score and taker-buy ratio.
@@ -16,7 +19,7 @@ Online quantitative research and forecasting for **BTCUSDT** and **ETHUSDT perpe
 - Validation: expanding-window walk-forward folds, a separate chronological probability-calibration slice, a final purged holdout, majority baseline, edge precision/coverage, Brier score, AUC and regression MAE/RMSE.
 - Backtesting: next-bar execution, configurable threshold, taker fees, slippage, funding events, drawdown, Sharpe, profit factor and equity-curve persistence.
 - Forecast ledger: each live forecast is recorded once per source candle and horizon, then scored against actual future closed candles when the horizon matures.
-- Local Streamlit dashboard for data collection, training, forecasts, data-quality review, backtesting and realized forecast monitoring.
+- Optional Python Streamlit research dashboard for data collection, training, forecasts, data-quality review, backtesting and realized forecast monitoring.
 - Data-quality checks: gaps, duplicates, invalid OHLC, nonpositive prices, negative volume and missing numeric values.
 
 ## Quick start
@@ -46,13 +49,13 @@ Train and forecast:
 
 Repeat the train/forecast/backtest/evaluate commands for ETHUSDT. The 5-minute horizons 3, 12, 48 and 288 correspond to 15m, 1h, 4h and 24h. A horizon is measured in bars, not minutes. Forecasts are evaluated only after the exact future candle horizon has closed; records crossing missing candle intervals are not scored.
 
-## Dashboard
+## Optional Python research dashboard
 
-Run the local web interface:
+For the separate Python research environment, run the local web interface:
 
     streamlit run src/mox_quant/dashboard.py
 
-The dashboard defaults to a local Streamlit server. It is a research interface only; it has no exchange order-placement controls.
+This is a desktop/reference research interface, not the Android app. It has no exchange order-placement controls.
 
 ## Configuration
 

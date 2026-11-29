@@ -1,0 +1,309 @@
+package com.moxquant.app.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+@Entity(tableName = "candles", primaryKeys = ["symbol", "interval", "openTime"])
+data class CandleEntity(
+    val symbol: String,
+    val interval: String,
+    val openTime: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
+    val volume: Double,
+    val closeTime: Long
+)
+
+@Entity(tableName = "ticker_snapshots")
+data class TickerEntity(
+    @PrimaryKey val symbol: String,
+    val lastPrice: Double,
+    val priceChangePercent: Double,
+    val highPrice: Double,
+    val lowPrice: Double,
+    val quoteVolume: Double,
+    val markPrice: Double,
+    val indexPrice: Double,
+    val fundingRate: Double,
+    val openInterest: Double,
+    val spreadBps: Double?,
+    val updatedAt: Long
+)
+
+@Dao
+interface MarketDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putCandles(rows: List<CandleEntity>)
+
+    @Query("SELECT * FROM candles WHERE symbol = :symbol AND interval = :interval ORDER BY openTime DESC LIMIT 300")
+    suspend fun candles(symbol: String, interval: String): List<CandleEntity>
+
+    @Query("SELECT * FROM candles WHERE symbol = :symbol AND interval = :interval ORDER BY openTime ASC")
+    suspend fun allCandles(symbol: String, interval: String): List<CandleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putTicker(ticker: TickerEntity)
+
+    @Query("SELECT * FROM ticker_snapshots WHERE symbol = :symbol LIMIT 1")
+    suspend fun ticker(symbol: String): TickerEntity?
+
+    @Query("DELETE FROM candles WHERE openTime < :cutoff")
+    suspend fun pruneCandles(cutoff: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putNews(rows: List<NewsEntity>)
+
+    @Query("SELECT * FROM news_items ORDER BY publishedAt DESC LIMIT 200")
+    suspend fun recentNews(): List<NewsEntity>
+
+    @Query("DELETE FROM news_items WHERE publishedAt < :cutoff")
+    suspend fun pruneNews(cutoff: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putFunding(rows: List<FundingEntity>)
+
+    @Query("SELECT * FROM funding_observations WHERE symbol = :symbol ORDER BY fundingTime ASC")
+    suspend fun funding(symbol: String): List<FundingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putOpenInterest(rows: List<OpenInterestEntity>)
+
+    @Query("SELECT * FROM open_interest_observations WHERE symbol = :symbol AND period = :period ORDER BY timestamp ASC")
+    suspend fun openInterest(symbol: String, period: String): List<OpenInterestEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putForecast(record: ForecastEntity)
+
+    @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval ORDER BY sourceOpenTime DESC LIMIT 200")
+    suspend fun recentForecasts(symbol: String, interval: String): List<ForecastEntity>
+
+    @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval AND evaluatedAt IS NULL")
+    suspend fun pendingForecasts(symbol: String, interval: String): List<ForecastEntity>
+
+    @Query("UPDATE forecast_records SET actualReturn = :actualReturn, actualDirection = :actualDirection, evaluatedAt = :evaluatedAt WHERE id = :id AND evaluatedAt IS NULL")
+    suspend fun evaluateForecast(id: String, actualReturn: Double, actualDirection: Int, evaluatedAt: Long)
+
+    @Query("DELETE FROM forecast_records WHERE sourceOpenTime < :cutoff")
+    suspend fun pruneForecasts(cutoff: Long)
+}
+
+@Entity(tableName = "news_items")
+data class NewsEntity(
+    @PrimaryKey val id: String,
+    val sourceFeed: String,
+    val title: String,
+    val url: String,
+    val publishedAt: Long,
+    val assets: String,
+    val sentimentScore: Double
+)
+
+@Entity(tableName = "funding_observations", primaryKeys = ["symbol", "fundingTime"])
+data class FundingEntity(
+    val symbol: String,
+    val fundingTime: Long,
+    val fundingRate: Double,
+    val markPrice: Double
+)
+
+@Entity(tableName = "open_interest_observations", primaryKeys = ["symbol", "period", "timestamp"])
+data class OpenInterestEntity(
+    val symbol: String,
+    val period: String,
+    val timestamp: Long,
+    val openInterest: Double,
+    val openInterestValue: Double
+)
+
+@Entity(tableName = "forecast_records")
+data class ForecastEntity(
+    @PrimaryKey val id: String,
+    val symbol: String,
+    val interval: String,
+    val horizon: Int,
+    val sourceOpenTime: Long,
+    val sourcePrice: Double,
+    val probabilityUp: Double,
+    val expectedReturn: Double,
+    val expectedPrice: Double,
+    val lowerPrice: Double,
+    val upperPrice: Double,
+    val signal: String,
+    val actualReturn: Double?,
+    val actualDirection: Int?,
+    val evaluatedAt: Long?
+)
+
+@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class], version = 4, exportSchema = false)
+abstract class MoxDatabase : RoomDatabase() {
+    abstract fun marketDao(): MarketDao
+
+    companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""CREATE TABLE IF NOT EXISTS news_items (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    sourceFeed TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    publishedAt INTEGER NOT NULL,
+                    assets TEXT NOT NULL,
+                    sentimentScore REAL NOT NULL
+                )""")
+            }
+        }
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""CREATE TABLE IF NOT EXISTS funding_observations (
+                    symbol TEXT NOT NULL, fundingTime INTEGER NOT NULL, fundingRate REAL NOT NULL,
+                    markPrice REAL NOT NULL, PRIMARY KEY(symbol, fundingTime)
+                )""")
+                database.execSQL("""CREATE TABLE IF NOT EXISTS open_interest_observations (
+                    symbol TEXT NOT NULL, period TEXT NOT NULL, timestamp INTEGER NOT NULL,
+                    openInterest REAL NOT NULL, openInterestValue REAL NOT NULL,
+                    PRIMARY KEY(symbol, period, timestamp)
+                )""")
+            }
+        }
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""CREATE TABLE IF NOT EXISTS forecast_records (
+                    id TEXT NOT NULL PRIMARY KEY, symbol TEXT NOT NULL, interval TEXT NOT NULL,
+                    horizon INTEGER NOT NULL, sourceOpenTime INTEGER NOT NULL, sourcePrice REAL NOT NULL,
+                    probabilityUp REAL NOT NULL, expectedReturn REAL NOT NULL, expectedPrice REAL NOT NULL,
+                    lowerPrice REAL NOT NULL, upperPrice REAL NOT NULL, signal TEXT NOT NULL,
+                    actualReturn REAL, actualDirection INTEGER, evaluatedAt INTEGER
+                )""")
+            }
+        }
+        @Volatile private var INSTANCE: MoxDatabase? = null
+
+        fun get(context: Context): MoxDatabase = INSTANCE ?: synchronized(this) {
+            INSTANCE ?: Room.databaseBuilder(
+                context.applicationContext,
+                MoxDatabase::class.java,
+                "mox-market.db"
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
+        }
+    }
+}
+
+class LocalMarketStore(context: Context) {
+    private val dao = MoxDatabase.get(context).marketDao()
+
+    suspend fun saveTicker(value: MarketTicker) = dao.putTicker(
+        TickerEntity(
+            value.symbol, value.lastPrice, value.priceChangePercent, value.highPrice,
+            value.lowPrice, value.quoteVolume, value.markPrice, value.indexPrice,
+            value.fundingRate, value.openInterest, value.spreadBps, value.updatedAt
+        )
+    )
+
+    suspend fun loadTicker(symbol: String): MarketTicker? = dao.ticker(symbol)?.let {
+        MarketTicker(
+            it.symbol, it.lastPrice, it.priceChangePercent, it.highPrice, it.lowPrice,
+            it.quoteVolume, it.markPrice, it.indexPrice, it.fundingRate,
+            it.openInterest, it.spreadBps, it.updatedAt
+        )
+    }
+
+    suspend fun saveCandles(symbol: String, interval: String, rows: List<Candle>) {
+        dao.putCandles(rows.map {
+            CandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
+        })
+        dao.pruneCandles(System.currentTimeMillis() - 1100L * 24 * 60 * 60 * 1000)
+    }
+
+    suspend fun loadCandles(symbol: String, interval: String): List<Candle> =
+        dao.candles(symbol, interval).asReversed().map {
+            Candle(it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
+        }
+
+    suspend fun loadAllCandles(symbol: String, interval: String): List<Candle> =
+        dao.allCandles(symbol, interval).map {
+            Candle(it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
+        }
+
+    suspend fun saveNews(rows: List<NewsHeadline>) {
+        dao.putNews(rows.map {
+            NewsEntity(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
+        })
+        dao.pruneNews(System.currentTimeMillis() - 180L * 24 * 60 * 60 * 1000)
+    }
+
+    suspend fun loadNews(): List<NewsHeadline> = dao.recentNews().map {
+        NewsHeadline(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
+    }
+
+    suspend fun saveFunding(symbol: String, rows: List<FundingObservation>) {
+        dao.putFunding(rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
+    }
+
+    suspend fun loadFunding(symbol: String): List<FundingObservation> = dao.funding(symbol).map {
+        FundingObservation(it.fundingTime, it.fundingRate, it.markPrice)
+    }
+
+    suspend fun saveOpenInterest(symbol: String, period: String, rows: List<OpenInterestObservation>) {
+        dao.putOpenInterest(rows.map {
+            OpenInterestEntity(symbol, period, it.timestamp, it.openInterest, it.openInterestValue)
+        })
+    }
+
+    suspend fun loadOpenInterest(symbol: String, period: String): List<OpenInterestObservation> =
+        dao.openInterest(symbol, period).map {
+            OpenInterestObservation(it.timestamp, it.openInterest, it.openInterestValue)
+        }
+
+    suspend fun saveForecast(record: ForecastRecord) {
+        dao.putForecast(ForecastEntity(
+            record.id, record.symbol, record.interval, record.horizon, record.sourceOpenTime,
+            record.sourcePrice, record.probabilityUp, record.expectedReturn, record.expectedPrice,
+            record.lowerPrice, record.upperPrice, record.signal, record.actualReturn,
+            record.actualDirection, record.evaluatedAt
+        ))
+        dao.pruneForecasts(System.currentTimeMillis() - 365L * 24 * 60 * 60 * 1000)
+    }
+
+    suspend fun loadForecasts(symbol: String, interval: String): List<ForecastRecord> =
+        dao.recentForecasts(symbol, interval).map {
+            ForecastRecord(it.id, it.symbol, it.interval, it.horizon, it.sourceOpenTime,
+                it.sourcePrice, it.probabilityUp, it.expectedReturn, it.expectedPrice,
+                it.lowerPrice, it.upperPrice, it.signal, it.actualReturn, it.actualDirection, it.evaluatedAt)
+        }
+
+    suspend fun evaluatePendingForecasts(symbol: String, interval: String): Int {
+        val intervalMillis = when (interval) {
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "1h" -> 3_600_000L
+            "4h" -> 14_400_000L
+            "1d" -> 86_400_000L
+            else -> return 0
+        }
+        val candles = dao.allCandles(symbol, interval).associateBy { it.openTime }
+        val pending = dao.pendingForecasts(symbol, interval)
+        var evaluated = 0
+        pending.forEach { record ->
+            val targetTime = record.sourceOpenTime + intervalMillis * record.horizon
+            val target = candles[targetTime] ?: return@forEach
+            if (record.sourcePrice <= 0) return@forEach
+            val actualReturn = target.close / record.sourcePrice - 1.0
+            dao.evaluateForecast(record.id, actualReturn, if (actualReturn > 0) 1 else 0, System.currentTimeMillis())
+            evaluated++
+        }
+        return evaluated
+    }
+}
+

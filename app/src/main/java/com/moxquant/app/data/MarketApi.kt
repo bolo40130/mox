@@ -1,0 +1,213 @@
+package com.moxquant.app.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class MarketApi {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private fun get(path: String): String {
+        val request = Request.Builder()
+            .url("https://fapi.binance.com$path")
+            .header("Accept", "application/json")
+            .header("User-Agent", "MOX-Quant-Android/0.1")
+            .get()
+            .build()
+        var lastError: Exception? = null
+        for (attempt in 0..2) {
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        return response.body?.string() ?: throw IllegalStateException("Empty Binance response")
+                    }
+                    val code = response.code
+                    val retryable = code == 429 || code in 500..599
+                    val retrySeconds = response.header("Retry-After")?.toLongOrNull()
+                        ?: (attempt + 1).toLong()
+                    if (!retryable || attempt == 2) {
+                        throw IllegalStateException("Binance HTTP $code")
+                    }
+                    Thread.sleep(retrySeconds.coerceIn(1L, 3L) * 1_000L)
+                }
+            } catch (e: Exception) {
+                lastError = e
+                if (e.message?.startsWith("Binance HTTP ") == true && !e.message!!.contains("429") &&
+                    !e.message!!.matches(Regex("Binance HTTP 5\\d\\d"))) throw e
+                if (attempt == 2) throw e
+            }
+        }
+        throw IllegalStateException("Binance request failed", lastError)
+    }
+
+    suspend fun fetchTicker(symbol: String): MarketTicker = withContext(Dispatchers.IO) {
+        val ticker = JSONObject(get("/fapi/v1/ticker/24hr?symbol=$symbol"))
+        val mark = JSONObject(get("/fapi/v1/premiumIndex?symbol=$symbol"))
+        val interest = JSONObject(get("/fapi/v1/openInterest?symbol=$symbol"))
+        val book = JSONObject(get("/fapi/v1/depth?symbol=$symbol&limit=5"))
+        val bids = book.optJSONArray("bids") ?: JSONArray()
+        val asks = book.optJSONArray("asks") ?: JSONArray()
+        val spread = if (bids.length() > 0 && asks.length() > 0) {
+            val bid = bids.getJSONArray(0).getString(0).toDouble()
+            val ask = asks.getJSONArray(0).getString(0).toDouble()
+            ((ask - bid) / ((ask + bid) / 2.0)) * 10_000.0
+        } else null
+
+        MarketTicker(
+            symbol = symbol,
+            lastPrice = ticker.optString("lastPrice").toDoubleOrNull() ?: 0.0,
+            priceChangePercent = ticker.optString("priceChangePercent").toDoubleOrNull() ?: 0.0,
+            highPrice = ticker.optString("highPrice").toDoubleOrNull() ?: 0.0,
+            lowPrice = ticker.optString("lowPrice").toDoubleOrNull() ?: 0.0,
+            quoteVolume = ticker.optString("quoteVolume").toDoubleOrNull() ?: 0.0,
+            markPrice = mark.optString("markPrice").toDoubleOrNull() ?: 0.0,
+            indexPrice = mark.optString("indexPrice").toDoubleOrNull() ?: 0.0,
+            fundingRate = mark.optString("lastFundingRate").toDoubleOrNull() ?: 0.0,
+            openInterest = interest.optString("openInterest").toDoubleOrNull() ?: 0.0,
+            spreadBps = spread,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun fetchFundingHistory(symbol: String, days: Int): List<FundingObservation> = withContext(Dispatchers.IO) {
+        require(days in 1..365)
+        val endTime = System.currentTimeMillis()
+        var cursor = endTime - days.toLong() * 86_400_000L
+        val result = ArrayList<FundingObservation>()
+        var pages = 0
+        while (cursor < endTime) {
+            val array = JSONArray(get("/fapi/v1/fundingRate?symbol=" + symbol + "&startTime=" + cursor + "&limit=1000"))
+            if (array.length() == 0) break
+            for (i in 0 until array.length()) {
+                val row = array.getJSONObject(i)
+                result.add(FundingObservation(
+                    row.optLong("fundingTime"),
+                    row.optString("fundingRate").toDoubleOrNull() ?: 0.0,
+                    row.optString("markPrice").toDoubleOrNull() ?: 0.0
+                ))
+            }
+            val next = array.getJSONObject(array.length() - 1).optLong("fundingTime") + 1L
+            if (next <= cursor) break
+            cursor = next
+            pages++
+            if (array.length() < 1000) break
+            kotlinx.coroutines.delay(120)
+            if (pages > 400) throw IllegalStateException("Funding pagination safety limit reached")
+        }
+        result.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
+    }
+
+    suspend fun fetchOpenInterestHistory(
+        symbol: String, period: String = "5m", days: Int = 30
+    ): List<OpenInterestObservation> = withContext(Dispatchers.IO) {
+        require(days in 1..30) { "Binance historical open interest is limited to a recent window" }
+        val endTime = System.currentTimeMillis()
+        var cursor = endTime - days.toLong() * 86_400_000L
+        val result = ArrayList<OpenInterestObservation>()
+        var pages = 0
+        while (cursor < endTime) {
+            val array = JSONArray(get(
+                "/futures/data/openInterestHist?symbol=" + symbol +
+                    "&period=" + period + "&startTime=" + cursor + "&limit=500"
+            ))
+            if (array.length() == 0) break
+            for (i in 0 until array.length()) {
+                val row = array.getJSONObject(i)
+                result.add(OpenInterestObservation(
+                    row.optLong("timestamp"),
+                    row.optString("sumOpenInterest").toDoubleOrNull() ?: 0.0,
+                    row.optString("sumOpenInterestValue").toDoubleOrNull() ?: 0.0
+                ))
+            }
+            val next = array.getJSONObject(array.length() - 1).optLong("timestamp") + 1L
+            if (next <= cursor) break
+            cursor = next
+            pages++
+            if (array.length() < 500) break
+            kotlinx.coroutines.delay(150)
+            if (pages > 100) throw IllegalStateException("Open-interest pagination safety limit reached")
+        }
+        result.distinctBy { it.timestamp }.sortedBy { it.timestamp }
+    }
+
+    suspend fun fetchHistoricalCandles(
+        symbol: String,
+        interval: String,
+        days: Int,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): List<Candle> = withContext(Dispatchers.IO) {
+        require(days in 1..1095) { "History range must be between 1 and 1095 days" }
+        val intervalMillis = when (interval) {
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "1h" -> 3_600_000L
+            "4h" -> 14_400_000L
+            "1d" -> 86_400_000L
+            else -> throw IllegalArgumentException("Unsupported interval: " + interval)
+        }
+        val endTime = System.currentTimeMillis()
+        val startTime = endTime - days.toLong() * 86_400_000L
+        val estimated = (days.toLong() * 86_400_000L / intervalMillis).toInt()
+        val collected = ArrayList<Candle>(estimated)
+        var cursor = startTime
+        var pages = 0
+        while (cursor < endTime) {
+            val url = "/fapi/v1/klines?symbol=" + symbol + "&interval=" + interval +
+                "&startTime=" + cursor + "&limit=1500"
+            val array = JSONArray(get(url))
+            if (array.length() == 0) break
+            for (i in 0 until array.length()) {
+                val row = array.getJSONArray(i)
+                val candle = Candle(
+                    openTime = row.getLong(0),
+                    open = row.getString(1).toDouble(),
+                    high = row.getString(2).toDouble(),
+                    low = row.getString(3).toDouble(),
+                    close = row.getString(4).toDouble(),
+                    volume = row.getString(5).toDouble(),
+                    closeTime = row.getLong(6)
+                )
+                if (candle.closeTime < endTime) collected.add(candle)
+            }
+            val nextCursor = array.getJSONArray(array.length() - 1).getLong(6) + 1L
+            if (nextCursor <= cursor) break
+            cursor = nextCursor
+            pages += 1
+            onProgress?.invoke(minOf(collected.size, estimated), estimated)
+            if (array.length() < 1500) break
+            kotlinx.coroutines.delay(120)
+            if (pages > 400) throw IllegalStateException("History pagination safety limit reached")
+        }
+        collected.distinctBy { it.openTime }.sortedBy { it.openTime }
+    }
+
+    suspend fun fetchCandles(symbol: String, interval: String, limit: Int = 240): List<Candle> =
+        withContext(Dispatchers.IO) {
+            val array = JSONArray(get("/fapi/v1/klines?symbol=$symbol&interval=$interval&limit=$limit"))
+            buildList(array.length()) {
+                for (i in 0 until array.length()) {
+                    val row = array.getJSONArray(i)
+                    add(
+                        Candle(
+                            openTime = row.getLong(0),
+                            open = row.getString(1).toDouble(),
+                            high = row.getString(2).toDouble(),
+                            low = row.getString(3).toDouble(),
+                            close = row.getString(4).toDouble(),
+                            volume = row.getString(5).toDouble(),
+                            closeTime = row.getLong(6)
+                        )
+                    )
+                }
+            }.filter { it.closeTime < System.currentTimeMillis() }
+        }
+}

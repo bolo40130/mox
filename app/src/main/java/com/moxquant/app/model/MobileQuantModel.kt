@@ -1,0 +1,636 @@
+package com.moxquant.app.model
+
+import com.moxquant.app.data.Candle
+import com.moxquant.app.data.FundingObservation
+import com.moxquant.app.data.OpenInterestObservation
+import com.moxquant.app.data.NewsHeadline
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.sqrt
+
+data class TechnicalSnapshot(
+    val rsi14: Double,
+    val macdHistogram: Double,
+    val bollingerPosition: Double,
+    val atrPercent: Double,
+    val volumeZScore: Double
+)
+
+data class MobileTrainingResult(
+    val samples: Int,
+    val holdoutAccuracy: Double,
+    val majorityBaseline: Double,
+    val brierScore: Double,
+    val returnMae: Double,
+    val validationAccuracy: Double,
+    val validationBaseline: Double,
+    val validationBrier: Double,
+    val edgeApproved: Boolean
+)
+
+data class MobileBacktestResult(
+    val trades: Int,
+    val totalReturn: Double,
+    val maxDrawdown: Double,
+    val winRate: Double,
+    val profitFactor: Double,
+    val sharpe: Double,
+    val edgeApproved: Boolean
+)
+
+data class MobileForecast(
+    val probabilityUp: Double,
+    val expectedReturn: Double,
+    val expectedPrice: Double,
+    val lowerPrice: Double,
+    val upperPrice: Double,
+    val signal: String,
+    val holdoutAccuracy: Double,
+    val majorityBaseline: Double,
+    val brierScore: Double,
+    val returnMae: Double,
+    val validationAccuracy: Double,
+    val validationBaseline: Double,
+    val validationBrier: Double,
+    val sourceOpenTime: Long,
+    val sourcePrice: Double
+)
+
+private data class Sample(val x: DoubleArray, val direction: Double, val futureReturn: Double, val candleIndex: Int)
+private data class Indicators(
+    val close: DoubleArray,
+    val ema12: DoubleArray,
+    val ema26: DoubleArray,
+    val ema50: DoubleArray,
+    val macdSignal: DoubleArray,
+    val context: MobileContextFeatures
+)
+private data class ModelData(
+    val means: DoubleArray,
+    val scales: DoubleArray,
+    val directionWeights: DoubleArray,
+    val directionBias: Double,
+    val calibrationA: Double,
+    val calibrationB: Double,
+    val returnWeights: DoubleArray,
+    val returnBias: Double,
+    val returnMean: Double,
+    val returnScale: Double,
+    val residualLow: Double,
+    val residualHigh: Double,
+    val accuracy: Double,
+    val baseline: Double,
+    val brier: Double,
+    val validationAccuracy: Double,
+    val validationBaseline: Double,
+    val validationBrier: Double,
+    val returnMae: Double,
+    val edgeApproved: Boolean
+)
+
+object MobileQuantModel {
+    val featureNames = listOf(
+        "return_1", "return_3", "return_6", "return_12", "return_24",
+        "ema_12_distance", "ema_26_distance", "ema_50_distance",
+        "rsi_14", "macd_histogram", "bollinger_position",
+        "atr_percent", "volume_zscore", "realized_volatility_20",
+        "candle_body_percent", "candle_range_percent",
+        "funding_rate", "funding_zscore", "mark_basis", "oi_change_1h", "oi_zscore",
+        "news_sentiment_1h", "news_count_1h", "news_sentiment_24h", "news_count_24h",
+        "cross_asset_return_1", "cross_asset_return_12", "cross_asset_volatility_20",
+        "cross_asset_ema20_distance", "cross_asset_correlation_20"
+    )
+
+    fun technicalSnapshot(candles: List<Candle>): TechnicalSnapshot? {
+        if (candles.size < 51) return null
+        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val intervalMillis = inferIntervalMillis(ordered) ?: return null
+        if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
+        val emptyContext = MobileContextBuilder.build(ordered, "BTC", emptyList(), emptyList(), emptyList())
+        val features = featureAt(ordered, ordered.lastIndex, prepare(ordered, emptyContext)) ?: return null
+        return TechnicalSnapshot(
+            rsi14 = features[8] * 100.0,
+            macdHistogram = features[9],
+            bollingerPosition = features[10],
+            atrPercent = features[11] * 100.0,
+            volumeZScore = features[12]
+        )
+    }
+
+    fun train(
+        candles: List<Candle>,
+        horizon: Int,
+        modelFile: File,
+        asset: String = "BTC",
+        fundingRows: List<FundingObservation> = emptyList(),
+        openInterestRows: List<OpenInterestObservation> = emptyList(),
+        newsRows: List<NewsHeadline> = emptyList(),
+        otherAssetCandles: List<Candle> = emptyList()
+    ): MobileTrainingResult {
+        require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
+        val minimumCandles = max(750 + horizon, 550 + 11 * horizon)
+        require(candles.size >= minimumCandles) { "At least $minimumCandles candles are required for this horizon and separate validation slices" }
+        require(otherAssetCandles.size >= minimumCandles) { "Sync at least $minimumCandles paired BTC/ETH candles for cross-asset context" }
+        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
+        val samples = buildSamples(ordered, horizon, context)
+        val minimumSamples = max(700, 500 + 10 * horizon)
+        require(samples.size >= minimumSamples) {
+            "Need at least $minimumSamples valid samples for this horizon; sync a longer contiguous history"
+        }
+
+        val trainEnd = (samples.size * 0.65).toInt().coerceIn(350, samples.size - 250)
+        val calibrationEnd = (samples.size * 0.75).toInt().coerceAtLeast(trainEnd + horizon + 50)
+        val holdoutStart = (samples.size * 0.85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
+        require(holdoutStart < samples.size) { "Not enough data for a chronological holdout" }
+        val trainRows = samples.subList(0, (trainEnd - horizon).coerceAtLeast(1))
+        val calibrationRows = samples.subList(trainEnd, calibrationEnd - horizon)
+        val validationRows = samples.subList(calibrationEnd, holdoutStart - horizon)
+        val holdoutRows = samples.subList(holdoutStart, samples.size)
+        require(trainRows.size >= 250 && calibrationRows.size >= 50 && validationRows.size >= 50 && holdoutRows.size >= 50) {
+            "Not enough data for separate training, calibration, validation and holdout slices"
+        }
+
+        val means = DoubleArray(featureNames.size)
+        val scales = DoubleArray(featureNames.size)
+        for (j in featureNames.indices) {
+            means[j] = trainRows.sumOf { it.x[j] } / trainRows.size
+            val variance = trainRows.sumOf { (it.x[j] - means[j]) * (it.x[j] - means[j]) } / trainRows.size
+            scales[j] = max(sqrt(variance), 1e-8)
+        }
+
+        val positiveCount = trainRows.count { it.direction > 0.5 }
+        val negativeCount = trainRows.size - positiveCount
+        require(positiveCount > 10 && negativeCount > 10) { "Training history has too few examples in one direction" }
+        val directionWeights = DoubleArray(featureNames.size)
+        var directionBias = 0.0
+        val stride = max(1, trainRows.size / 16_000)
+        val usedRows = (0 until trainRows.size step stride).toList()
+        val positiveWeight = usedRows.size / (2.0 * usedRows.count { trainRows[it].direction > .5 }.coerceAtLeast(1))
+        val negativeWeight = usedRows.size / (2.0 * usedRows.count { trainRows[it].direction <= .5 }.coerceAtLeast(1))
+        val trainingX = Array(usedRows.size) { row -> normalize(trainRows[usedRows[row]].x, means, scales) }
+        val trainingDirections = DoubleArray(usedRows.size) { trainRows[usedRows[it]].direction }
+        val trainingReturns = DoubleArray(usedRows.size) { trainRows[usedRows[it]].futureReturn }
+
+        repeat(180) { iteration ->
+            val gradients = DoubleArray(featureNames.size)
+            var biasGradient = 0.0
+            for (rowIndex in trainingX.indices) {
+                val x = trainingX[rowIndex]
+                val label = trainingDirections[rowIndex]
+                val p = sigmoid(dot(directionWeights, x) + directionBias)
+                val classWeight = if (label > .5) positiveWeight else negativeWeight
+                val error = (p - label) * classWeight
+                for (j in gradients.indices) gradients[j] += error * x[j]
+                biasGradient += error
+            }
+            val learningRate = 0.045 / (1.0 + iteration * 0.004)
+            for (j in directionWeights.indices) {
+                val gradient = gradients[j] / trainingX.size + 0.001 * directionWeights[j]
+                directionWeights[j] -= learningRate * gradient
+            }
+            directionBias -= learningRate * biasGradient / trainingX.size
+        }
+
+        val returnMean = trainRows.sumOf { it.futureReturn } / trainRows.size
+        val returnVariance = trainRows.sumOf { (it.futureReturn - returnMean) * (it.futureReturn - returnMean) } / trainRows.size
+        val returnScale = max(sqrt(returnVariance), 1e-7)
+        val returnWeights = DoubleArray(featureNames.size)
+        var returnBias = 0.0
+        repeat(140) { iteration ->
+            val gradients = DoubleArray(featureNames.size)
+            var biasGradient = 0.0
+            for (rowIndex in trainingX.indices) {
+                val x = trainingX[rowIndex]
+                val target = (trainingReturns[rowIndex] - returnMean) / returnScale
+                val error = dot(returnWeights, x) + returnBias - target
+                for (j in gradients.indices) gradients[j] += error * x[j]
+                biasGradient += error
+            }
+            val learningRate = 0.025 / (1.0 + iteration * 0.003)
+            for (j in returnWeights.indices) {
+                returnWeights[j] -= learningRate * (gradients[j] / trainingX.size + 0.01 * returnWeights[j])
+            }
+            returnBias -= learningRate * biasGradient / trainingX.size
+        }
+
+        val calibration = fitPlatt(calibrationRows, means, scales, directionWeights, directionBias)
+        val calibrationA = calibration.first
+        val calibrationB = calibration.second
+        var validationCorrect = 0
+        var validationBrierSum = 0.0
+        validationRows.forEach { row ->
+            val x = normalize(row.x, means, scales)
+            val rawLogit = dot(directionWeights, x) + directionBias
+            val probability = sigmoid(calibrationA * rawLogit + calibrationB)
+            if ((probability >= .5) == (row.direction > .5)) validationCorrect++
+            validationBrierSum += (probability - row.direction) * (probability - row.direction)
+        }
+        val validationAccuracy = validationCorrect.toDouble() / validationRows.size
+        val validationBrier = validationBrierSum / validationRows.size
+        val validationPositive = validationRows.count { it.direction > .5 }.toDouble() / validationRows.size
+        val validationBaseline = max(validationPositive, 1.0 - validationPositive)
+        val edgeApproved = validationAccuracy > validationBaseline + 0.005 && validationBrier < 0.25
+        var correct = 0
+        var brier = 0.0
+        var absoluteError = 0.0
+        val residuals = ArrayList<Double>(holdoutRows.size)
+        holdoutRows.forEach { row ->
+            val x = normalize(row.x, means, scales)
+            val rawLogit = dot(directionWeights, x) + directionBias
+            val probability = sigmoid(calibrationA * rawLogit + calibrationB)
+            val predictedReturn = (dot(returnWeights, x) + returnBias) * returnScale + returnMean
+            if ((probability >= .5) == (row.direction > .5)) correct++
+            brier += (probability - row.direction) * (probability - row.direction)
+            absoluteError += abs(predictedReturn - row.futureReturn)
+            residuals.add(row.futureReturn - predictedReturn)
+        }
+        val accuracy = correct.toDouble() / holdoutRows.size
+        val brierScore = brier / holdoutRows.size
+        val returnMae = absoluteError / holdoutRows.size
+        val holdoutPositive = holdoutRows.count { it.direction > .5 }.toDouble() / holdoutRows.size
+        val baseline = max(holdoutPositive, 1.0 - holdoutPositive)
+        residuals.sort()
+        val model = ModelData(
+            means, scales, directionWeights, directionBias, calibrationA, calibrationB, returnWeights, returnBias,
+            returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
+            accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier, returnMae, edgeApproved
+        )
+        modelFile.parentFile?.mkdirs()
+        val temp = File(modelFile.parentFile, modelFile.name + ".tmp")
+        temp.writeText(encode(model).toString(), Charsets.UTF_8)
+        val backup = File(modelFile.parentFile, modelFile.name + ".bak")
+        if (backup.exists()) backup.delete()
+        val hadPrevious = modelFile.exists()
+        if (hadPrevious) check(modelFile.renameTo(backup)) { "Could not preserve the previous local model" }
+        if (!temp.renameTo(modelFile)) {
+            if (hadPrevious) backup.renameTo(modelFile)
+            throw IllegalStateException("Could not atomically save the local model")
+        }
+        if (backup.exists()) backup.delete()
+        return MobileTrainingResult(samples.size, accuracy, baseline, brierScore, returnMae,
+            validationAccuracy, validationBaseline, validationBrier, edgeApproved)
+    }
+
+    fun backtest(
+        candles: List<Candle>,
+        horizon: Int,
+        modelFile: File,
+        asset: String = "BTC",
+        fundingRows: List<FundingObservation> = emptyList(),
+        openInterestRows: List<OpenInterestObservation> = emptyList(),
+        newsRows: List<NewsHeadline> = emptyList(),
+        otherAssetCandles: List<Candle> = emptyList(),
+        feeBps: Double = 5.0,
+        slippageBps: Double = 2.0
+    ): MobileBacktestResult? {
+        require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
+        if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
+        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
+        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
+        val samples = buildSamples(ordered, horizon, context)
+        if (samples.size < max(700, 500 + 10 * horizon)) return null
+        val trainEnd = (samples.size * .65).toInt().coerceIn(350, samples.size - 250)
+        val calibrationEnd = (samples.size * .75).toInt().coerceAtLeast(trainEnd + horizon + 50)
+        val holdoutStart = (samples.size * .85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
+        if (holdoutStart >= samples.size) return null
+        val netReturns = ArrayList<Double>()
+        var index = holdoutStart
+        var nextAllowedCandleIndex = 0
+        while (index < samples.size) {
+            val candleIndex = samples[index].candleIndex
+            if (candleIndex < nextAllowedCandleIndex) {
+                index++
+                continue
+            }
+            val entryIndex = candleIndex + 1
+            val exitIndex = candleIndex + horizon
+            if (exitIndex >= ordered.size || entryIndex >= ordered.size) break
+            val x = normalize(samples[index].x, model.means, model.scales)
+            val rawLogit = dot(model.directionWeights, x) + model.directionBias
+            val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
+            val position = when {
+                !model.edgeApproved -> 0
+                probability >= .58 -> 1
+                probability <= .42 -> -1
+                else -> 0
+            }
+            if (position != 0) {
+                val entry = ordered[entryIndex]
+                val exit = ordered[exitIndex]
+                val entryPrice = entry.open
+                val exitPrice = exit.close
+                if (entryPrice > 0 && exitPrice > 0) {
+                    val marketReturn = if (position > 0) exitPrice / entryPrice - 1.0 else (entryPrice - exitPrice) / entryPrice
+                    val fundingCost = fundingRows.asSequence()
+                        .filter { it.fundingTime > entry.openTime && it.fundingTime <= exit.closeTime }
+                        .sumOf { it.fundingRate } * position
+                    val costs = 2.0 * (feeBps + slippageBps) / 10_000.0
+                    netReturns.add((marketReturn - costs - fundingCost).coerceAtLeast(-1.0))
+                    nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
+                }
+            }
+            index++
+        }
+        var equity = 1.0
+        var peak = 1.0
+        var maxDrawdown = 0.0
+        var grossWins = 0.0
+        var grossLosses = 0.0
+        netReturns.forEach { value ->
+            equity *= 1.0 + value
+            peak = max(peak, equity)
+            maxDrawdown = max(maxDrawdown, (peak - equity) / peak)
+            if (value > 0) grossWins += value else grossLosses += abs(value)
+        }
+        val winRate = if (netReturns.isEmpty()) 0.0 else netReturns.count { it > 0 }.toDouble() / netReturns.size
+        val average = if (netReturns.isEmpty()) 0.0 else netReturns.average()
+        val variance = if (netReturns.size < 2) 0.0 else
+            netReturns.sumOf { (it - average) * (it - average) } / (netReturns.size - 1)
+        val deviation = sqrt(variance)
+        val sharpe = if (deviation > 1e-12) average / deviation * sqrt(netReturns.size.toDouble()) else 0.0
+        val profitFactor = when {
+            grossLosses > 0 -> grossWins / grossLosses
+            grossWins > 0 -> 99.0
+            else -> 0.0
+        }
+        return MobileBacktestResult(
+            netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe, model.edgeApproved
+        )
+    }
+
+    fun predict(
+        candles: List<Candle>, horizon: Int, modelFile: File, asset: String = "BTC",
+        fundingRows: List<FundingObservation> = emptyList(),
+        openInterestRows: List<OpenInterestObservation> = emptyList(),
+        newsRows: List<NewsHeadline> = emptyList(),
+        otherAssetCandles: List<Candle> = emptyList()
+    ): MobileForecast? {
+        require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
+        if (!modelFile.isFile || candles.size < 60 || otherAssetCandles.size < 700) return null
+        val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
+        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val intervalMillis = inferIntervalMillis(ordered) ?: return null
+        if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
+        val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
+        val xRaw = featureAt(ordered, ordered.size - 1, prepare(ordered, context)) ?: return null
+        val x = normalize(xRaw, model.means, model.scales)
+        val rawLogit = dot(model.directionWeights, x) + model.directionBias
+        val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
+        val expectedReturn = ((dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean)
+            .coerceIn(-0.95, 0.95)
+        val sourceCandle = ordered.lastOrNull() ?: return null
+        val lastPrice = sourceCandle.close
+        val signal = when {
+            !model.edgeApproved -> "NO_EDGE"
+            probability >= .58 -> "BULLISH_BIAS"
+            probability <= .42 -> "BEARISH_BIAS"
+            else -> "NO_EDGE"
+        }
+        return MobileForecast(
+            probability, expectedReturn, lastPrice * (1.0 + expectedReturn),
+            max(lastPrice * (1.0 + expectedReturn + model.residualLow), 0.01),
+            max(lastPrice * (1.0 + expectedReturn + model.residualHigh),
+                max(lastPrice * (1.0 + expectedReturn + model.residualLow), 0.01)),
+            signal, model.accuracy, model.baseline, model.brier, model.returnMae,
+            model.validationAccuracy, model.validationBaseline, model.validationBrier,
+            sourceCandle.openTime, sourceCandle.close
+        )
+    }
+
+    private fun buildSamples(candles: List<Candle>, horizon: Int, context: MobileContextFeatures): List<Sample> {
+        val rows = ArrayList<Sample>()
+        val intervalMillis = inferIntervalMillis(candles) ?: return rows
+        val indicators = prepare(candles, context)
+        for (i in 50 until candles.size - horizon) {
+            if (!hasContiguousWindow(candles, i, 50, horizon, intervalMillis)) continue
+            val x = featureAt(candles, i, indicators) ?: continue
+            val futureReturn = candles[i + horizon].close / candles[i].close - 1.0
+            if (futureReturn.isFinite()) {
+                rows.add(Sample(x, if (futureReturn > 0) 1.0 else 0.0, futureReturn, i))
+            }
+        }
+        return rows
+    }
+
+    private fun inferIntervalMillis(candles: List<Candle>): Long? {
+        if (candles.size < 2) return null
+        val frequencies = HashMap<Long, Int>()
+        for (i in 1 until minOf(candles.size, 2_000)) {
+            val delta = candles[i].openTime - candles[i - 1].openTime
+            if (delta > 0) frequencies[delta] = (frequencies[delta] ?: 0) + 1
+        }
+        return frequencies.maxByOrNull { it.value }?.key
+    }
+
+    private fun hasContiguousWindow(
+        candles: List<Candle>, index: Int, lookback: Int, horizon: Int, intervalMillis: Long
+    ): Boolean {
+        val first = index - lookback
+        val last = index + horizon
+        if (first < 0 || last >= candles.size) return false
+        for (i in first + 1..last) {
+            if (candles[i].openTime - candles[i - 1].openTime != intervalMillis) return false
+        }
+        return true
+    }
+
+    private fun prepare(candles: List<Candle>, context: MobileContextFeatures): Indicators {
+        val close = DoubleArray(candles.size) { candles[it].close }
+        val ema12 = ema(close, 12)
+        val ema26 = ema(close, 26)
+        val ema50 = ema(close, 50)
+        val macd = DoubleArray(close.size) { ema12[it] - ema26[it] }
+        return Indicators(close, ema12, ema26, ema50, ema(macd, 9), context)
+    }
+
+    private fun featureAt(candles: List<Candle>, i: Int, indicators: Indicators): DoubleArray? {
+        if (i < 50 || i >= candles.size) return null
+        val close = indicators.close
+        val ema12 = indicators.ema12
+        val ema26 = indicators.ema26
+        val ema50 = indicators.ema50
+        val macdSignal = indicators.macdSignal
+        val context = indicators.context
+        var gainSum = 0.0
+        var lossSum = 0.0
+        for (j in i - 13..i) {
+            val change = close[j] - close[j - 1]
+            gainSum += max(change, 0.0)
+            lossSum += max(-change, 0.0)
+        }
+        val averageGain = gainSum / 14.0
+        val averageLoss = lossSum / 14.0
+        val rsi = when {
+            averageLoss <= 1e-12 && averageGain <= 1e-12 -> 50.0
+            averageLoss <= 1e-12 -> 100.0
+            else -> 100.0 - 100.0 / (1.0 + averageGain / averageLoss)
+        }
+        var closeSum = 0.0
+        for (j in i - 19..i) closeSum += close[j]
+        val mean = closeSum / 20.0
+        var closeVariance = 0.0
+        for (j in i - 19..i) closeVariance += (close[j] - mean) * (close[j] - mean)
+        val std = sqrt(closeVariance / 20.0)
+        val bollinger = if (std > 1e-12) (close[i] - mean) / (4.0 * std) + .5 else .5
+        var atr = 0.0
+        for (j in i - 13..i) {
+            val previous = close[j - 1]
+            atr += max(candles[j].high - candles[j].low,
+                max(abs(candles[j].high - previous), abs(candles[j].low - previous)))
+        }
+        atr /= 14.0
+        var volumeSum = 0.0
+        for (j in i - 19..i) volumeSum += candles[j].volume
+        val volumeMean = volumeSum / 20.0
+        var volumeVariance = 0.0
+        for (j in i - 19..i) volumeVariance += (candles[j].volume - volumeMean) * (candles[j].volume - volumeMean)
+        val volumeStd = sqrt(volumeVariance / 20.0)
+        val volumeZ = if (volumeStd > 1e-12) (candles[i].volume - volumeMean) / volumeStd else 0.0
+        var returnSum = 0.0
+        for (j in i - 19..i) returnSum += close[j] / close[j - 1] - 1.0
+        val returnMean = returnSum / 20.0
+        var returnVariance = 0.0
+        for (j in i - 19..i) {
+            val value = close[j] / close[j - 1] - 1.0
+            returnVariance += (value - returnMean) * (value - returnMean)
+        }
+        val realizedVol = sqrt(returnVariance / 20.0)
+        val current = candles[i]
+        val closePrice = max(current.close, 1e-12)
+        return doubleArrayOf(
+            close[i] / close[i - 1] - 1.0,
+            close[i] / close[i - 3] - 1.0,
+            close[i] / close[i - 6] - 1.0,
+            close[i] / close[i - 12] - 1.0,
+            close[i] / close[i - 24] - 1.0,
+            close[i] / ema12[i] - 1.0,
+            close[i] / ema26[i] - 1.0,
+            close[i] / ema50[i] - 1.0,
+            rsi / 100.0,
+            ((ema12[i] - ema26[i]) - macdSignal[i]) / closePrice,
+            bollinger,
+            atr / closePrice,
+            volumeZ,
+            realizedVol,
+            (current.close - current.open) / max(current.open, 1e-12),
+            (current.high - current.low) / closePrice,
+            context.fundingRate[i], context.fundingZScore[i], context.markBasis[i],
+            context.openInterestChange1h[i], context.openInterestZScore[i],
+            context.newsSentiment1h[i], context.newsCount1h[i],
+            context.newsSentiment24h[i], context.newsCount24h[i],
+            context.crossAssetReturn1[i], context.crossAssetReturn12[i],
+            context.crossAssetVolatility20[i], context.crossAssetEma20Distance[i],
+            context.crossAssetCorrelation20[i]
+        )
+    }
+
+    private fun ema(values: DoubleArray, period: Int): DoubleArray {
+        val output = DoubleArray(values.size)
+        if (values.isEmpty()) return output
+        val alpha = 2.0 / (period + 1.0)
+        output[0] = values[0]
+        for (i in 1 until values.size) output[i] = alpha * values[i] + (1.0 - alpha) * output[i - 1]
+        return output
+    }
+
+    private fun fitPlatt(
+        rows: List<Sample>,
+        means: DoubleArray,
+        scales: DoubleArray,
+        weights: DoubleArray,
+        bias: Double
+    ): Pair<Double, Double> {
+        if (rows.size < 50 || rows.count { it.direction > .5 } < 10 ||
+            rows.count { it.direction <= .5 } < 10) return 1.0 to 0.0
+        val logits = DoubleArray(rows.size) { index ->
+            val x = normalize(rows[index].x, means, scales)
+            dot(weights, x) + bias
+        }
+        val labels = DoubleArray(rows.size) { rows[it].direction }
+        var slope = 1.0
+        var intercept = 0.0
+        repeat(180) { iteration ->
+            var slopeGradient = 0.0
+            var interceptGradient = 0.0
+            for (index in logits.indices) {
+                val rawLogit = logits[index]
+                val error = sigmoid(slope * rawLogit + intercept) - labels[index]
+                slopeGradient += error * rawLogit
+                interceptGradient += error
+            }
+            val learningRate = 0.025 / (1.0 + iteration * 0.004)
+            slope -= learningRate * (slopeGradient / rows.size + 0.001 * (slope - 1.0))
+            intercept -= learningRate * interceptGradient / rows.size
+        }
+        return slope.coerceIn(0.05, 10.0) to intercept.coerceIn(-10.0, 10.0)
+    }
+
+    private fun normalize(x: DoubleArray, means: DoubleArray, scales: DoubleArray) =
+        DoubleArray(x.size) { ((x[it] - means[it]) / scales[it]).coerceIn(-8.0, 8.0) }
+
+    private fun dot(a: DoubleArray, b: DoubleArray): Double {
+        var sum = 0.0
+        for (i in a.indices) sum += a[i] * b[i]
+        return sum
+    }
+
+    private fun sigmoid(value: Double): Double {
+        val z = value.coerceIn(-30.0, 30.0)
+        return 1.0 / (1.0 + exp(-z))
+    }
+
+    private fun quantile(sorted: List<Double>, q: Double): Double {
+        if (sorted.isEmpty()) return 0.0
+        val index = ((sorted.size - 1) * q).toInt().coerceIn(0, sorted.lastIndex)
+        return sorted[index]
+    }
+
+    private fun encode(model: ModelData) = JSONObject()
+        .put("version", 5)
+        .put("features", JSONArray(featureNames))
+        .put("means", JSONArray(model.means.toList()))
+        .put("scales", JSONArray(model.scales.toList()))
+        .put("directionWeights", JSONArray(model.directionWeights.toList()))
+        .put("directionBias", model.directionBias)
+        .put("calibrationA", model.calibrationA)
+        .put("calibrationB", model.calibrationB)
+        .put("returnWeights", JSONArray(model.returnWeights.toList()))
+        .put("returnBias", model.returnBias)
+        .put("returnMean", model.returnMean)
+        .put("returnScale", model.returnScale)
+        .put("residualLow", model.residualLow)
+        .put("residualHigh", model.residualHigh)
+        .put("accuracy", model.accuracy)
+        .put("baseline", model.baseline)
+        .put("brier", model.brier)
+        .put("validationAccuracy", model.validationAccuracy)
+        .put("validationBaseline", model.validationBaseline)
+        .put("validationBrier", model.validationBrier)
+        .put("returnMae", model.returnMae)
+        .put("edgeApproved", model.edgeApproved)
+
+    private fun decode(json: JSONObject): ModelData {
+        fun array(name: String) = json.getJSONArray(name).let { values ->
+            DoubleArray(values.length()) { values.getDouble(it) }
+        }
+        require(json.optInt("version") == 5) { "Unsupported local model version" }
+        val storedFeatures = json.getJSONArray("features")
+        require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
+            "Local model feature schema does not match this app version"
+        }
+        return ModelData(
+            array("means"), array("scales"), array("directionWeights"), json.getDouble("directionBias"),
+            json.getDouble("calibrationA"), json.getDouble("calibrationB"), array("returnWeights"), json.getDouble("returnBias"), json.getDouble("returnMean"),
+            json.getDouble("returnScale"), json.getDouble("residualLow"), json.getDouble("residualHigh"),
+            json.getDouble("accuracy"), json.getDouble("baseline"), json.getDouble("brier"),
+            json.getDouble("validationAccuracy"), json.getDouble("validationBaseline"),
+            json.getDouble("validationBrier"), json.getDouble("returnMae"), json.getBoolean("edgeApproved")
+        )
+    }
+}

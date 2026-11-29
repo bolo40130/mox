@@ -1,0 +1,998 @@
+package com.moxquant.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RssFeed
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.work.*
+import com.moxquant.app.data.*
+import com.moxquant.app.model.MobileForecast
+import com.moxquant.app.model.MobileBacktestResult
+import com.moxquant.app.model.MobileQuantModel
+import com.moxquant.app.worker.MarketSyncWorker
+import com.moxquant.app.worker.NewsSyncWorker
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.text.NumberFormat
+import java.util.concurrent.TimeUnit
+import java.io.File
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+
+private val Bg = Color(0xFF0B0E11)
+private val Panel = Color(0xFF151A21)
+private val PanelAlt = Color(0xFF1E2329)
+private val Stroke = Color(0xFF2B3139)
+private val TextMain = Color(0xFFEAECEF)
+private val TextMuted = Color(0xFF848E9C)
+private val Gold = Color(0xFFF0B90B)
+private val Up = Color(0xFF0ECB81)
+private val Down = Color(0xFFF6465D)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request = PeriodicWorkRequestBuilder<MarketSyncWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(constraints).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "mox-public-market-sync", ExistingPeriodicWorkPolicy.KEEP, request
+        )
+        val newsRequest = PeriodicWorkRequestBuilder<NewsSyncWorker>(6, TimeUnit.HOURS)
+            .setConstraints(constraints).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "mox-public-news-sync", ExistingPeriodicWorkPolicy.KEEP, newsRequest
+        )
+        setContent { MoxApp() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoxApp() {
+    val context = LocalContext.current
+    val localStore = remember { LocalMarketStore(context.applicationContext) }
+    val repository = remember { MarketRepository(MarketApi(), localStore) }
+    val newsApi = remember { NewsApi() }
+    val scope = rememberCoroutineScope()
+    var symbol by remember { mutableStateOf("BTCUSDT") }
+    var interval by remember { mutableStateOf("1h") }
+    var historyDays by remember { mutableIntStateOf(180) }
+    var page by remember { mutableIntStateOf(0) }
+    var state by remember { mutableStateOf(MarketScreenState()) }
+    var historySyncMessage by remember { mutableStateOf<String?>(null) }
+    var derivativesSyncMessage by remember { mutableStateOf<String?>(null) }
+    var isHistorySyncing by remember { mutableStateOf(false) }
+    var isDerivativesSyncing by remember { mutableStateOf(false) }
+    var newsItems by remember { mutableStateOf(emptyList<NewsHeadline>()) }
+    var newsLoading by remember { mutableStateOf(false) }
+    var newsMessage by remember { mutableStateOf<String?>(null) }
+    var horizon by remember { mutableIntStateOf(4) }
+    var isTraining by remember { mutableStateOf(false) }
+    var trainingMessage by remember { mutableStateOf<String?>(null) }
+    var mobileForecast by remember { mutableStateOf<MobileForecast?>(null) }
+    var forecastHistory by remember { mutableStateOf(emptyList<ForecastRecord>()) }
+    var mobileBacktest by remember { mutableStateOf<MobileBacktestResult?>(null) }
+    var isBacktesting by remember { mutableStateOf(false) }
+    var backtestMessage by remember { mutableStateOf<String?>(null) }
+    val modelFile = remember(symbol, interval, horizon) {
+        File(context.filesDir, "models/" + symbol + "_" + interval + "_" + horizon + ".json")
+    }
+
+    suspend fun refreshMarket() {
+        state = state.copy(isLoading = state.candles.isEmpty(), isRefreshing = true, error = null)
+        if (state.candles.isEmpty()) {
+            runCatching { repository.loadCached(symbol, interval) }.onSuccess {
+                state = state.copy(ticker = it.first, candles = it.second)
+            }
+        }
+        try {
+            val result = repository.refresh(symbol, interval)
+            state = MarketScreenState(
+                symbol = symbol, interval = interval, ticker = result.first,
+                candles = result.second, lastUpdated = System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            state = state.copy(isLoading = false, isRefreshing = false, isOffline = true,
+                error = e.message ?: "Network unavailable")
+        }
+    }
+
+    LaunchedEffect(symbol, interval) {
+        state = MarketScreenState(symbol = symbol, interval = interval, isLoading = true)
+        refreshMarket()
+    }
+    LaunchedEffect(symbol, interval, horizon) {
+        mobileBacktest = null
+        backtestMessage = null
+    }
+    LaunchedEffect(page, symbol, interval) {
+        if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
+        if (page == 3) {
+            runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
+            forecastHistory = runCatching { localStore.loadForecasts(symbol, interval) }.getOrDefault(emptyList())
+        }
+    }
+    LaunchedEffect(symbol, interval, horizon, page) {
+        if (page == 2) {
+            mobileForecast = null
+            val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
+            val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+            mobileForecast = withContext(Dispatchers.Default) {
+                runCatching {
+                    MobileQuantModel.predict(
+                        localStore.loadAllCandles(symbol, interval), horizon, modelFile, asset,
+                        localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"),
+                        localStore.loadNews(), localStore.loadAllCandles(otherSymbol, interval)
+                    )
+                }.getOrNull()
+            }
+        }
+        trainingMessage = null
+    }
+
+    val streamClient = remember { MarketStreamClient() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(symbol, page, lifecycleOwner) {
+        fun startStream() {
+            if (page == 0) {
+                streamClient.connect(symbol, interval) { update ->
+                    val completedCandle = update.candle?.takeIf {
+                        update.candleClosed && it.open > 0.0 && it.close > 0.0 && it.low > 0.0 &&
+                            it.high >= max(it.open, it.close) && it.low <= min(it.open, it.close) &&
+                            it.volume >= 0.0 && it.closeTime >= it.openTime
+                    }
+                    if (completedCandle != null) {
+                        scope.launch { runCatching { localStore.saveCandles(symbol, interval, listOf(completedCandle)) } }
+                    }
+                    val current = state.ticker
+                    state = state.copy(
+                        ticker = current?.copy(
+                            lastPrice = update.lastPrice ?: current.lastPrice,
+                            priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
+                            highPrice = update.highPrice ?: current.highPrice,
+                            lowPrice = update.lowPrice ?: current.lowPrice,
+                            quoteVolume = update.quoteVolume ?: current.quoteVolume,
+                            markPrice = update.markPrice ?: current.markPrice,
+                            indexPrice = update.indexPrice ?: current.indexPrice,
+                            fundingRate = update.fundingRate ?: current.fundingRate
+                        ),
+                        candles = update.candle?.let { incoming ->
+                            val old = state.candles
+                            if (old.lastOrNull()?.openTime == incoming.openTime) old.dropLast(1) + incoming
+                            else (old + incoming).takeLast(300)
+                        } ?: state.candles,
+                        lastUpdated = System.currentTimeMillis(),
+                        isOffline = false
+                    )
+                }
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> startStream()
+                Lifecycle.Event.ON_STOP -> streamClient.close()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startStream()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            streamClient.close()
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = Gold, onPrimary = Bg, secondary = Up, background = Bg,
+        surface = Panel, onSurface = TextMain, error = Down
+    )) {
+        Scaffold(
+            containerColor = Bg,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("◈", color = Gold, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("MOX QUANT", color = TextMain, fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                                Text("永续合约行情分析", color = TextMuted,
+                                    fontSize = 8.sp, letterSpacing = 1.sp)
+                            }
+                        }
+                    },
+                    actions = {
+                        Surface(color = PanelAlt, shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.padding(end = 14.dp)) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(6.dp).background(if (state.isOffline) Down else Up, CircleShape))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (state.isOffline) "离线缓存" else "实时行情",
+                                    color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg)
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Panel, contentColor = TextMain) {
+                    NavigationBarItem(selected = page == 0, onClick = { page = 0 },
+                        icon = { Icon(Icons.Default.ShowChart, null) }, label = { Text("行情") })
+                    NavigationBarItem(selected = page == 1, onClick = { page = 1 },
+                        icon = { Icon(Icons.Default.RssFeed, null) }, label = { Text("新闻") })
+                    NavigationBarItem(selected = page == 2, onClick = { page = 2 },
+                        icon = { Icon(Icons.Default.Insights, null) }, label = { Text("预测") })
+                    NavigationBarItem(selected = page == 3, onClick = { page = 3 },
+                        icon = { Icon(Icons.Default.History, null) }, label = { Text("记录") })
+                    NavigationBarItem(selected = page == 4, onClick = { page = 4 },
+                        icon = { Icon(Icons.Default.Settings, null) }, label = { Text("设置") })
+                }
+            }
+        ) { padding ->
+            when (page) {
+                0 -> MarketPage(state, symbol, interval, { symbol = it }, {
+                    interval = it
+                    historyDays = if (it == "1d") 730 else 180
+                },
+                    { scope.launch { refreshMarket() } }, Modifier.padding(padding))
+                1 -> NewsPage(
+                    items = newsItems, isLoading = newsLoading, message = newsMessage,
+                    onRefresh = {
+                        scope.launch {
+                            newsLoading = true
+                            newsMessage = null
+                            runCatching {
+                                val fetched = withContext(Dispatchers.IO) { newsApi.fetchLatest() }
+                                localStore.saveNews(fetched)
+                                localStore.loadNews()
+                            }.onSuccess {
+                                newsItems = it
+                                newsMessage = "Updated " + it.size + " stored headlines"
+                            }.onFailure { newsMessage = "News refresh failed: " + (it.message ?: "network error") }
+                            newsLoading = false
+                        }
+                    }, modifier = Modifier.padding(padding)
+                )
+                2 -> ForecastPage(
+                    symbol = symbol, interval = interval, horizon = horizon, forecast = mobileForecast,
+                    isTraining = isTraining, trainingMessage = trainingMessage,
+                    onHorizon = { horizon = it },
+                    onRecord = {
+                        scope.launch {
+                            val prediction = mobileForecast
+                            if (prediction != null) {
+                                val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
+                                localStore.saveForecast(ForecastRecord(
+                                    recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
+                                    prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
+                                    prediction.lowerPrice, prediction.upperPrice, prediction.signal,
+                                    null, null, null
+                                ))
+                                trainingMessage = "Forecast recorded locally for candle " + prediction.sourceOpenTime
+                            }
+                        }
+                    },
+                    onTrain = {
+                        if (!isTraining) scope.launch {
+                            val trainSymbol = symbol
+                            val trainInterval = interval
+                            val trainHorizon = horizon
+                            val trainModelFile = modelFile
+                            isTraining = true
+                            trainingMessage = "Preparing local candle history..."
+                            try {
+                                val history = localStore.loadAllCandles(trainSymbol, trainInterval)
+                                val asset = if (trainSymbol.startsWith("BTC")) "BTC" else "ETH"
+                                val otherSymbol = if (trainSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+                                val otherHistory = localStore.loadAllCandles(otherSymbol, trainInterval)
+                                val funding = localStore.loadFunding(trainSymbol)
+                                val openInterest = localStore.loadOpenInterest(trainSymbol, "5m")
+                                val archivedNews = localStore.loadNews()
+                                val message = "Training on " + history.size + " candles · funding " + funding.size +
+                                    " · OI " + openInterest.size + " · headlines " + archivedNews.size +
+                                    " · cross-asset candles " + otherHistory.size + ". Keep the app open."
+                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) trainingMessage = message
+                                val result = withContext(Dispatchers.Default) {
+                                    MobileQuantModel.train(history, trainHorizon, trainModelFile, asset, funding, openInterest, archivedNews, otherHistory)
+                                }
+                                val prediction = withContext(Dispatchers.Default) {
+                                    MobileQuantModel.predict(history, trainHorizon, trainModelFile, asset, funding, openInterest, archivedNews, otherHistory)
+                                }
+                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                    mobileForecast = prediction
+                                    trainingMessage = "Model saved on this device · samples " + result.samples +
+                                        " · validation " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
+                                        " vs baseline " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
+                                        " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100)
+                                }
+                            } catch (e: Exception) {
+                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                    trainingMessage = "Training failed: " + (e.message ?: "not enough valid data")
+                                }
+                            } finally {
+                                isTraining = false
+                            }
+                        }
+                    }, modifier = Modifier.padding(padding)
+                )
+                3 -> HistoryPage(
+                    records = forecastHistory, backtest = mobileBacktest, isBacktesting = isBacktesting,
+                    backtestMessage = backtestMessage,
+                    onRunBacktest = {
+                        if (!isBacktesting) scope.launch {
+                            val testSymbol = symbol
+                            val testInterval = interval
+                            val testHorizon = horizon
+                            val testModelFile = modelFile
+                            isBacktesting = true
+                            backtestMessage = "Running chronological holdout simulation..."
+                            try {
+                                val history = localStore.loadAllCandles(testSymbol, testInterval)
+                                val asset = if (testSymbol.startsWith("BTC")) "BTC" else "ETH"
+                                val otherSymbol = if (testSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+                                val otherHistory = localStore.loadAllCandles(otherSymbol, testInterval)
+                                val funding = localStore.loadFunding(testSymbol)
+                                val openInterest = localStore.loadOpenInterest(testSymbol, "5m")
+                                val archivedNews = localStore.loadNews()
+                                val result = withContext(Dispatchers.Default) {
+                                    MobileQuantModel.backtest(
+                                        history, testHorizon, testModelFile, asset,
+                                        funding, openInterest, archivedNews, otherHistory
+                                    )
+                                }
+                                if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
+                                    mobileBacktest = result
+                                    backtestMessage = if (result == null) "Train a local model and collect more history first."
+                                        else "Holdout simulation completed using " + result.trades + " trades."
+                                }
+                            } catch (e: Exception) {
+                                if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
+                                    backtestMessage = "Backtest failed: " + (e.message ?: "unknown error")
+                                }
+                            } finally {
+                                isBacktesting = false
+                            }
+                        }
+                    }, modifier = Modifier.padding(padding)
+                )
+                else -> SettingsPage(
+                    modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
+                    historyDays = historyDays, onHistoryDays = { historyDays = it },
+                    syncMessage = historySyncMessage,
+                    derivativesMessage = derivativesSyncMessage,
+                    isDerivativesSyncing = isDerivativesSyncing,
+                    isHistorySyncing = isHistorySyncing,
+                    onSyncDerivatives = {
+                        if (!isDerivativesSyncing) scope.launch {
+                            isDerivativesSyncing = true
+                            derivativesSyncMessage = "Downloading recent funding and open-interest history..."
+                            try {
+                                val counts = repository.syncDerivatives(symbol, 30)
+                                derivativesSyncMessage = "Saved funding observations: " + counts.first + " · open-interest observations: " + counts.second
+                            } catch (e: Exception) {
+                                derivativesSyncMessage = "Derivatives sync failed: " + (e.message ?: "network error")
+                            } finally {
+                                isDerivativesSyncing = false
+                            }
+                        }
+                    },
+                    onSyncHistory = {
+                        if (!isHistorySyncing) scope.launch {
+                            isHistorySyncing = true
+                            historySyncMessage = "Downloading " + historyDays + " days of " + symbol + " " + interval + " history..."
+                            try {
+                                val result = repository.syncHistory(symbol, interval, historyDays)
+                                historySyncMessage = "Stored " + result.size + " historical candles on this device."
+                            } catch (e: Exception) {
+                                historySyncMessage = "History sync failed: " + (e.message ?: "network error")
+                            } finally {
+                                isHistorySyncing = false
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketPage(
+    state: MarketScreenState, symbol: String, interval: String,
+    onSymbol: (String) -> Unit, onInterval: (String) -> Unit, onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val technical = remember(state.candles) { MobileQuantModel.technicalSnapshot(state.candles) }
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf("BTCUSDT", "ETHUSDT").forEach { pair ->
+                val selected = symbol == pair
+                Surface(onClick = { onSymbol(pair) }, color = if (selected) Color(0xFF332B12) else Panel,
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (selected) Gold else Stroke)) {
+                    Text(pair, Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        color = if (selected) Gold else TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Button(onClick = onRefresh, enabled = !state.isRefreshing,
+                colors = ButtonDefaults.buttonColors(containerColor = PanelAlt, contentColor = TextMain),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)) {
+                if (state.isRefreshing) CircularProgressIndicator(Modifier.size(14.dp), color = Gold, strokeWidth = 2.dp)
+                else Icon(Icons.Default.Refresh, null, Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("刷新", fontSize = 11.sp)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        val ticker = state.ticker
+        Text(symbol, color = TextMuted, fontSize = 11.sp)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(ticker?.let { "$" + formatPrice(it.lastPrice) } ?: "—",
+                color = TextMain, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(10.dp))
+            if (ticker != null) Text(String.format(Locale.US, "%+.2f%%", ticker.priceChangePercent),
+                color = if (ticker.priceChangePercent >= 0) Up else Down,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 5.dp))
+        }
+        Text("24h rolling · Quote volume " + (ticker?.let { "$" + compact(it.quoteVolume) } ?: "—"),
+            color = TextMuted, fontSize = 10.sp)
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("24H 最高", ticker?.let { "$" + formatPrice(it.highPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard("24H 最低", ticker?.let { "$" + formatPrice(it.lowPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard("资金费率", ticker?.let { String.format(Locale.US, "%.4f%%", it.fundingRate * 100) } ?: "—", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("标记价格", ticker?.let { "$" + formatPrice(it.markPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard("持仓量", ticker?.let { compact(it.openInterest) } ?: "—", Modifier.weight(1f))
+            MetricCard("买卖价差", ticker?.spreadBps?.let { String.format(Locale.US, "%.2f bps", it) } ?: "—", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("K线图", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
+            Spacer(Modifier.weight(1f))
+            Text("BINANCE USDⓈ-M", color = TextMuted, fontSize = 9.sp)
+        }
+        Spacer(Modifier.height(9.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("5m", "15m", "1h", "4h", "1d").forEach { tf ->
+                val selected = interval == tf
+                Surface(onClick = { onInterval(tf) }, color = if (selected) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(tf, Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        color = if (selected) Bg else TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (state.candles.isNotEmpty()) {
+            CandleChart(state.candles.takeLast(110), Modifier.fillMaxWidth().height(270.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("最近 " + state.candles.size + " 根K线 · 当前柱可能尚未收盘", color = TextMuted, fontSize = 9.sp)
+                Text(state.lastUpdated?.let {
+                    "Updated " + java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(java.util.Date(it))
+                } ?: "Cached", color = TextMuted, fontSize = 9.sp)
+            }
+            if (technical != null) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    MetricCard("RSI 14", String.format(Locale.US, "%.1f", technical.rsi14), Modifier.weight(1f))
+                    MetricCard("MACD HIST", String.format(Locale.US, "%.4f", technical.macdHistogram), Modifier.weight(1f))
+                    MetricCard("ATR %", String.format(Locale.US, "%.2f%%", technical.atrPercent), Modifier.weight(1f))
+                    MetricCard("BB POSITION", String.format(Locale.US, "%.2f", technical.bollingerPosition), Modifier.weight(1f))
+                }
+            }
+        } else if (state.isLoading) {
+            Box(Modifier.fillMaxWidth().height(250.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Gold)
+            }
+        } else {
+            Box(Modifier.fillMaxWidth().height(200.dp).background(Panel, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center) {
+                Text("No cached candles yet. Connect and refresh.", color = TextMuted, fontSize = 12.sp)
+            }
+        }
+        if (state.error != null) {
+            Spacer(Modifier.height(8.dp))
+            Text("Connection issue: " + state.error + ". Showing cached data where available.",
+                color = Down, fontSize = 10.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
+            Column(Modifier.padding(12.dp)) {
+                Text("合约数据概览", color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                Text("只读公共行情数据。标记/指数价格、资金费率、持仓量和盘口价差仅作为辅助背景，不应单独作为交易信号。",
+                    color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+    }
+}
+
+@Composable
+private fun MetricCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier.background(Panel, RoundedCornerShape(8.dp))
+        .border(1.dp, Stroke, RoundedCornerShape(8.dp)).padding(9.dp)) {
+        Text(label, color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = .5.sp)
+        Spacer(Modifier.height(5.dp))
+        Text(value, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
+    Canvas(modifier.background(Bg)) {
+        if (candles.isEmpty()) return@Canvas
+        val low = candles.minOf { it.low }
+        val high = candles.maxOf { it.high }
+        val range = max(high - low, high * 0.0001)
+        val priceHeight = size.height * .77f
+        val volumeTop = size.height * .83f
+        val maxVolume = max(candles.maxOf { it.volume }, 1e-12)
+        val slot = size.width / candles.size
+        val bodyWidth = max(1.5f, slot * .58f)
+        repeat(4) { i ->
+            val y = priceHeight * i / 3f
+            drawLine(Stroke, Offset(0f, y), Offset(size.width, y), 1f)
+        }
+        candles.forEachIndexed { index, candle ->
+            val x = slot * (index + .5f)
+            fun y(price: Double) = priceHeight - ((price - low) / range * priceHeight).toFloat()
+            val color = if (candle.close >= candle.open) Up else Down
+            drawLine(color, Offset(x, y(candle.high)), Offset(x, y(candle.low)), 1.2f, StrokeCap.Round)
+            val top = min(y(candle.open), y(candle.close))
+            val bottom = max(y(candle.open), y(candle.close))
+            drawRect(color, Offset(x - bodyWidth / 2f, top),
+                androidx.compose.ui.geometry.Size(bodyWidth, max(1.5f, bottom - top)))
+            val volumeHeight = (candle.volume / maxVolume * (size.height - volumeTop)).toFloat()
+            drawRect(color.copy(alpha = .45f), Offset(x - bodyWidth / 2f, size.height - volumeHeight),
+                androidx.compose.ui.geometry.Size(bodyWidth, volumeHeight))
+        }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NewsPage(
+    items: List<NewsHeadline>,
+    isLoading: Boolean,
+    message: String?,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    var filter by remember { mutableStateOf("ALL") }
+    val visible = items.filter {
+        filter == "ALL" || it.assets.split(",").contains(filter)
+    }
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("新闻与市场情绪", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text("加密市场快讯", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+            Button(onClick = onRefresh, enabled = !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
+                if (isLoading) CircularProgressIndicator(Modifier.size(14.dp), color = Bg, strokeWidth = 2.dp)
+                else Icon(Icons.Default.Refresh, null, Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("更新", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("公开 RSS 新闻源 · 使用可解释的关键词规则进行情绪评分，并非 AI 金融分析结论。",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            listOf("ALL", "BTC", "ETH").forEach { option ->
+                Surface(onClick = { filter = option }, color = if (filter == option) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(option, Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        color = if (filter == option) Bg else TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        if (message != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(message, color = TextMuted, fontSize = 10.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        if (visible.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Text("本地还没有新闻记录。点击更新以获取公开 RSS 新闻。",
+                    Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp)
+            }
+        } else {
+            visible.forEach { item ->
+                val sentimentColor = when {
+                    item.sentimentScore > 0 -> Up
+                    item.sentimentScore < 0 -> Down
+                    else -> TextMuted
+                }
+                Card(
+                    onClick = { if (item.url.startsWith("https://")) runCatching { uriHandler.openUri(item.url) } },
+                    colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(9.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.assets.ifBlank { "MARKET" }, color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text(if (item.sentimentScore > 0) "POSITIVE" else if (item.sentimentScore < 0) "NEGATIVE" else "NEUTRAL",
+                                color = sentimentColor, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(item.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            (if (item.publishedAt > 0) java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(java.util.Date(item.publishedAt)) else "Date unavailable") +
+                                " · " + item.sourceFeed.substringAfter("://").substringBefore("/"),
+                            color = TextMuted, fontSize = 9.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForecastPage(
+    symbol: String,
+    interval: String,
+    horizon: Int,
+    forecast: MobileForecast?,
+    isTraining: Boolean,
+    trainingMessage: String?,
+    onHorizon: (Int) -> Unit,
+    onRecord: () -> Unit,
+    onTrain: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val store = remember { LocalMarketStore(context.applicationContext) }
+    var candleCount by remember { mutableIntStateOf(0) }
+    var pairedCandleCount by remember { mutableIntStateOf(0) }
+    val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+    val minimumTrainingCandles = maxOf(750 + horizon, 550 + 11 * horizon)
+    LaunchedEffect(symbol, interval) {
+        candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0)
+        pairedCandleCount = runCatching { store.loadAllCandles(otherSymbol, interval).size }.getOrDefault(0)
+    }
+
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("手机本地模型", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Spacer(Modifier.height(8.dp))
+        Text("走势预测", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(5.dp))
+        Text(symbol + " · " + interval + " · local training on this phone", color = TextMuted, fontSize = 10.sp)
+        Spacer(Modifier.height(14.dp))
+        Text("预测周期 · K线根数", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(7.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            listOf(1, 4, 12, 24, 48).forEach { value ->
+                Surface(onClick = { onHorizon(value) }, color = if (horizon == value) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(value.toString(), Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                        color = if (horizon == value) Bg else TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
+            Column(Modifier.padding(13.dp)) {
+                Text("本地行情数据", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                Text(candleCount.toString() + " " + symbol + " candles cached", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(pairedCandleCount.toString() + " " + otherSymbol + " paired candles cached", color = TextMuted, fontSize = 11.sp)
+                Text("Sync both BTC and ETH for this timeframe. This horizon needs at least " + minimumTrainingCandles + " contiguous candles per market.",
+                    color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Button(onClick = onTrain, enabled = !isTraining && candleCount >= minimumTrainingCandles && pairedCandleCount >= minimumTrainingCandles,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg, disabledContainerColor = PanelAlt)) {
+            if (isTraining) CircularProgressIndicator(Modifier.size(16.dp), color = Bg, strokeWidth = 2.dp)
+            else Icon(Icons.Default.Insights, null, Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (isTraining) "TRAINING ON DEVICE..." else "TRAIN / REFRESH LOCAL MODEL",
+                fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        }
+        if (trainingMessage != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(trainingMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+        if (forecast != null) {
+            Text("LATEST MODEL ESTIMATE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(forecast.signal.replace("_", " "), color = when (forecast.signal) {
+                        "BULLISH_BIAS" -> Up
+                        "BEARISH_BIAS" -> Down
+                        else -> Gold
+                    }, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard("MODEL P(UP)", String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100), Modifier.weight(1f))
+                        MetricCard("EXPECTED RETURN", String.format(Locale.US, "%+.3f%%", forecast.expectedReturn * 100), Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard("EXPECTED PRICE", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
+                        MetricCard("HOLDOUT ACCURACY", String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100), Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Empirical residual range: $" + formatPrice(forecast.lowerPrice) + " – $" +
+                        formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
+                    Text("Validation " + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
+                        " vs baseline " + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
+                        " · Holdout acc " + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
+                        " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
+                        " · Return MAE " + String.format(Locale.US, "%.3f%%", forecast.returnMae * 100),
+                        color = TextMuted, fontSize = 9.sp)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onRecord, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
+                Text("RECORD FORECAST TO LOCAL HISTORY", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            }
+        } else {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
+                Text("尚无对应的本地模型。先在设置中分别同步 BTC 和 ETH 的同周期历史K线（每个市场至少700根），再同步资金费率/持仓量并更新新闻，最后回到这里训练手机本地模型。",
+                    Modifier.padding(14.dp), color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("MODEL LIMITATIONS", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text("This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice, then evaluated on a later holdout; calibration is not a guarantee. The signal is gated to NO EDGE unless holdout accuracy beats the majority baseline. This is not the same ensemble as the Python research pipeline and is not a trading instruction.",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+    }
+}
+
+@Composable
+private fun HistoryPage(
+    records: List<ForecastRecord>,
+    backtest: MobileBacktestResult?,
+    isBacktesting: Boolean,
+    backtestMessage: String?,
+    onRunBacktest: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val evaluated = records.filter { it.actualReturn != null && it.actualDirection != null }
+    val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
+        (it.probabilityUp >= .5) == (it.actualDirection == 1)
+    }.toDouble() / evaluated.size
+    val brier = if (evaluated.isEmpty()) null else evaluated.map {
+        val actual = it.actualDirection!!.toDouble()
+        (it.probabilityUp - actual) * (it.probabilityUp - actual)
+    }.average()
+    val returnMae = if (evaluated.isEmpty()) null else evaluated.map { kotlin.math.abs(it.expectedReturn - it.actualReturn!!) }.average()
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("表现统计", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Spacer(Modifier.height(8.dp))
+        Text("预测历史", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("RECORDED", records.size.toString(), Modifier.weight(1f))
+            MetricCard("EVALUATED", evaluated.size.toString(), Modifier.weight(1f))
+            MetricCard("DIRECTION ACC.", accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("REALIZED BRIER", brier?.let { String.format(Locale.US, "%.4f", it) } ?: "—", Modifier.weight(1f))
+            MetricCard("RETURN MAE", returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(7.dp))
+        Button(onClick = onRunBacktest, enabled = !isBacktesting,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
+            if (isBacktesting) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
+            else Icon(Icons.Default.BarChart, null, Modifier.size(16.dp))
+            Spacer(Modifier.width(7.dp))
+            Text("RUN CHRONOLOGICAL HOLDOUT BACKTEST", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        if (backtestMessage != null) {
+            Spacer(Modifier.height(7.dp))
+            Text(backtestMessage, color = TextMuted, fontSize = 10.sp)
+        }
+        if (backtest != null) {
+            Spacer(Modifier.height(9.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("TRADES", backtest.trades.toString(), Modifier.weight(1f))
+                MetricCard("TOTAL RETURN", String.format(Locale.US, "%+.2f%%", backtest.totalReturn * 100), Modifier.weight(1f))
+                MetricCard("MAX DRAWDOWN", String.format(Locale.US, "%.2f%%", backtest.maxDrawdown * 100), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("WIN RATE", String.format(Locale.US, "%.1f%%", backtest.winRate * 100), Modifier.weight(1f))
+                MetricCard("PROFIT FACTOR", String.format(Locale.US, "%.2f", backtest.profitFactor), Modifier.weight(1f))
+                MetricCard("TRADE SHARPE", String.format(Locale.US, "%.2f", backtest.sharpe), Modifier.weight(1f))
+            }
+            Text(if (backtest.edgeApproved) "Model passed its majority-baseline gate." else "Model did not pass the independent validation gate; no directional positions were simulated.",
+                color = if (backtest.edgeApproved) Up else Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("历史预测记录", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(7.dp))
+        if (records.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Text("No forecasts recorded yet. Generate a local forecast and save it to begin measuring real outcomes.",
+                    Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            }
+        } else {
+            records.take(60).forEach { record ->
+                Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 7.dp)) {
+                    Column(Modifier.padding(11.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(record.signal.replace("_", " "), color = when (record.signal) {
+                                "BULLISH_BIAS" -> Up
+                                "BEARISH_BIAS" -> Down
+                                else -> Gold
+                            }, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text(if (record.actualReturn == null) "PENDING" else "EVALUATED",
+                                color = if (record.actualReturn == null) TextMuted else Up, fontSize = 8.sp)
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                            .format(java.util.Date(record.sourceOpenTime)) + " · " + record.interval +
+                            " · horizon " + record.horizon, color = TextMuted, fontSize = 9.sp)
+                        Text("P(up) " + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
+                            " · expected " + String.format(Locale.US, "%+.3f%%", record.expectedReturn * 100) +
+                            (record.actualReturn?.let { " · actual " + String.format(Locale.US, "%+.3f%%", it * 100) } ?: ""),
+                            color = TextMain, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text("Backtest assumptions: next-bar open entry, horizon-close exit, configured taker fee/slippage defaults and archived funding events. It does not simulate liquidation, full market impact or exchange fills.",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        Text("Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome.",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))
+    }
+}
+
+@Composable
+private fun SettingsPage(
+    modifier: Modifier = Modifier,
+    symbol: String,
+    interval: String,
+    historyDays: Int,
+    onHistoryDays: (Int) -> Unit,
+    syncMessage: String?,
+    derivativesMessage: String?,
+    isDerivativesSyncing: Boolean,
+    isHistorySyncing: Boolean,
+    onSyncDerivatives: () -> Unit,
+    onSyncHistory: () -> Unit
+) {
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("设置", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Spacer(Modifier.height(8.dp))
+        Text("应用设置", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        SettingRow("Device", "ROG Phone 7 · Snapdragon 8 Gen 2")
+        SettingRow("Architecture", "Native Android · Kotlin · Jetpack Compose")
+        SettingRow("Market source", "Binance USDⓈ-M public REST API")
+        SettingRow("Storage", "Room / SQLite · On-device")
+        SettingRow("Background refresh", "Network constrained · every 15 minutes")
+        SettingRow("Permissions", "Internet only · no exchange API key")
+        SettingRow("Trading", "Disabled · read-only research")
+        Spacer(Modifier.height(16.dp))
+        Text("历史行情数据", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text("Download selected history range for " + symbol + " · " + interval + ". Daily models need a longer history than intraday models.",
+            color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
+        Spacer(Modifier.height(8.dp))
+        val historyOptions = if (interval == "1d") listOf(365, 730, 1095) else if (interval == "4h") listOf(180, 365, 730) else listOf(30, 90, 180, 365)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            historyOptions.forEach { days ->
+                Surface(onClick = { onHistoryDays(days) }, color = if (historyDays == days) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(days.toString() + "d", Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        color = if (historyDays == days) Bg else TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = onSyncHistory, enabled = !isHistorySyncing, modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
+            if (isHistorySyncing) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
+            else Text("SYNC " + historyDays + " DAYS HISTORY", fontWeight = FontWeight.Bold)
+        }
+        if (syncMessage != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(syncMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("衍生品数据", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text("Download up to 30 days of historical funding and 5-minute open-interest observations. Binance retention limits apply to open interest.",
+            color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onSyncDerivatives, enabled = !isDerivativesSyncing, modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
+            if (isDerivativesSyncing) CircularProgressIndicator(Modifier.size(15.dp), color = Gold, strokeWidth = 2.dp)
+            else Text("SYNC FUNDING + OPEN INTEREST", fontWeight = FontWeight.Bold)
+        }
+        if (derivativesMessage != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(derivativesMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Local market data stays on this device. The app does not request trading credentials or place orders.",
+            color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
+    }
+}
+
+@Composable
+private fun SettingRow(label: String, value: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        Text(label.uppercase(Locale.getDefault()), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(value, color = TextMain, fontSize = 13.sp)
+    }
+    HorizontalDivider(color = Stroke)
+}
+
+private fun formatPrice(value: Double): String = NumberFormat.getNumberInstance(Locale.US).apply {
+    maximumFractionDigits = if (value >= 1000) 2 else 4
+    minimumFractionDigits = 2
+}.format(value)
+
+private fun compact(value: Double): String = when {
+    value >= 1_000_000_000 -> String.format(Locale.US, "%.2fB", value / 1_000_000_000)
+    value >= 1_000_000 -> String.format(Locale.US, "%.2fM", value / 1_000_000)
+    value >= 1_000 -> String.format(Locale.US, "%.2fK", value / 1_000)
+    else -> String.format(Locale.US, "%.2f", value)
+}
