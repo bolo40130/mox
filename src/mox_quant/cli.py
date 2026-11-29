@@ -17,6 +17,7 @@ from mox_quant.modeling import predict_latest, train_model
 from mox_quant.paper_trading import PaperTradingLedger, apply_model_forecast
 from mox_quant.news_features import merge_news_features
 from mox_quant.providers.binance import BinanceFuturesClient, INTERVAL_MS
+from mox_quant.providers.stooq import StooqEquityClient
 from mox_quant.providers.news import fetch_news
 from mox_quant.refresh import refresh_context
 from mox_quant.storage import MarketStore
@@ -268,6 +269,39 @@ if __name__ == "__main__":
 
 
 @app.command()
+def stock_collect(symbol: str, days: int = 1500):
+    """Download completed daily equity candles from Stooq (read-only)."""
+    ticker = StooqEquityClient.normalize_symbol(symbol).upper()
+    frame = StooqEquityClient().fetch_daily(ticker, days)
+    path = _path(ticker, "1d")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        frame = pd.concat([pd.read_parquet(path), frame])
+    frame = frame.drop_duplicates("open_time").sort_values("open_time").reset_index(drop=True)
+    report = inspect_candles(frame, "1d", market_type="equity")
+    if not report["ok"]:
+        raise typer.BadParameter(f"Refusing invalid stock candles: {report}")
+    frame.to_parquet(path, index=False)
+    _store().upsert_candles(ticker, "1d", frame)
+    print(f"[green]Saved {len(frame)} completed daily bars[/green] for {ticker}.")
+
+
+@app.command()
+def stock_train(symbol: str, horizon: int = 5):
+    """Train a daily equity model using trading-session-aware chronological splits."""
+    ticker = StooqEquityClient.normalize_symbol(symbol).upper()
+    path = _path(ticker, "1d")
+    if not path.exists():
+        raise typer.BadParameter("No stock history; run stock-collect first.")
+    frame = pd.read_parquet(path)
+    result = train_model(
+        frame, ticker, "1d", horizon, settings.model_dir, market_type="equity"
+    )
+    print(result["metrics"])
+    print(f"[green]Equity model saved:[/green] {result['model_path']}")
+
+
+@app.command()
 def paper_init(
     initial_cash: float = 10_000.0,
     account_id: str = "default",
@@ -327,34 +361,55 @@ def paper_run(
     interval: str = "5m",
     horizon: int = 12,
     account_id: str = "default",
+    market: str = "perpetual",
     confidence_threshold: float = 0.62,
     target_equity_fraction: float = 0.20,
     leverage: float = 1.0,
 ):
-    """Run one model decision and paper fill for a perpetual; never submits live orders."""
+    """Run one autonomous paper decision for a stock or perpetual; never sends live orders."""
     import pandas as pd
 
-    symbol = symbol.upper()
-    if symbol not in ("BTCUSDT", "ETHUSDT"):
-        raise typer.BadParameter("The initial autonomous runner supports BTCUSDT and ETHUSDT perpetuals.")
-    path = _path(symbol, interval)
-    if not path.exists():
-        raise typer.BadParameter("No historical candles; collect data and train a model first.")
+    if market == "equity":
+        symbol = StooqEquityClient.normalize_symbol(symbol).upper()
+        if interval != "1d":
+            raise typer.BadParameter("Equity paper trading currently supports daily bars only (1d).")
+        path = _path(symbol, "1d")
+        if not path.exists():
+            raise typer.BadParameter("No stock history; run stock-collect and stock-train first.")
+        latest = StooqEquityClient().fetch_daily(symbol, 60)
+        market_type = "equity"
+        enriched = None
+    elif market == "perpetual":
+        symbol = symbol.upper()
+        if symbol not in ("BTCUSDT", "ETHUSDT"):
+            raise typer.BadParameter("Supported perpetuals: BTCUSDT and ETHUSDT.")
+        path = _path(symbol, interval)
+        if not path.exists():
+            raise typer.BadParameter("No historical candles; collect data and train a model first.")
+        store = _store()
+        context_status = refresh_context(symbol, store)
+        for warning in context_status["warnings"]:
+            print(f"[yellow]Warning:[/yellow] {warning}")
+        latest = BinanceFuturesClient().collect(symbol, interval, 5)
+        market_type = "crypto"
+    else:
+        raise typer.BadParameter("market must be 'equity' or 'perpetual'.")
+
     ledger = PaperTradingLedger(settings.db_path)
     ledger.account(account_id)
-    store = _store()
-    context_status = refresh_context(symbol, store)
-    for warning in context_status["warnings"]:
-        print(f"[yellow]Warning:[/yellow] {warning}")
-    latest = BinanceFuturesClient().collect(symbol, interval, 5)
     frame = pd.concat([pd.read_parquet(path), latest]).drop_duplicates("open_time").sort_values("open_time")
     frame.to_parquet(path, index=False)
-    store.upsert_candles(symbol, interval, latest)
-    enriched = _enrich(frame, symbol, interval, store)
-    forecast = predict_latest(enriched, symbol, interval, horizon, settings.model_dir)
+    _store().upsert_candles(symbol, interval, latest)
+    if market == "perpetual":
+        enriched = _enrich(frame, symbol, interval, _store())
+    else:
+        enriched = frame
+    forecast = predict_latest(
+        enriched, symbol, interval, horizon, settings.model_dir, market_type=market_type
+    )
     price = float(frame["close"].iloc[-1])
     decision = apply_model_forecast(
-        ledger, account_id=account_id, symbol=symbol, market="perpetual",
+        ledger, account_id=account_id, symbol=symbol, market=market,
         forecast=forecast, price=price, confidence_threshold=confidence_threshold,
         target_equity_fraction=target_equity_fraction, leverage=leverage,
         fee_bps=settings.taker_fee_bps + settings.slippage_bps,
