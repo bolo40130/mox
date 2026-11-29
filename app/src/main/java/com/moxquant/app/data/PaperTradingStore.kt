@@ -602,7 +602,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val unrealized = quantity * (mark - position.averageEntry)
                 val isolatedEquity = isolatedMargin + unrealized
                 val maintenance = notional * maintenanceMarginRate
-                if (isolatedEquity > maintenance) return@forEach
+                if (!PaperRiskRules.isLiquidationBreached(
+                    quantity, position.averageEntry, mark,
+                    position.leverage.coerceIn(1.0, 200.0), maintenanceMarginRate
+                )) return@forEach
 
                 val realized = unrealized
                 val closeFee = if (feeSettings.feesEnabled) notional * feeSettings.closeFeeRate else 0.0

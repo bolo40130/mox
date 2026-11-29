@@ -1,5 +1,7 @@
 package com.moxquant.app.data
 
+import kotlin.math.abs
+
 /**
  * One maintenance-margin bracket, ordered by maxNotional.
  * maintenanceAmount is the cumulative deduction used by tiered margin formulas.
