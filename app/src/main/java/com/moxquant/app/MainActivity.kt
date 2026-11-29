@@ -155,15 +155,19 @@ private fun MoxApp() {
         backtestMessage = null
     }
     suspend fun refreshPaperState() {
+        val now = System.currentTimeMillis()
+        val maxMarkAgeMillis = 3L * 60L * 60L * 1000L
         val cachedMarks = withContext(Dispatchers.IO) {
             listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
-                localStore.loadTicker(marketSymbol)?.markPrice
-                    ?.takeIf { it.isFinite() && it > 0.0 }
-                    ?.let { marketSymbol to it }
+                localStore.loadTicker(marketSymbol)?.takeIf {
+                    it.markPrice.isFinite() && it.markPrice > 0.0 &&
+                        now - it.updatedAt in 0L..maxMarkAgeMillis
+                }?.let { marketSymbol to it.markPrice }
             }.toMap()
         }
-        val activeMark = state.ticker?.markPrice?.takeIf { it.isFinite() && it > 0.0 }
-            ?: state.candles.lastOrNull()?.close?.takeIf { it.isFinite() && it > 0.0 }
+        val activeMark = state.ticker?.markPrice?.takeIf {
+            it.isFinite() && it > 0.0 && now - state.lastUpdated in 0L..maxMarkAgeMillis
+        }
         val prices = if (activeMark != null) cachedMarks + (symbol to activeMark) else cachedMarks
         if (prices.isNotEmpty()) {
             withContext(Dispatchers.IO) { paperStore.liquidateBreachedPositions(prices) }
