@@ -131,11 +131,13 @@ def derivatives(days: int = 365):
     if days < 1:
         raise typer.BadParameter("days must be at least 1")
     client, store = BinanceFuturesClient(), _store()
-    start_ms = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000)
+    now = datetime.now(timezone.utc)
+    funding_start_ms = int((now - timedelta(days=days)).timestamp() * 1000)
+    oi_start_ms = int((now - timedelta(days=min(days, 30))).timestamp() * 1000)
     for symbol in ("BTCUSDT", "ETHUSDT"):
         started = datetime.now(timezone.utc).isoformat()
-        funding = client.fetch_funding(symbol, start_ms)
-        oi = client.fetch_open_interest_history(symbol, "5m", start_ms)
+        funding = client.fetch_funding(symbol, funding_start_ms)
+        oi = client.fetch_open_interest_history(symbol, "5m", oi_start_ms)
         funding_count = store.upsert_funding(symbol, funding)
         oi_count = store.upsert_open_interest(symbol, "5m", oi)
         store.record_run(f"derivatives:{symbol}:5m", started,
