@@ -52,6 +52,7 @@ object MobileContextBuilder {
         val other = otherAssetCandles.sortedBy { it.openTime }
         val otherClose = DoubleArray(other.size) { other[it].close }
         val otherEma20 = ema(otherClose, 20)
+        val otherIntervalMillis = inferIntervalMillis(other)
         val alignedOther = IntArray(n) { -1 }
         var otherIndex = -1
 
@@ -72,17 +73,19 @@ object MobileContextBuilder {
         candles.forEachIndexed { index, candle ->
             val time = candle.openTime
             while (otherIndex + 1 < other.size && other[otherIndex + 1].closeTime <= time) otherIndex++
-            alignedOther[index] = otherIndex
-            if (otherIndex >= 12) {
-                crossReturn1[index] = otherClose[otherIndex] / otherClose[otherIndex - 1] - 1.0
-                crossReturn12[index] = otherClose[otherIndex] / otherClose[otherIndex - 12] - 1.0
-                crossEma20Distance[index] = otherClose[otherIndex] / otherEma20[otherIndex] - 1.0
-                if (otherIndex >= 20) {
+            val alignedIndex = if (otherIndex >= 0 && otherIntervalMillis != null &&
+                time - other[otherIndex].closeTime <= otherIntervalMillis * 2) otherIndex else -1
+            alignedOther[index] = alignedIndex
+            if (alignedIndex >= 12) {
+                crossReturn1[index] = otherClose[alignedIndex] / otherClose[alignedIndex - 1] - 1.0
+                crossReturn12[index] = otherClose[alignedIndex] / otherClose[alignedIndex - 12] - 1.0
+                crossEma20Distance[index] = otherClose[alignedIndex] / otherEma20[alignedIndex] - 1.0
+                if (alignedIndex >= 20) {
                     var returnSum = 0.0
-                    for (j in otherIndex - 19..otherIndex) returnSum += otherClose[j] / otherClose[j - 1] - 1.0
+                    for (j in alignedIndex - 19..alignedIndex) returnSum += otherClose[j] / otherClose[j - 1] - 1.0
                     val meanReturn = returnSum / 20.0
                     var returnVariance = 0.0
-                    for (j in otherIndex - 19..otherIndex) {
+                    for (j in alignedIndex - 19..alignedIndex) {
                         val value = otherClose[j] / otherClose[j - 1] - 1.0
                         returnVariance += (value - meanReturn) * (value - meanReturn)
                     }
@@ -180,6 +183,16 @@ object MobileContextBuilder {
             newsSentiment1h, newsCount1h, newsSentiment24h, newsCount24h,
             crossReturn1, crossReturn12, crossVolatility20, crossEma20Distance, crossCorrelation20
         )
+    }
+
+    private fun inferIntervalMillis(candles: List<Candle>): Long? {
+        if (candles.size < 2) return null
+        val frequencies = HashMap<Long, Int>()
+        for (i in 1 until minOf(candles.size, 2_000)) {
+            val delta = candles[i].openTime - candles[i - 1].openTime
+            if (delta > 0) frequencies[delta] = (frequencies[delta] ?: 0) + 1
+        }
+        return frequencies.maxByOrNull { it.value }?.key
     }
 
     private fun ema(values: DoubleArray, period: Int): DoubleArray {
