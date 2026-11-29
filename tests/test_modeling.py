@@ -49,3 +49,27 @@ def test_training_purges_horizon_overlap_and_saves_holdout_predictions(tmp_path)
     feature_gap.loc[feature_gap.index[400], "synthetic_context"] = np.nan
     with pytest.raises(ValueError, match="Feature-complete training rows contain candle gaps"):
         train_model(feature_gap, "BTCUSDT", "5m", 3, tmp_path / "feature-gap")
+
+
+def test_daily_equity_model_accepts_trading_sessions_and_binds_market_type(tmp_path):
+    n = 900
+    rng = np.random.default_rng(42)
+    returns = rng.normal(0.0003, 0.012, n)
+    close = 80 * np.exp(np.cumsum(returns))
+    times = pd.bdate_range("2021-01-04", periods=n, tz="UTC")
+    frame = pd.DataFrame({
+        "open_time": times,
+        "close_time": times + pd.Timedelta(days=1) - pd.Timedelta(milliseconds=1),
+        "open": close * 0.999, "high": close * 1.01,
+        "low": close * 0.99, "close": close,
+        "volume": rng.uniform(100_000, 1_000_000, n),
+    })
+    result = train_model(frame, "AAPL.US", "1d", 5, tmp_path, market_type="equity")
+    assert result["model_path"].endswith("AAPL.US_1d_5.joblib")
+    import joblib
+    artifact = joblib.load(result["model_path"])
+    assert artifact["schema_version"] == 5
+    assert artifact["market_type"] == "equity"
+
+    with pytest.raises(ValueError, match="metadata"):
+        predict_latest(frame, "AAPL.US", "1d", 5, tmp_path)
