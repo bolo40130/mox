@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from mox_quant.market_regime import classify_market_regime
+from mox_quant.market_regime import apply_market_context_gate, classify_market_regime
 
 
 def _candles(close):
@@ -55,3 +55,28 @@ def test_support_resistance_excludes_current_candle_and_reports_atr_distance():
     assert levels["support_distance_atr"] >= 0
     assert levels["resistance_distance_atr"] >= 0
     assert levels["method"].endswith("current candle excluded")
+
+
+def test_context_gate_suppresses_high_volatility_and_conflicting_levels():
+    report = {
+        "risk_level": "HIGH",
+        "higher_timeframe_consensus": "DOWN",
+        "price_levels": {"near_resistance": True, "near_support": False},
+    }
+    result = apply_market_context_gate("UP", report)
+    assert result["signal"] == "NO_EDGE"
+    assert result["approved"] is False
+    assert "high_volatility" in result["reasons"]
+    assert "higher_timeframe_conflict" in result["reasons"]
+
+
+def test_context_gate_keeps_aligned_signal_without_risk_flags():
+    report = {
+        "risk_level": "NORMAL",
+        "higher_timeframe_consensus": "UP",
+        "price_levels": {"near_resistance": False, "near_support": False},
+    }
+    result = apply_market_context_gate("UP", report)
+    assert result["signal"] == "UP"
+    assert result["approved"] is True
+    assert result["reasons"] == []
