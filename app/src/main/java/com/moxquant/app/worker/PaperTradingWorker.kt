@@ -24,7 +24,8 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val store = LocalMarketStore(applicationContext)
             val ticker = store.loadTicker(symbol) ?: return@withContext Result.retry()
             val intervalMillis = 3_600_000L
-            if (ticker.markPrice <= 0.0 || System.currentTimeMillis() - ticker.updatedAt > intervalMillis * 3) {
+            val tickerAge = System.currentTimeMillis() - ticker.updatedAt
+            if (ticker.markPrice <= 0.0 || tickerAge !in 0L..(intervalMillis * 3)) {
                 return@withContext Result.retry()
             }
 
@@ -53,7 +54,8 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 symbol = symbol, signal = forecast.signal,
                 probabilityUp = forecast.probabilityUp, price = ticker.markPrice,
                 sourceOpenTime = forecast.sourceOpenTime,
-                confidenceThreshold = 0.62
+                confidenceThreshold = 0.62,
+                requireAutoEnabled = true
             )
             Result.success()
         } catch (_: IllegalArgumentException) {

@@ -356,7 +356,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         feeBps: Double? = null,
         feesEnabled: Boolean? = null,
         openFeeRate: Double? = null,
-        closeFeeRate: Double? = null
+        closeFeeRate: Double? = null,
+        requireAutoEnabled: Boolean = false
     ): PaperExecution {
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
         require(confidenceThreshold in 0.5..0.99)
@@ -379,6 +380,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             ).use { cursor ->
                 if (!cursor.moveToFirst()) throw IllegalStateException("Create a virtual account first.")
                 cursor.getDouble(0) to cursor.getDouble(1)
+            }
+            if (requireAutoEnabled) {
+                val autoState = db.rawQuery(
+                    "SELECT auto_enabled,auto_symbol FROM paper_account WHERE id=1", null
+                ).use { cursor ->
+                    if (!cursor.moveToFirst()) false to null
+                    else (cursor.getInt(0) == 1) to
+                        (if (cursor.isNull(1)) null else cursor.getString(1))
+                }
+                if (!autoState.first || autoState.second != symbol) {
+                    db.setTransactionSuccessful()
+                    return PaperExecution("HOLD", false, null, "Automatic trading was disabled or its symbol changed before execution.")
+                }
             }
             val initialCash = account.first
             val cash = account.second
