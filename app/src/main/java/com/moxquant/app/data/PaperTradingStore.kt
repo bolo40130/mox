@@ -42,6 +42,7 @@ data class PaperDecision(
     val probabilityUp: Double,
     val action: String,
     val rationale: String,
+    val sourceOpenTime: Long,
     val createdAt: Long
 )
 
@@ -92,7 +93,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             probability_up REAL NOT NULL,
             action TEXT NOT NULL,
             rationale TEXT NOT NULL,
-            created_at INTEGER NOT NULL
+            source_open_time INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            UNIQUE(symbol,source_open_time)
         )""")
         db.execSQL("""CREATE TABLE paper_trades (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -177,13 +180,13 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     }
 
     fun decisions(limit: Int = 100): List<PaperDecision> = readableDatabase.rawQuery(
-        "SELECT id,symbol,signal,probability_up,action,rationale,created_at " +
+        "SELECT id,symbol,signal,probability_up,action,rationale,source_open_time,created_at " +
             "FROM paper_decisions ORDER BY created_at DESC LIMIT ?", arrayOf(limit.coerceIn(1, 1000).toString())
     ).use { cursor ->
         buildList {
             while (cursor.moveToNext()) add(PaperDecision(
                 cursor.getString(0), cursor.getString(1), cursor.getString(2),
-                cursor.getDouble(3), cursor.getString(4), cursor.getString(5), cursor.getLong(6)
+                cursor.getDouble(3), cursor.getString(4), cursor.getString(5), cursor.getLong(6), cursor.getLong(7)
             ))
         }
     }
@@ -193,6 +196,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         signal: String,
         probabilityUp: Double,
         price: Double,
+        sourceOpenTime: Long,
         confidenceThreshold: Double = 0.62,
         targetFraction: Double = 0.20,
         leverage: Double = 1.0,
@@ -225,6 +229,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             if (equity <= 0.0) throw IllegalStateException("Virtual equity is depleted; trading stopped.")
 
             val normalizedSignal = signal.uppercase()
+            val alreadyProcessed = db.rawQuery(
+                "SELECT 1 FROM paper_decisions WHERE symbol=? AND source_open_time=? LIMIT 1",
+                arrayOf(symbol, sourceOpenTime.toString())
+            ).use { it.moveToFirst() }
+            if (alreadyProcessed) {
+                db.setTransactionSuccessful()
+                return PaperExecution("HOLD", false, null, "This closed candle has already been processed.")
+            }
             val direction: Int? = when {
                 normalizedSignal in setOf("BULLISH_BIAS", "UP") && probabilityUp >= confidenceThreshold -> 1
                 normalizedSignal in setOf("BEARISH_BIAS", "DOWN") && probabilityUp <= 1.0 - confidenceThreshold -> -1
@@ -247,7 +259,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             db.insertOrThrow("paper_decisions", null, ContentValues().apply {
                 put("id", decisionId); put("symbol", symbol); put("signal", normalizedSignal)
                 put("probability_up", probabilityUp); put("action", action)
-                put("rationale", rationale); put("created_at", System.currentTimeMillis())
+                put("rationale", rationale); put("source_open_time", sourceOpenTime)
+                put("created_at", System.currentTimeMillis())
             })
 
             var orderId: Long? = null
