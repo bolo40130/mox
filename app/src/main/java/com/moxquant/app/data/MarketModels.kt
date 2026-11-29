@@ -48,3 +48,21 @@ data class OpenInterestObservation(
     val openInterest: Double,
     val openInterestValue: Double
 )
+
+data class ForecastRecord(
+    val id: String,
+    val symbol: String,
+    val interval: String,
+    val horizon: Int,
+    val sourceOpenTime: Long,
+    val sourcePrice: Double,
+    val probabilityUp: Double,
+    val expectedReturn: Double,
+    val expectedPrice: Double,
+    val lowerPrice: Double,
+    val upperPrice: Double,
+    val signal: String,
+    val actualReturn: Double?,
+    val actualDirection: Int?,
+    val evaluatedAt: Long?
+)
