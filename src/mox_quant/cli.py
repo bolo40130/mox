@@ -9,6 +9,7 @@ from rich.table import Table
 
 from mox_quant.backtest import simulate_directional_strategy
 from mox_quant.config import settings
+from mox_quant.cross_asset import merge_cross_asset_features
 from mox_quant.data_quality import inspect_candles
 from mox_quant.derivatives import merge_derivatives_features
 from mox_quant.modeling import predict_latest, train_model
@@ -28,17 +29,26 @@ def _store() -> MarketStore:
     return MarketStore(settings.db_path)
 
 
+def _enrich(frame, symbol: str, interval: str, store: MarketStore):
+    import pandas as pd
+    frame = merge_derivatives_features(
+        frame, store.load_funding(symbol), store.load_open_interest(symbol, "5m")
+    )
+    frame = merge_news_features(frame, store.load_news(), symbol)
+    companion_symbol = "ETHUSDT" if symbol == "BTCUSDT" else "BTCUSDT"
+    companion_path = _path(companion_symbol, interval)
+    if companion_path.exists():
+        companion = pd.read_parquet(companion_path)
+        frame = merge_cross_asset_features(frame, companion, companion_symbol)
+    return frame
+
+
 def _load_model_frame(symbol: str, interval: str):
     import pandas as pd
     path = _path(symbol, interval)
     if not path.exists():
         raise typer.BadParameter(f"No data at {path}; run collect first.")
-    frame = pd.read_parquet(path)
-    store = _store()
-    frame = merge_derivatives_features(
-        frame, store.load_funding(symbol), store.load_open_interest(symbol, "5m")
-    )
-    return merge_news_features(frame, store.load_news(), symbol)
+    return _enrich(pd.read_parquet(path), symbol, interval, _store())
 
 
 @app.command()
@@ -89,8 +99,8 @@ def collect_all(interval: str = "5m", days: int = 180):
 
 
 @app.command()
-def derivatives(days: int = 30, oi_period: str = "5m"):
-    """Collect funding and historical open-interest data for BTC and ETH."""
+def derivatives(days: int = 30):
+    """Collect funding and 5-minute open-interest history for BTC and ETH."""
     if days < 1:
         raise typer.BadParameter("days must be at least 1")
     client, store = BinanceFuturesClient(), _store()
@@ -98,10 +108,10 @@ def derivatives(days: int = 30, oi_period: str = "5m"):
     for symbol in ("BTCUSDT", "ETHUSDT"):
         started = datetime.now(timezone.utc).isoformat()
         funding = client.fetch_funding(symbol, start_ms)
-        oi = client.fetch_open_interest_history(symbol, oi_period, start_ms)
+        oi = client.fetch_open_interest_history(symbol, "5m", start_ms)
         funding_count = store.upsert_funding(symbol, funding)
-        oi_count = store.upsert_open_interest(symbol, oi_period, oi)
-        store.record_run(f"derivatives:{symbol}:{oi_period}", started,
+        oi_count = store.upsert_open_interest(symbol, "5m", oi)
+        store.record_run(f"derivatives:{symbol}:5m", started,
                          datetime.now(timezone.utc).isoformat(), funding_count + oi_count,
                          "success", f"funding={funding_count}; open_interest={oi_count}")
         print(f"[green]{symbol}[/green] funding={funding_count}, open_interest={oi_count}")
@@ -148,11 +158,8 @@ def forecast(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
     frame = pd.concat([pd.read_parquet(path), latest]).drop_duplicates("open_time").sort_values("open_time")
     store = _store()
     store.upsert_candles(symbol, interval, latest)
-    frame = merge_derivatives_features(
-        frame, store.load_funding(symbol), store.load_open_interest(symbol, "5m")
-    )
-    frame = merge_news_features(frame, store.load_news(), symbol)
-    print(predict_latest(frame, symbol, interval, horizon, settings.model_dir))
+    print(predict_latest(_enrich(frame, symbol, interval, store), symbol, interval,
+                         horizon, settings.model_dir))
 
 
 @app.command()
@@ -176,12 +183,9 @@ def backtest(
     else:
         predictions["funding_cost"] = 0.0
     result = simulate_directional_strategy(
-        predictions[["close"]],
-        predictions["probability_up"],
-        entry_threshold=entry_threshold,
-        fee_bps=settings.taker_fee_bps,
-        slippage_bps=settings.slippage_bps,
-        funding_rate=predictions["funding_cost"],
+        predictions[["close"]], predictions["probability_up"],
+        entry_threshold=entry_threshold, fee_bps=settings.taker_fee_bps,
+        slippage_bps=settings.slippage_bps, funding_rate=predictions["funding_cost"],
         interval=interval,
     )
     equity = result.pop("equity_curve")
