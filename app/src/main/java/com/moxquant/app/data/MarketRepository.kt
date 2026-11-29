@@ -8,7 +8,7 @@ class MarketRepository(
         local.loadTicker(symbol) to local.loadCandles(symbol, interval)
 
     suspend fun syncHistory(symbol: String, interval: String, days: Int): List<Candle> {
-        val history = validateCandles(api.fetchHistoricalCandles(symbol, interval, days))
+        val history = validateCandles(api.fetchHistoricalCandles(symbol, interval, days), interval)
         require(history.isNotEmpty()) { "The exchange returned no valid closed candles" }
         local.saveCandles(symbol, interval, history)
         return history
@@ -24,24 +24,38 @@ class MarketRepository(
 
     suspend fun refresh(symbol: String, interval: String): Pair<MarketTicker, List<Candle>> {
         val ticker = api.fetchTicker(symbol)
-        val candles = validateCandles(api.fetchCandles(symbol, interval))
+        val candles = validateCandles(api.fetchCandles(symbol, interval), interval)
         require(candles.isNotEmpty()) { "The exchange returned no valid closed candles" }
         local.saveTicker(ticker)
         local.saveCandles(symbol, interval, candles)
         return ticker to candles
     }
 
-    private fun validateCandles(rows: List<Candle>): List<Candle> = rows.asSequence()
-        .filter { candle ->
-            candle.open.isFinite() && candle.high.isFinite() && candle.low.isFinite() &&
-                candle.close.isFinite() && candle.open > 0.0 && candle.high > 0.0 &&
-                candle.low > 0.0 && candle.close > 0.0 &&
-                candle.volume.isFinite() && candle.volume >= 0.0 &&
-                candle.closeTime >= candle.openTime &&
-                candle.high >= maxOf(candle.open, candle.close, candle.low) &&
-                candle.low <= minOf(candle.open, candle.close, candle.high)
-        }
+    private fun validateCandles(rows: List<Candle>, interval: String): List<Candle> = rows.asSequence()
+        .filter { isValidCandle(it, interval) }
         .distinctBy { it.openTime }
         .sortedBy { it.openTime }
         .toList()
+
+    companion object {
+        fun isValidCandle(candle: Candle, interval: String): Boolean {
+            val intervalMillis = when (interval) {
+                "5m" -> 300_000L
+                "15m" -> 900_000L
+                "1h" -> 3_600_000L
+                "4h" -> 14_400_000L
+                "1d" -> 86_400_000L
+                else -> return false
+            }
+            return candle.openTime >= 0L && candle.closeTime >= candle.openTime &&
+                candle.openTime % intervalMillis == 0L &&
+                candle.closeTime - candle.openTime == intervalMillis - 1L &&
+                candle.open.isFinite() && candle.high.isFinite() && candle.low.isFinite() &&
+                candle.close.isFinite() && candle.volume.isFinite() &&
+                candle.open > 0.0 && candle.high > 0.0 && candle.low > 0.0 &&
+                candle.close > 0.0 && candle.volume >= 0.0 &&
+                candle.high >= maxOf(candle.open, candle.close, candle.low) &&
+                candle.low <= minOf(candle.open, candle.close, candle.high)
+        }
+    }
 }
