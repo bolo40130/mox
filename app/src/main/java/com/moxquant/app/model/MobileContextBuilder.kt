@@ -4,7 +4,6 @@ import com.moxquant.app.data.Candle
 import com.moxquant.app.data.FundingObservation
 import com.moxquant.app.data.NewsHeadline
 import com.moxquant.app.data.OpenInterestObservation
-import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sqrt
