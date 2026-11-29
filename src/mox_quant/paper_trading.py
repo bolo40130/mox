@@ -429,7 +429,7 @@ def apply_model_forecast(
     if equity <= 0:
         raise ValueError("Paper account equity is depleted; automatic trading is disabled.")
 
-    direction = 0
+    direction = None
     if signal in ("UP", "BULLISH_BIAS") and probability_up >= confidence_threshold:
         direction = 1
     elif signal in ("DOWN", "BEARISH_BIAS") and probability_up <= 1.0 - confidence_threshold:
@@ -437,7 +437,10 @@ def apply_model_forecast(
     elif signal in ("NO_EDGE", "HOLD"):
         direction = 0
 
-    if market == "equity":
+    if direction is None:
+        # A weak directional forecast is not an instruction to liquidate a valid position.
+        target_quantity = current
+    elif market == "equity":
         target_quantity = equity * target_equity_fraction / price if direction > 0 else 0.0
     else:
         target_quantity = direction * equity * target_equity_fraction / price
