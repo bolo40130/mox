@@ -9,6 +9,8 @@ from typing import Iterator
 import numpy as np
 import pandas as pd
 
+from mox_quant.providers.binance import INTERVAL_MS
+
 
 @contextmanager
 def _connect(path: Path) -> Iterator[sqlite3.Connection]:
@@ -57,6 +59,12 @@ def initialize_forecast_history(path: Path) -> None:
 def record_forecast(path: Path, forecast: dict) -> int:
     initialize_forecast_history(path)
     created = datetime.now(timezone.utc).isoformat()
+    source_open_time = forecast.get("source_open_time")
+    if not source_open_time:
+        duration_ms = INTERVAL_MS[forecast["interval"]]
+        source_open_time = (
+            pd.Timestamp(forecast["as_of"]) - pd.Timedelta(milliseconds=duration_ms - 1)
+        ).isoformat()
     with _connect(path) as db:
         cursor = db.execute(
             """INSERT INTO forecast_history(
@@ -65,7 +73,7 @@ def record_forecast(path: Path, forecast: dict) -> int:
             ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 forecast["symbol"], forecast["interval"], int(forecast["horizon_bars"]),
-                forecast["source_open_time"], forecast["as_of"], float(forecast["last_close"]),
+                source_open_time, forecast["as_of"], float(forecast["last_close"]),
                 float(forecast["probability_up"]), float(forecast["expected_return"]),
                 float(forecast["expected_price"]), forecast["signal"], created,
             ),
