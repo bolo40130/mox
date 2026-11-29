@@ -15,6 +15,7 @@ from mox_quant.features import add_direction_target, build_features
 EXCLUDED = {
     "open_time", "close_time", "ignore", "future_return", "target", "open", "high",
     "low", "close", "volume", "quote_volume", "trades", "taker_buy_base", "taker_buy_quote",
+    "funding_mark_price", "sumOpenInterest", "sumOpenInterestValue",
 }
 
 
@@ -42,7 +43,6 @@ def train_model(
         raise ValueError(f"Only {len(data)} usable rows; collect more history (minimum 500).")
 
     split = int(len(data) * train_fraction)
-    # Purge the final training labels whose forward-return window overlaps the test period.
     train_end = split - horizon_bars
     train, test = data.iloc[:train_end], data.iloc[split:]
     if len(train) < 250 or len(test) < 100:
@@ -67,6 +67,8 @@ def train_model(
     probabilities = np.mean([m.predict_proba(test[columns])[:, 1] for m in models], axis=0)
     y = test.target.astype(int).to_numpy()
     predictions = (probabilities >= 0.5).astype(int)
+    edge_mask = (probabilities >= 0.60) | (probabilities <= 0.40)
+    up_mask, down_mask = probabilities >= 0.60, probabilities <= 0.40
     auc = float(roc_auc_score(y, probabilities)) if len(np.unique(y)) == 2 else None
     majority = int(train.target.mean() >= 0.5)
     metrics = {
@@ -80,11 +82,17 @@ def train_model(
         "auc": auc,
         "majority_baseline_accuracy": float(accuracy_score(y, np.full(len(y), majority))),
         "test_up_rate": float(y.mean()),
+        "edge_samples": int(edge_mask.sum()),
+        "edge_coverage": float(edge_mask.mean()),
+        "edge_accuracy": float((predictions[edge_mask] == y[edge_mask]).mean()) if edge_mask.any() else None,
+        "up_precision": float((y[up_mask] == 1).mean()) if up_mask.any() else None,
+        "down_precision": float((y[down_mask] == 0).mean()) if down_mask.any() else None,
         "test_start": test.open_time.iloc[0].isoformat(),
         "test_end": test.open_time.iloc[-1].isoformat(),
         "probability_mean": float(probabilities.mean()),
         "probability_std": float(probabilities.std()),
         "validation_method": "chronological_holdout_with_horizon_purge",
+        "probabilities_calibrated": False,
     }
     artifact = {
         "schema_version": 2,
@@ -138,5 +146,6 @@ def predict_latest(
         "probability_down": 1 - p_up,
         "signal": "UP" if p_up >= 0.60 else ("DOWN" if p_up <= 0.40 else "NO_EDGE"),
         "evaluation": artifact["metrics"],
+        "probabilities_calibrated": False,
         "warning": "Research estimate only; not a calibrated guarantee or trade instruction.",
     }
