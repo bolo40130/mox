@@ -84,6 +84,8 @@ private fun MoxApp() {
     var state by remember { mutableStateOf(MarketScreenState()) }
     var historySyncMessage by remember { mutableStateOf<String?>(null) }
     var derivativesSyncMessage by remember { mutableStateOf<String?>(null) }
+    var isHistorySyncing by remember { mutableStateOf(false) }
+    var isDerivativesSyncing by remember { mutableStateOf(false) }
     var newsItems by remember { mutableStateOf(emptyList<NewsHeadline>()) }
     var newsLoading by remember { mutableStateOf(false) }
     var newsMessage by remember { mutableStateOf<String?>(null) }
@@ -314,23 +316,34 @@ private fun MoxApp() {
                     modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
                     syncMessage = historySyncMessage,
                     derivativesMessage = derivativesSyncMessage,
+                    isDerivativesSyncing = isDerivativesSyncing,
+                    isHistorySyncing = isHistorySyncing,
                     onSyncDerivatives = {
-                        derivativesSyncMessage = "Downloading recent funding and open-interest history..."
-                        scope.launch {
+                        if (!isDerivativesSyncing) scope.launch {
+                            isDerivativesSyncing = true
+                            derivativesSyncMessage = "Downloading recent funding and open-interest history..."
                             try {
                                 val counts = repository.syncDerivatives(symbol, 30)
                                 derivativesSyncMessage = "Saved funding observations: " + counts.first + " · open-interest observations: " + counts.second
                             } catch (e: Exception) {
                                 derivativesSyncMessage = "Derivatives sync failed: " + (e.message ?: "network error")
+                            } finally {
+                                isDerivativesSyncing = false
                             }
                         }
                     },
                     onSyncHistory = {
-                        historySyncMessage = "Downloading 180 days of " + symbol + " " + interval + " history..."
-                        scope.launch {
-                            runCatching { repository.syncHistory(symbol, interval, 180) }
-                                .onSuccess { historySyncMessage = "Stored " + it.size + " historical candles on this device." }
-                                .onFailure { historySyncMessage = "History sync failed: " + (it.message ?: "network error") }
+                        if (!isHistorySyncing) scope.launch {
+                            isHistorySyncing = true
+                            historySyncMessage = "Downloading 180 days of " + symbol + " " + interval + " history..."
+                            try {
+                                val result = repository.syncHistory(symbol, interval, 180)
+                                historySyncMessage = "Stored " + result.size + " historical candles on this device."
+                            } catch (e: Exception) {
+                                historySyncMessage = "History sync failed: " + (e.message ?: "network error")
+                            } finally {
+                                isHistorySyncing = false
+                            }
                         }
                     }
                 )
@@ -797,6 +810,8 @@ private fun SettingsPage(
     interval: String,
     syncMessage: String?,
     derivativesMessage: String?,
+    isDerivativesSyncing: Boolean,
+    isHistorySyncing: Boolean,
     onSyncDerivatives: () -> Unit,
     onSyncHistory: () -> Unit
 ) {
@@ -818,9 +833,10 @@ private fun SettingsPage(
         Text("Download 180 days of " + symbol + " · " + interval + " candles for local analysis and future model training.",
             color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(8.dp))
-        Button(onClick = onSyncHistory, modifier = Modifier.fillMaxWidth(),
+        Button(onClick = onSyncHistory, enabled = !isHistorySyncing, modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
-            Text("SYNC 180 DAYS HISTORY", fontWeight = FontWeight.Bold)
+            if (isHistorySyncing) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
+            else Text("SYNC 180 DAYS HISTORY", fontWeight = FontWeight.Bold)
         }
         if (syncMessage != null) {
             Spacer(Modifier.height(8.dp))
@@ -832,9 +848,10 @@ private fun SettingsPage(
         Text("Download up to 30 days of historical funding and 5-minute open-interest observations. Binance retention limits apply to open interest.",
             color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = onSyncDerivatives, modifier = Modifier.fillMaxWidth(),
+        OutlinedButton(onClick = onSyncDerivatives, enabled = !isDerivativesSyncing, modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
-            Text("SYNC FUNDING + OPEN INTEREST", fontWeight = FontWeight.Bold)
+            if (isDerivativesSyncing) CircularProgressIndicator(Modifier.size(15.dp), color = Gold, strokeWidth = 2.dp)
+            else Text("SYNC FUNDING + OPEN INTEREST", fontWeight = FontWeight.Bold)
         }
         if (derivativesMessage != null) {
             Spacer(Modifier.height(8.dp))
