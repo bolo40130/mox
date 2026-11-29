@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.*
@@ -33,6 +34,8 @@ import androidx.work.*
 import com.moxquant.app.data.*
 import com.moxquant.app.worker.MarketSyncWorker
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -66,15 +69,18 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MoxApp() {
     val context = LocalContext.current
-    val repository = remember {
-        MarketRepository(MarketApi(), LocalMarketStore(context.applicationContext))
-    }
+    val localStore = remember { LocalMarketStore(context.applicationContext) }
+    val repository = remember { MarketRepository(MarketApi(), localStore) }
+    val newsApi = remember { NewsApi() }
     val scope = rememberCoroutineScope()
     var symbol by remember { mutableStateOf("BTCUSDT") }
     var interval by remember { mutableStateOf("1h") }
     var page by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf(MarketScreenState()) }
     var historySyncMessage by remember { mutableStateOf<String?>(null) }
+    var newsItems by remember { mutableStateOf(emptyList<NewsHeadline>()) }
+    var newsLoading by remember { mutableStateOf(false) }
+    var newsMessage by remember { mutableStateOf<String?>(null) }
 
     suspend fun refreshMarket() {
         state = state.copy(isLoading = state.candles.isEmpty(), isRefreshing = true, error = null)
@@ -98,6 +104,9 @@ private fun MoxApp() {
     LaunchedEffect(symbol, interval) {
         state = MarketScreenState(symbol = symbol, interval = interval, isLoading = true)
         refreshMarket()
+    }
+    LaunchedEffect(page) {
+        if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
     }
 
     val streamClient = remember { MarketStreamClient() }
@@ -160,10 +169,12 @@ private fun MoxApp() {
                     NavigationBarItem(selected = page == 0, onClick = { page = 0 },
                         icon = { Icon(Icons.Default.ShowChart, null) }, label = { Text("行情") })
                     NavigationBarItem(selected = page == 1, onClick = { page = 1 },
-                        icon = { Icon(Icons.Default.Insights, null) }, label = { Text("预测") })
+                        icon = { Icon(Icons.Default.RssFeed, null) }, label = { Text("新闻") })
                     NavigationBarItem(selected = page == 2, onClick = { page = 2 },
-                        icon = { Icon(Icons.Default.History, null) }, label = { Text("记录") })
+                        icon = { Icon(Icons.Default.Insights, null) }, label = { Text("预测") })
                     NavigationBarItem(selected = page == 3, onClick = { page = 3 },
+                        icon = { Icon(Icons.Default.History, null) }, label = { Text("记录") })
+                    NavigationBarItem(selected = page == 4, onClick = { page = 4 },
                         icon = { Icon(Icons.Default.Settings, null) }, label = { Text("设置") })
                 }
             }
@@ -171,8 +182,26 @@ private fun MoxApp() {
             when (page) {
                 0 -> MarketPage(state, symbol, interval, { symbol = it }, { interval = it },
                     { scope.launch { refreshMarket() } }, Modifier.padding(padding))
-                1 -> ForecastPage(Modifier.padding(padding))
-                2 -> HistoryPage(Modifier.padding(padding))
+                1 -> NewsPage(
+                    items = newsItems, isLoading = newsLoading, message = newsMessage,
+                    onRefresh = {
+                        scope.launch {
+                            newsLoading = true
+                            newsMessage = null
+                            runCatching {
+                                val fetched = withContext(Dispatchers.IO) { newsApi.fetchLatest() }
+                                localStore.saveNews(fetched)
+                                localStore.loadNews()
+                            }.onSuccess {
+                                newsItems = it
+                                newsMessage = "Updated " + it.size + " stored headlines"
+                            }.onFailure { newsMessage = "News refresh failed: " + (it.message ?: "network error") }
+                            newsLoading = false
+                        }
+                    }, modifier = Modifier.padding(padding)
+                )
+                2 -> ForecastPage(Modifier.padding(padding))
+                3 -> HistoryPage(Modifier.padding(padding))
                 else -> SettingsPage(
                     modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
                     syncMessage = historySyncMessage,
@@ -335,6 +364,92 @@ private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
             val volumeHeight = (candle.volume / maxVolume * (size.height - volumeTop)).toFloat()
             drawRect(color.copy(alpha = .45f), Offset(x - bodyWidth / 2f, size.height - volumeHeight),
                 androidx.compose.ui.geometry.Size(bodyWidth, volumeHeight))
+        }
+    }
+}
+
+
+@Composable
+private fun NewsPage(
+    items: List<NewsHeadline>,
+    isLoading: Boolean,
+    message: String?,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    var filter by remember { mutableStateOf("ALL") }
+    val visible = items.filter {
+        filter == "ALL" || it.assets.split(",").contains(filter)
+    }
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("NEWS & SENTIMENT", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text("Crypto headlines", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+            Button(onClick = onRefresh, enabled = !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
+                if (isLoading) CircularProgressIndicator(Modifier.size(14.dp), color = Bg, strokeWidth = 2.dp)
+                else Icon(Icons.Default.Refresh, null, Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("更新", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Public RSS feeds · Headlines are scored with transparent keyword rules, not an AI financial analyst.",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            listOf("ALL", "BTC", "ETH").forEach { option ->
+                Surface(onClick = { filter = option }, color = if (filter == option) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(option, Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        color = if (filter == option) Bg else TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        if (message != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(message, color = TextMuted, fontSize = 10.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        if (visible.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Text("No headlines stored yet. Tap update to fetch public RSS news.",
+                    Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp)
+            }
+        } else {
+            visible.forEach { item ->
+                val sentimentColor = when {
+                    item.sentimentScore > 0 -> Up
+                    item.sentimentScore < 0 -> Down
+                    else -> TextMuted
+                }
+                Card(
+                    onClick = { if (item.url.startsWith("https://")) runCatching { uriHandler.openUri(item.url) } },
+                    colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(9.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.assets.ifBlank { "MARKET" }, color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text(if (item.sentimentScore > 0) "POSITIVE" else if (item.sentimentScore < 0) "NEGATIVE" else "NEUTRAL",
+                                color = sentimentColor, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(item.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(java.util.Date(item.publishedAt)) +
+                                " · " + item.sourceFeed.substringAfter("://").substringBefore("/"),
+                            color = TextMuted, fontSize = 9.sp
+                        )
+                    }
+                }
+            }
         }
     }
 }
