@@ -36,3 +36,15 @@ data class MarketScreenState(
     val lastUpdated: Long? = null,
     val error: String? = null
 )
+
+data class FundingObservation(
+    val fundingTime: Long,
+    val fundingRate: Double,
+    val markPrice: Double
+)
+
+data class OpenInterestObservation(
+    val timestamp: Long,
+    val openInterest: Double,
+    val openInterestValue: Double
+)
