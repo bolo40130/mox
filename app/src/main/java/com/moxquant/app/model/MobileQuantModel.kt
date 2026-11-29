@@ -13,6 +13,14 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
+data class TechnicalSnapshot(
+    val rsi14: Double,
+    val macdHistogram: Double,
+    val bollingerPosition: Double,
+    val atrPercent: Double,
+    val volumeZScore: Double
+)
+
 data class MobileTrainingResult(
     val samples: Int,
     val holdoutAccuracy: Double,
@@ -86,6 +94,20 @@ object MobileQuantModel {
         "cross_asset_return_1", "cross_asset_return_12", "cross_asset_volatility_20",
         "cross_asset_ema20_distance", "cross_asset_correlation_20"
     )
+
+    fun technicalSnapshot(candles: List<Candle>): TechnicalSnapshot? {
+        if (candles.size < 51) return null
+        val ordered = candles.sortedBy { it.openTime }
+        val emptyContext = MobileContextBuilder.build(ordered, "BTC", emptyList(), emptyList(), emptyList())
+        val features = featureAt(ordered, ordered.lastIndex, prepare(ordered, emptyContext)) ?: return null
+        return TechnicalSnapshot(
+            rsi14 = features[8] * 100.0,
+            macdHistogram = features[9],
+            bollingerPosition = features[10],
+            atrPercent = features[11] * 100.0,
+            volumeZScore = features[12]
+        )
+    }
 
     fun train(
         candles: List<Candle>,
