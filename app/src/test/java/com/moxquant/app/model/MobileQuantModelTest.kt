@@ -30,9 +30,12 @@ class MobileQuantModelTest {
         }
         val directory = Files.createTempDirectory("mox-mobile-model").toFile()
         val modelFile = File(directory, "BTCUSDT_5m_4.json")
+        val otherCandles = candles.map { it.copy(
+            open = it.open * .5, high = it.high * .5, low = it.low * .5, close = it.close * .5
+        ) }
 
-        val result = MobileQuantModel.train(candles, 4, modelFile)
-        val forecast = MobileQuantModel.predict(candles, 4, modelFile)
+        val result = MobileQuantModel.train(candles, 4, modelFile, otherAssetCandles = otherCandles)
+        val forecast = MobileQuantModel.predict(candles, 4, modelFile, otherAssetCandles = otherCandles)
 
         assertTrue(modelFile.isFile)
         assertTrue(result.samples > 1_000)
@@ -45,7 +48,7 @@ class MobileQuantModelTest {
         assertTrue(prediction.upperPrice.isFinite())
         assertTrue(prediction.signal in setOf("NO_EDGE", "BULLISH_BIAS", "BEARISH_BIAS"))
 
-        val backtest = requireNotNull(MobileQuantModel.backtest(candles, 4, modelFile))
+        val backtest = requireNotNull(MobileQuantModel.backtest(candles, 4, modelFile, otherAssetCandles = otherCandles))
         assertTrue(backtest.trades >= 0)
         assertTrue(backtest.totalReturn.isFinite())
         assertTrue(backtest.maxDrawdown in 0.0..1.0)
