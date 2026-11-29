@@ -1,0 +1,84 @@
+package com.moxquant.app.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class MarketApi {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private fun get(path: String): String {
+        val request = Request.Builder()
+            .url("https://fapi.binance.com$path")
+            .header("Accept", "application/json")
+            .header("User-Agent", "MOX-Quant-Android/0.1")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Binance HTTP ${response.code}")
+            }
+            return response.body?.string()
+                ?: throw IllegalStateException("Empty response from market data provider")
+        }
+    }
+
+    suspend fun fetchTicker(symbol: String): MarketTicker = withContext(Dispatchers.IO) {
+        val ticker = JSONObject(get("/fapi/v1/ticker/24hr?symbol=$symbol"))
+        val mark = JSONObject(get("/fapi/v1/premiumIndex?symbol=$symbol"))
+        val interest = JSONObject(get("/fapi/v1/openInterest?symbol=$symbol"))
+        val book = JSONObject(get("/fapi/v1/depth?symbol=$symbol&limit=5"))
+        val bids = book.optJSONArray("bids") ?: JSONArray()
+        val asks = book.optJSONArray("asks") ?: JSONArray()
+        val spread = if (bids.length() > 0 && asks.length() > 0) {
+            val bid = bids.getJSONArray(0).getString(0).toDouble()
+            val ask = asks.getJSONArray(0).getString(0).toDouble()
+            ((ask - bid) / ((ask + bid) / 2.0)) * 10_000.0
+        } else null
+
+        MarketTicker(
+            symbol = symbol,
+            lastPrice = ticker.optString("lastPrice").toDoubleOrNull() ?: 0.0,
+            priceChangePercent = ticker.optString("priceChangePercent").toDoubleOrNull() ?: 0.0,
+            highPrice = ticker.optString("highPrice").toDoubleOrNull() ?: 0.0,
+            lowPrice = ticker.optString("lowPrice").toDoubleOrNull() ?: 0.0,
+            quoteVolume = ticker.optString("quoteVolume").toDoubleOrNull() ?: 0.0,
+            markPrice = mark.optString("markPrice").toDoubleOrNull() ?: 0.0,
+            indexPrice = mark.optString("indexPrice").toDoubleOrNull() ?: 0.0,
+            fundingRate = mark.optString("lastFundingRate").toDoubleOrNull() ?: 0.0,
+            openInterest = interest.optString("openInterest").toDoubleOrNull() ?: 0.0,
+            spreadBps = spread,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun fetchCandles(symbol: String, interval: String, limit: Int = 240): List<Candle> =
+        withContext(Dispatchers.IO) {
+            val array = JSONArray(get("/fapi/v1/klines?symbol=$symbol&interval=$interval&limit=$limit"))
+            buildList(array.length()) {
+                for (i in 0 until array.length()) {
+                    val row = array.getJSONArray(i)
+                    add(
+                        Candle(
+                            openTime = row.getLong(0),
+                            open = row.getString(1).toDouble(),
+                            high = row.getString(2).toDouble(),
+                            low = row.getString(3).toDouble(),
+                            close = row.getString(4).toDouble(),
+                            volume = row.getString(5).toDouble(),
+                            closeTime = row.getLong(6)
+                        )
+                    )
+                }
+            }.filter { it.closeTime < System.currentTimeMillis() }
+        }
+}
