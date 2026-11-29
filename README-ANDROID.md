@@ -46,7 +46,7 @@ The first sync needs an internet connection. Once downloaded, candle history, he
 
 ## Model limitations
 
-The on-device model is a deliberately small first mobile baseline, not a direct port of the Python HistGradientBoosting / RandomForest ensemble. It uses causal technical features plus as-of funding, open-interest and timestamp-safe RSS context, with a chronological holdout. Direction probabilities are calibrated on a separate chronological slice and evaluated on a later holdout; accuracy, Brier score and majority baseline are displayed. Calibration is not a guarantee. The empirical residual band is descriptive, not a guaranteed prediction interval. Derivatives/news features and a full walk-forward mobile validation suite remain future improvements.
+The on-device model is a deliberately small first mobile baseline, not a direct port of the Python HistGradientBoosting / RandomForest ensemble. It uses causal technical features plus as-of funding, open-interest and timestamp-safe RSS context, with a chronological holdout. Direction probabilities are calibrated on a separate chronological slice; a further validation slice gates whether the model may emit a directional bias; final accuracy, Brier score and return MAE are measured on a later untouched holdout. Calibration is not a guarantee. The empirical residual band is descriptive, not a guaranteed prediction interval. Derivatives/news features and a full walk-forward mobile validation suite remain future improvements.
 
 The Python research pipeline remains in the repository as a separate reference and research environment. The Android app must not claim parity with that pipeline until the corresponding mobile feature, validation and evaluation logic is implemented.
 
