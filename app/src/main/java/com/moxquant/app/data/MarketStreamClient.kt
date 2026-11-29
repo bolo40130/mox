@@ -16,7 +16,9 @@ data class MarketStreamUpdate(
     val priceChangePercent: Double? = null,
     val markPrice: Double? = null,
     val indexPrice: Double? = null,
-    val fundingRate: Double? = null
+    val fundingRate: Double? = null,
+    val candle: Candle? = null,
+    val candleClosed: Boolean = false
 )
 
 class MarketStreamClient {
@@ -33,7 +35,7 @@ class MarketStreamClient {
 
     private val reconnect = Runnable { openSocket() }
 
-    fun connect(symbol: String, onUpdate: (MarketStreamUpdate) -> Unit) {
+    fun connect(symbol: String, interval: String, onUpdate: (MarketStreamUpdate) -> Unit) {
         close()
         currentSymbol = symbol.lowercase(Locale.US)
         callback = onUpdate
@@ -44,7 +46,7 @@ class MarketStreamClient {
 
     private fun openSocket() {
         if (!active || currentSymbol.isBlank()) return
-        val streams = currentSymbol + "@ticker/" + currentSymbol + "@markPrice@1s"
+        val streams = currentSymbol + "@ticker/" + currentSymbol + "@markPrice@1s/" + currentSymbol + "@kline_" + interval
         val request = Request.Builder()
             .url("wss://fstream.binance.com/stream?streams=" + streams)
             .build()
@@ -67,6 +69,20 @@ class MarketStreamClient {
                             indexPrice = data.optString("i").toDoubleOrNull(),
                             fundingRate = data.optString("r").toDoubleOrNull()
                         )
+                        "kline" -> data.optJSONObject("k")?.let { kline ->
+                            MarketStreamUpdate(
+                                candle = Candle(
+                                    kline.optLong("t"),
+                                    kline.optString("o").toDoubleOrNull() ?: 0.0,
+                                    kline.optString("h").toDoubleOrNull() ?: 0.0,
+                                    kline.optString("l").toDoubleOrNull() ?: 0.0,
+                                    kline.optString("c").toDoubleOrNull() ?: 0.0,
+                                    kline.optString("v").toDoubleOrNull() ?: 0.0,
+                                    kline.optLong("T")
+                                ),
+                                candleClosed = kline.optBoolean("x")
+                            )
+                        }
                         else -> null
                     }
                 }.getOrNull()?.let { update ->
