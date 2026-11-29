@@ -651,13 +651,15 @@ private fun PaperTradingPage(
             Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Text("模拟交易风险参数", color = TextMain, fontWeight = FontWeight.SemiBold)
-                    Text("目标仓位：${String.format(Locale.US, "%.0f", draftSettings.positionFraction * 100)}% 权益",
+                    Text("初始保证金预算：${String.format(Locale.US, "%.0f", draftSettings.positionFraction * 100)}% 权益",
                         color = TextMuted, fontSize = 10.sp)
                     Slider(
                         value = draftSettings.positionFraction.toFloat(),
                         onValueChange = { draftSettings = draftSettings.copy(positionFraction = it.toDouble()) },
                         valueRange = 0.01f..1.0f, steps = 98
                     )
+                    Text("名义仓位 = 保证金预算 × 杠杆；例如 20% 保证金预算配 200x，理论名义敞口可达权益的 40 倍。",
+                        color = TextMuted, fontSize = 9.sp)
                     Text("杠杆：${String.format(Locale.US, "%.0f", draftSettings.leverage)}x（上限 200x）",
                         color = TextMuted, fontSize = 10.sp)
                     Slider(
@@ -728,7 +730,7 @@ private fun PaperTradingPage(
                         }
                     }
                     if (message != null) Text(message, color = TextMuted, fontSize = 10.sp)
-                    Text("NO EDGE 会尝试平仓；低置信度方向信号保持现有仓位。仓位比例、杠杆和开平仓手续费使用上方保存的参数。", color = TextMuted, fontSize = 9.sp)
+                    Text("NO EDGE 会尝试平仓；低置信度方向信号保持现有仓位。保证金预算、杠杆和开平仓手续费使用上方保存的参数。", color = TextMuted, fontSize = 9.sp)
                 }
             }
 
