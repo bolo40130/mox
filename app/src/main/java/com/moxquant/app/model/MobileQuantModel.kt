@@ -770,7 +770,7 @@ object MobileQuantModel {
             json.getBoolean("validationEdgeApproved"), json.getBoolean("edgeApproved")
         ).also { model ->
             val arrays = listOf(model.means, model.scales, model.directionWeights, model.returnWeights)
-            require(arrays.all { it.size == featureNames.size && it.all(Double::isFinite) }) {
+            require(arrays.all { it.size == featureNames.size && it.all { value -> value.isFinite() } }) {
                 "Local model feature arrays are invalid"
             }
             require(model.scales.all { it > 0.0 }) { "Local model scales must be positive" }
@@ -780,7 +780,7 @@ object MobileQuantModel {
                 model.accuracy, model.baseline, model.brier, model.validationAccuracy,
                 model.validationBaseline, model.validationBrier, model.returnMae
             )
-            require(scalars.all(Double::isFinite)) { "Local model contains non-finite values" }
+            require(scalars.all { value -> value.isFinite() }) { "Local model contains non-finite values" }
             require(model.returnScale > 0.0 && model.residualLow <= model.residualHigh) {
                 "Local model regression calibration is invalid"
             }
