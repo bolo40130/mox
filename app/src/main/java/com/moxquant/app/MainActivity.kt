@@ -71,6 +71,11 @@ class MainActivity : ComponentActivity() {
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "mox-public-market-sync", ExistingPeriodicWorkPolicy.KEEP, request
         )
+        val newsRequest = PeriodicWorkRequestBuilder<NewsSyncWorker>(6, TimeUnit.HOURS)
+            .setConstraints(constraints).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "mox-public-news-sync", ExistingPeriodicWorkPolicy.KEEP, newsRequest
+        )
         setContent { MoxApp() }
     }
 }
