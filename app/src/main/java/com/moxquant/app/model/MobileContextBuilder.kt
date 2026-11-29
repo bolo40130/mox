@@ -53,6 +53,7 @@ object MobileContextBuilder {
         val otherClose = DoubleArray(other.size) { other[it].close }
         val otherEma20 = ema(otherClose, 20)
         val otherIntervalMillis = inferIntervalMillis(other)
+        val targetIntervalMillis = inferIntervalMillis(candles)
         val alignedOther = IntArray(n) { -1 }
         var otherIndex = -1
 
@@ -76,13 +77,22 @@ object MobileContextBuilder {
             val alignedIndex = if (otherIndex >= 0 && otherIntervalMillis != null &&
                 time - other[otherIndex].closeTime <= otherIntervalMillis * 2) otherIndex else -1
             alignedOther[index] = alignedIndex
-            if (alignedIndex >= 1) {
+            fun otherWindowIsContiguous(endIndex: Int, bars: Int): Boolean {
+                if (otherIntervalMillis == null) return false
+                val startIndex = endIndex - bars + 1
+                if (startIndex < 0) return false
+                for (j in startIndex + 1..endIndex) {
+                    if (other[j].openTime - other[j - 1].openTime != otherIntervalMillis) return false
+                }
+                return true
+            }
+            if (alignedIndex >= 1 && otherWindowIsContiguous(alignedIndex, 2)) {
                 crossReturn1[index] = otherClose[alignedIndex] / otherClose[alignedIndex - 1] - 1.0
             }
-            if (alignedIndex >= 12) {
+            if (alignedIndex >= 12 && otherWindowIsContiguous(alignedIndex, 13)) {
                 crossReturn12[index] = otherClose[alignedIndex] / otherClose[alignedIndex - 12] - 1.0
             }
-            if (alignedIndex >= 20) {
+            if (alignedIndex >= 20 && otherWindowIsContiguous(alignedIndex, 21)) {
                 crossEma20Distance[index] = otherClose[alignedIndex] / otherEma20[alignedIndex] - 1.0
                 var returnSum = 0.0
                 for (j in alignedIndex - 19..alignedIndex) returnSum += otherClose[j] / otherClose[j - 1] - 1.0
@@ -94,7 +104,12 @@ object MobileContextBuilder {
                 }
                 crossVolatility20[index] = sqrt(returnVariance / 20.0)
             }
-            if (index >= 19 && (index - 19..index).all { alignedOther[it] > 0 }) {
+            if (index >= 19 && (index - 19..index).all { alignedOther[it] > 0 } &&
+                (index - 19 until index).all { alignedOther[it + 1] == alignedOther[it] + 1 } &&
+                (index - 19 until index).all {
+                    targetIntervalMillis != null &&
+                        candles[it + 1].openTime - candles[it].openTime == targetIntervalMillis
+                }) {
                 var targetSum = 0.0
                 var otherSum = 0.0
                 for (offset in 0 until 20) {
