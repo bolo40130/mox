@@ -850,7 +850,7 @@ private fun HistoryPage(
                 MetricCard("PROFIT FACTOR", String.format(Locale.US, "%.2f", backtest.profitFactor), Modifier.weight(1f))
                 MetricCard("TRADE SHARPE", String.format(Locale.US, "%.2f", backtest.sharpe), Modifier.weight(1f))
             }
-            Text(if (backtest.edgeApproved) "Model passed its majority-baseline gate." else "Model did not beat the majority baseline; no directional positions were simulated.",
+            Text(if (backtest.edgeApproved) "Model passed its majority-baseline gate." else "Model did not pass the independent validation gate; no directional positions were simulated.",
                 color = if (backtest.edgeApproved) Up else Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
         }
         Spacer(Modifier.height(14.dp))
