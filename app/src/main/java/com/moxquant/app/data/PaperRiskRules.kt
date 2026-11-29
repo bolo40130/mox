@@ -139,16 +139,20 @@ object PaperRiskRules {
         entryPrice: Double,
         markPrice: Double,
         leverage: Double,
-        maintenanceMarginRate: Double
+        maintenanceMarginRate: Double,
+        isolatedMargin: Double? = null,
+        accumulatedFunding: Double = 0.0
     ): Boolean {
         require(quantity.isFinite() && quantity != 0.0)
         require(entryPrice.isFinite() && entryPrice > 0.0)
         require(markPrice.isFinite() && markPrice > 0.0)
         require(leverage.isFinite() && leverage in 1.0..200.0)
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
-        val isolatedMargin = abs(quantity * entryPrice) / leverage
+        require(isolatedMargin == null || (isolatedMargin.isFinite() && isolatedMargin > 0.0))
+        require(accumulatedFunding.isFinite())
+        val marginBalance = isolatedMargin ?: abs(quantity * entryPrice) / leverage
         val unrealized = quantity * (markPrice - entryPrice)
-        val isolatedEquity = isolatedMargin + unrealized
+        val isolatedEquity = marginBalance + accumulatedFunding + unrealized
         val maintenance = abs(quantity * markPrice) * maintenanceMarginRate
         return isolatedEquity <= maintenance
     }

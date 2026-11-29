@@ -35,7 +35,9 @@ data class PaperPosition(
     val symbol: String,
     val quantity: Double,
     val averageEntry: Double,
-    val leverage: Double
+    val leverage: Double,
+    val isolatedMargin: Double = 0.0,
+    val accumulatedFunding: Double = 0.0
 )
 
 data class PaperTrade(
@@ -83,7 +85,7 @@ data class PaperExecution(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 2
+    context.applicationContext, "mox-paper.db", null, 3
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -100,6 +102,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             quantity REAL NOT NULL,
             average_entry REAL NOT NULL,
             leverage REAL NOT NULL,
+            isolated_margin REAL NOT NULL DEFAULT 0.0,
+            accumulated_funding REAL NOT NULL DEFAULT 0.0,
             updated_at INTEGER NOT NULL
         )""")
         db.execSQL("""CREATE TABLE paper_decisions (
@@ -183,10 +187,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
-            // Version 1 databases may predate leverage persistence. Inspect the live
-            // schema instead of assuming every installation has the same v1 layout.
+            // Version 1 databases may predate leverage persistence.
             ensureColumn(db, "paper_positions", "leverage", "REAL NOT NULL DEFAULT 1.0")
             createSettingsTable(db)
+        }
+        if (oldVersion < 3) {
+            ensureColumn(db, "paper_positions", "isolated_margin", "REAL NOT NULL DEFAULT 0.0")
+            ensureColumn(db, "paper_positions", "accumulated_funding", "REAL NOT NULL DEFAULT 0.0")
+            db.execSQL("UPDATE paper_positions SET isolated_margin=ABS(quantity*average_entry)/MAX(leverage,1.0) WHERE isolated_margin<=0")
         }
     }
 
@@ -251,11 +259,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     }
 
     fun positions(): List<PaperPosition> = readableDatabase.rawQuery(
-        "SELECT symbol,quantity,average_entry,leverage FROM paper_positions ORDER BY symbol", null
+        "SELECT symbol,quantity,average_entry,leverage,isolated_margin,accumulated_funding FROM paper_positions ORDER BY symbol", null
     ).use { cursor ->
         buildList {
             while (cursor.moveToNext()) add(PaperPosition(
-                cursor.getString(0), cursor.getDouble(1), cursor.getDouble(2), cursor.getDouble(3)
+                cursor.getString(0), cursor.getDouble(1), cursor.getDouble(2), cursor.getDouble(3),
+                cursor.getDouble(4), cursor.getDouble(5)
             ))
         }
     }
@@ -315,6 +324,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }, SQLiteDatabase.CONFLICT_IGNORE)
                 if (inserted != -1L && payment != 0.0) {
                     db.execSQL("UPDATE paper_account SET cash=cash+? WHERE id=1", arrayOf(payment))
+                    db.execSQL(
+                        "UPDATE paper_positions SET accumulated_funding=accumulated_funding+? WHERE symbol=?",
+                        arrayOf(payment, symbol)
+                    )
                     total += payment
                 }
                 latest = event.fundingTime
@@ -377,6 +390,17 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 else Triple(cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2))
             }
             val current = existing.first
+            val existingLedger = db.rawQuery(
+                "SELECT isolated_margin,accumulated_funding FROM paper_positions WHERE symbol=?",
+                arrayOf(symbol)
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) 0.0 to 0.0
+                else cursor.getDouble(0) to cursor.getDouble(1)
+            }
+            val existingMargin = existingLedger.first.takeIf { it > 0.0 }
+                ?: if (current == 0.0) 0.0 else abs(current * existing.second) /
+                    existing.third.coerceIn(1.0, 200.0)
+            val existingFunding = existingLedger.second
             val unrealized = current * (price - existing.second)
             val equity = cash + unrealized
             if (equity <= 0.0) throw IllegalStateException("Virtual equity is depleted; trading stopped.")
@@ -450,11 +474,23 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     abs(nextQuantity) < 1e-12 -> effectiveLeverage
                     current == 0.0 || current * nextQuantity < 0 -> effectiveLeverage
                     current * signedDelta >= 0 -> {
-                        val oldMargin = abs(current * existing.second) / existing.third.coerceIn(1.0, 200.0)
+                        val oldMargin = existingMargin
                         val addedMargin = opening * price / effectiveLeverage
                         (abs(nextQuantity * price) / (oldMargin + addedMargin)).coerceIn(1.0, 200.0)
                     }
                     else -> existing.third.coerceIn(1.0, 200.0)
+                }
+                val nextMargin = when {
+                    abs(nextQuantity) < 1e-12 -> 0.0
+                    current == 0.0 || current * nextQuantity < 0 -> abs(nextQuantity * price) / effectiveLeverage
+                    current * signedDelta >= 0 -> existingMargin + opening * price / effectiveLeverage
+                    else -> existingMargin * (abs(nextQuantity) / abs(current))
+                }
+                val nextFunding = when {
+                    abs(nextQuantity) < 1e-12 || current * nextQuantity < 0 -> 0.0
+                    current == 0.0 -> 0.0
+                    abs(nextQuantity) < abs(current) -> existingFunding * (abs(nextQuantity) / abs(current))
+                    else -> existingFunding
                 }
                 val nextCash = cash + realized - fee
                 val nextUnrealized = nextQuantity * (price - nextEntry)
@@ -485,7 +521,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 } else {
                     db.insertWithOnConflict("paper_positions", null, ContentValues().apply {
                         put("symbol", symbol); put("quantity", nextQuantity); put("average_entry", nextEntry)
-                        put("leverage", nextLeverage); put("updated_at", System.currentTimeMillis())
+                        put("leverage", nextLeverage); put("isolated_margin", nextMargin)
+                        put("accumulated_funding", nextFunding)
+                        put("updated_at", System.currentTimeMillis())
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
                 orderId = db.insertOrThrow("paper_trades", null, ContentValues().apply {
@@ -583,12 +621,13 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             var cash = cashAtStart
             val feeSettings = settings()
             val openPositions = db.rawQuery(
-                "SELECT symbol,quantity,average_entry,leverage FROM paper_positions", null
+                "SELECT symbol,quantity,average_entry,leverage,isolated_margin,accumulated_funding FROM paper_positions", null
             ).use { cursor ->
                 buildList {
                     while (cursor.moveToNext()) add(
                         PaperPosition(cursor.getString(0), cursor.getDouble(1),
-                            cursor.getDouble(2), cursor.getDouble(3))
+                            cursor.getDouble(2), cursor.getDouble(3),
+                            cursor.getDouble(4), cursor.getDouble(5))
                     )
                 }
             }
@@ -597,14 +636,16 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 if (!mark.isFinite() || mark <= 0.0) return@forEach
                 val quantity = position.quantity
                 val notional = abs(quantity * mark)
-                val isolatedMargin = abs(quantity * position.averageEntry) /
-                    position.leverage.coerceIn(1.0, 200.0)
+                val isolatedMargin = position.isolatedMargin.takeIf { it > 0.0 }
+                    ?: abs(quantity * position.averageEntry) / position.leverage.coerceIn(1.0, 200.0)
                 val unrealized = quantity * (mark - position.averageEntry)
-                val isolatedEquity = isolatedMargin + unrealized
+                val isolatedEquity = isolatedMargin + position.accumulatedFunding + unrealized
                 val maintenance = notional * maintenanceMarginRate
                 if (!PaperRiskRules.isLiquidationBreached(
                     quantity, position.averageEntry, mark,
-                    position.leverage.coerceIn(1.0, 200.0), maintenanceMarginRate
+                    position.leverage.coerceIn(1.0, 200.0), maintenanceMarginRate,
+                    isolatedMargin = isolatedMargin,
+                    accumulatedFunding = position.accumulatedFunding
                 )) return@forEach
 
                 val realized = unrealized

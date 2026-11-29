@@ -164,4 +164,21 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun positiveFundingCreditDelaysLiquidation() {
+        assertEquals(false, PaperRiskRules.isLiquidationBreached(
+            quantity = 1.0, entryPrice = 100.0, markPrice = 90.0,
+            leverage = 10.0, maintenanceMarginRate = 0.005,
+            isolatedMargin = 10.0, accumulatedFunding = 1.0
+        ))
+    }
+
+    @Test fun negativeFundingPaymentMovesPositionCloserToLiquidation() {
+        assertEquals(true, PaperRiskRules.isLiquidationBreached(
+            quantity = 1.0, entryPrice = 100.0, markPrice = 91.0,
+            leverage = 10.0, maintenanceMarginRate = 0.005,
+            isolatedMargin = 10.0, accumulatedFunding = -1.0
+        ))
+    }
+
 }
