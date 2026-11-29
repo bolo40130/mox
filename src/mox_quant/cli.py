@@ -7,6 +7,7 @@ import typer
 from rich import print
 from rich.table import Table
 
+from mox_quant.backtest import simulate_directional_strategy
 from mox_quant.config import settings
 from mox_quant.data_quality import inspect_candles
 from mox_quant.derivatives import merge_derivatives_features
@@ -132,6 +133,7 @@ def train(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
         table.add_row(key, str(value))
     print(table)
     print(f"[green]Model saved:[/green] {result['model_path']}")
+    print(f"[green]Holdout predictions:[/green] {result['predictions_path']}")
 
 
 @app.command()
@@ -154,11 +156,50 @@ def forecast(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
 
 
 @app.command()
+def backtest(
+    symbol: str = "BTCUSDT",
+    interval: str = "5m",
+    horizon: int = 12,
+    entry_threshold: float = 0.60,
+):
+    """Backtest saved chronological holdout predictions with fees, slippage and funding."""
+    import pandas as pd
+    symbol = symbol.upper()
+    path = settings.model_dir / f"{symbol}_{interval}_{horizon}.predictions.parquet"
+    if not path.exists():
+        raise typer.BadParameter("No saved holdout predictions; run train first.")
+    predictions = pd.read_parquet(path)
+    funding = _store().load_funding(symbol)
+    if not funding.empty:
+        funding_map = funding.set_index("fundingTime")["fundingRate"].to_dict()
+        predictions["funding_cost"] = predictions["open_time"].map(funding_map).fillna(0.0)
+    else:
+        predictions["funding_cost"] = 0.0
+    result = simulate_directional_strategy(
+        predictions[["close"]],
+        predictions["probability_up"],
+        entry_threshold=entry_threshold,
+        fee_bps=settings.taker_fee_bps,
+        slippage_bps=settings.slippage_bps,
+        funding_rate=predictions["funding_cost"],
+        interval=interval,
+    )
+    equity = result.pop("equity_curve")
+    equity_path = settings.model_dir / f"{symbol}_{interval}_{horizon}.equity.parquet"
+    pd.DataFrame({"equity": equity}).to_parquet(equity_path, index=False)
+    table = Table(title=f"{symbol} {interval} / {horizon}-bar holdout backtest")
+    for key, value in result.items():
+        table.add_row(key, str(value))
+    print(table)
+    print(f"[green]Equity curve:[/green] {equity_path}")
+
+
+@app.command()
 def news(limit: int = 10):
     """Fetch, deduplicate and display latest timestamped RSS headlines."""
     items = fetch_news()
-    inserted = _store().upsert_news(items)
-    print(f"Fetched {len(items)} items; {inserted} inserted into the local news store.")
+    processed = _store().upsert_news(items)
+    print(f"Fetched {len(items)} items; processed {processed} records in the local news store.")
     for item in items[:limit]:
         print(f"{item['published_at'] or 'timestamp unavailable'} | "
               f"{','.join(item['assets']) or 'general'} | {item['sentiment_score']:+.2f} | "
