@@ -91,4 +91,47 @@ def classify_market_regime(frame: pd.DataFrame, volatility_window: int = 96) -> 
             "HIGH" if maximum_correlation >= 0.80 else
             "MODERATE" if maximum_correlation >= 0.50 else "LOW"
         )
+    if {"high", "low", "close"}.issubset(frame.columns):
+        market = frame.sort_values("open_time").copy()
+        close_price = float(market["close"].iloc[-1])
+        high_series = pd.to_numeric(market["high"], errors="coerce")
+        low_series = pd.to_numeric(market["low"], errors="coerce")
+        prior_highs = [float(high_series.shift(1).rolling(window, min_periods=window).max().iloc[-1])
+                       for window in (20, 50) if len(market) > window]
+        prior_lows = [float(low_series.shift(1).rolling(window, min_periods=window).min().iloc[-1])
+                      for window in (20, 50) if len(market) > window]
+        prior_highs = [value for value in prior_highs if np.isfinite(value) and value >= close_price]
+        prior_lows = [value for value in prior_lows if np.isfinite(value) and value <= close_price]
+        nearest_resistance = min(prior_highs) if prior_highs else None
+        nearest_support = max(prior_lows) if prior_lows else None
+        atr_price = atr * close_price
+        report["price_levels"] = {
+            "support": nearest_support,
+            "resistance": nearest_resistance,
+            "support_distance_percent": (
+                (close_price - nearest_support) / close_price * 100.0
+                if nearest_support is not None and close_price > 0 else None
+            ),
+            "resistance_distance_percent": (
+                (nearest_resistance - close_price) / close_price * 100.0
+                if nearest_resistance is not None and close_price > 0 else None
+            ),
+            "support_distance_atr": (
+                (close_price - nearest_support) / atr_price
+                if nearest_support is not None and atr_price > 0 else None
+            ),
+            "resistance_distance_atr": (
+                (nearest_resistance - close_price) / atr_price
+                if nearest_resistance is not None and atr_price > 0 else None
+            ),
+            "near_support": (
+                nearest_support is not None and atr_price > 0
+                and (close_price - nearest_support) <= 0.5 * atr_price
+            ),
+            "near_resistance": (
+                nearest_resistance is not None and atr_price > 0
+                and (nearest_resistance - close_price) <= 0.5 * atr_price
+            ),
+            "method": "nearest prior 20/50-bar swing levels; current candle excluded",
+        }
     return report
