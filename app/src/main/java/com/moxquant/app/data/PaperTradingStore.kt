@@ -53,6 +53,7 @@ data class PaperSummary(
     val unrealizedPnl: Double,
     val realizedPnl: Double,
     val fees: Double,
+    val fundingPnl: Double,
     val roi: Double,
     val maxDrawdown: Double,
     val grossExposure: Double
@@ -116,6 +117,20 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             equity REAL NOT NULL,
             roi REAL NOT NULL,
             gross_exposure REAL NOT NULL
+        )""")
+        db.execSQL("""CREATE TABLE paper_funding_cursors (
+            symbol TEXT PRIMARY KEY,
+            last_funding_time INTEGER NOT NULL
+        )""")
+        db.execSQL("""CREATE TABLE paper_funding_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            funding_time INTEGER NOT NULL,
+            position_quantity REAL NOT NULL,
+            mark_price REAL NOT NULL,
+            funding_rate REAL NOT NULL,
+            payment REAL NOT NULL,
+            UNIQUE(symbol,funding_time)
         )""")
     }
 
@@ -194,6 +209,50 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 cursor.getString(0), cursor.getString(1), cursor.getString(2),
                 cursor.getDouble(3), cursor.getString(4), cursor.getString(5), cursor.getLong(6), cursor.getLong(7)
             ))
+        }
+    }
+
+    fun applyFunding(symbol: String, rows: List<FundingObservation>, fallbackMark: Double): Double {
+        require(fallbackMark.isFinite() && fallbackMark > 0.0)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val position = db.rawQuery(
+                "SELECT quantity,updated_at FROM paper_positions WHERE symbol=?", arrayOf(symbol)
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getDouble(0) to cursor.getLong(1)
+            }
+            val cursorTime = db.rawQuery(
+                "SELECT last_funding_time FROM paper_funding_cursors WHERE symbol=?", arrayOf(symbol)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+            val quantity = position?.first ?: 0.0
+            var latest = cursorTime ?: position?.second ?: 0L
+            var total = 0.0
+            rows.sortedBy { it.fundingTime }.forEach { event ->
+                require(event.fundingTime > 0L && event.fundingRate.isFinite())
+                if (event.fundingTime <= latest) return@forEach
+                val mark = event.markPrice.takeIf { it.isFinite() && it > 0.0 } ?: fallbackMark
+                val payment = if (position == null) 0.0 else -quantity * mark * event.fundingRate
+                val inserted = db.insertWithOnConflict("paper_funding_payments", null, ContentValues().apply {
+                    put("symbol", symbol); put("funding_time", event.fundingTime)
+                    put("position_quantity", quantity); put("mark_price", mark)
+                    put("funding_rate", event.fundingRate); put("payment", payment)
+                }, SQLiteDatabase.CONFLICT_IGNORE)
+                if (inserted != -1L && payment != 0.0) {
+                    db.execSQL("UPDATE paper_account SET cash=cash+? WHERE id=1", arrayOf(payment))
+                    total += payment
+                }
+                latest = event.fundingTime
+            }
+            if (latest > 0L) {
+                db.insertWithOnConflict("paper_funding_cursors", null, ContentValues().apply {
+                    put("symbol", symbol); put("last_funding_time", latest)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+            return total
+        } finally {
+            db.endTransaction()
         }
     }
 
@@ -367,6 +426,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         ).use { cursor ->
             if (cursor.moveToFirst()) cursor.getDouble(0) to cursor.getDouble(1) else 0.0 to 0.0
         }
+        val fundingPnl = readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(payment),0) FROM paper_funding_payments", null
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getDouble(0) else 0.0 }
         val snapshots = readableDatabase.rawQuery("SELECT equity FROM paper_snapshots ORDER BY id", null).use { cursor ->
             var peak = 0.0
             var drawdown = 0.0
@@ -379,7 +441,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
         return PaperSummary(
             account.initialCash, account.cash, equity, unrealized, totals.first, totals.second,
-            equity / account.initialCash - 1.0, snapshots, gross
+            totals.first, totals.second, fundingPnl, equity / account.initialCash - 1.0, snapshots, gross
         )
     }
 }
