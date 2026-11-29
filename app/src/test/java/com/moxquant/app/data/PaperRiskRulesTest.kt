@@ -132,4 +132,36 @@ class PaperRiskRulesTest {
         assertEquals(10.0, fees.first, 0.001)
         assertEquals(10.0, fees.second, 0.001)
     }
+
+    @Test fun liquidationCheckTriggersForLongAfterMaintenanceBreach() {
+        assertEquals(true, PaperRiskRules.isLiquidationBreached(
+            quantity = 1.0, entryPrice = 100.0, markPrice = 90.0,
+            leverage = 10.0, maintenanceMarginRate = 0.005
+        ))
+    }
+
+    @Test fun liquidationCheckTriggersForShortAfterMaintenanceBreach() {
+        assertEquals(true, PaperRiskRules.isLiquidationBreached(
+            quantity = -1.0, entryPrice = 100.0, markPrice = 110.0,
+            leverage = 10.0, maintenanceMarginRate = 0.005
+        ))
+    }
+
+    @Test fun liquidationCheckDoesNotTriggerWhileIsolatedEquityExceedsMaintenance() {
+        assertEquals(false, PaperRiskRules.isLiquidationBreached(
+            quantity = 1.0, entryPrice = 100.0, markPrice = 99.0,
+            leverage = 10.0, maintenanceMarginRate = 0.005
+        ))
+    }
+
+    @Test fun liquidationCheckRejectsInvalidInputs() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.isLiquidationBreached(
+                quantity = 0.0, entryPrice = 100.0, markPrice = 90.0,
+                leverage = 10.0, maintenanceMarginRate = 0.005
+            )
+        }
+    }
+
+
 }

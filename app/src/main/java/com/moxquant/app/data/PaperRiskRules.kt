@@ -127,4 +127,29 @@ object PaperRiskRules {
         if (!config.feesEnabled) return 0.0 to 0.0
         return openingNotional * config.openFeeRate to closingNotional * config.closeFeeRate
     }
+
+    /**
+     * Returns true when the isolated wallet equity has reached maintenance margin.
+     * The isolated wallet is approximated as entry notional / leverage plus unrealized PnL.
+     */
+    fun isLiquidationBreached(
+        quantity: Double,
+        entryPrice: Double,
+        markPrice: Double,
+        leverage: Double,
+        maintenanceMarginRate: Double
+    ): Boolean {
+        require(quantity.isFinite() && quantity != 0.0)
+        require(entryPrice.isFinite() && entryPrice > 0.0)
+        require(markPrice.isFinite() && markPrice > 0.0)
+        require(leverage.isFinite() && leverage in 1.0..200.0)
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
+        val isolatedMargin = abs(quantity * entryPrice) / leverage
+        val unrealized = quantity * (markPrice - entryPrice)
+        val isolatedEquity = isolatedMargin + unrealized
+        val maintenance = abs(quantity * markPrice) * maintenanceMarginRate
+        return isolatedEquity <= maintenance
+    }
+
+
 }
