@@ -78,15 +78,17 @@ object MobileContextBuilder {
                 crossReturn1[index] = otherClose[otherIndex] / otherClose[otherIndex - 1] - 1.0
                 crossReturn12[index] = otherClose[otherIndex] / otherClose[otherIndex - 12] - 1.0
                 crossEma20Distance[index] = otherClose[otherIndex] / otherEma20[otherIndex] - 1.0
-                var returnSum = 0.0
-                for (j in otherIndex - 19..otherIndex) returnSum += otherClose[j] / otherClose[j - 1] - 1.0
-                val meanReturn = returnSum / 20.0
-                var returnVariance = 0.0
-                for (j in otherIndex - 19..otherIndex) {
-                    val value = otherClose[j] / otherClose[j - 1] - 1.0
-                    returnVariance += (value - meanReturn) * (value - meanReturn)
+                if (otherIndex >= 20) {
+                    var returnSum = 0.0
+                    for (j in otherIndex - 19..otherIndex) returnSum += otherClose[j] / otherClose[j - 1] - 1.0
+                    val meanReturn = returnSum / 20.0
+                    var returnVariance = 0.0
+                    for (j in otherIndex - 19..otherIndex) {
+                        val value = otherClose[j] / otherClose[j - 1] - 1.0
+                        returnVariance += (value - meanReturn) * (value - meanReturn)
+                    }
+                    crossVolatility20[index] = sqrt(returnVariance / 20.0)
                 }
-                crossVolatility20[index] = sqrt(returnVariance / 20.0)
             }
             if (index >= 19 && (index - 19..index).all { alignedOther[it] > 0 }) {
                 var targetSum = 0.0
