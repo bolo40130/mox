@@ -118,7 +118,7 @@ def collect_bundle(days: int = 180):
 
 
 @app.command()
-def derivatives(days: int = 30):
+def derivatives(days: int = 365):
     """Collect funding and 5-minute open-interest history for BTC and ETH."""
     if days < 1:
         raise typer.BadParameter("days must be at least 1")
