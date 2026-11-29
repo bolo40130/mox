@@ -76,11 +76,14 @@ object MobileContextBuilder {
             val alignedIndex = if (otherIndex >= 0 && otherIntervalMillis != null &&
                 time - other[otherIndex].closeTime <= otherIntervalMillis * 2) otherIndex else -1
             alignedOther[index] = alignedIndex
-            if (alignedIndex >= 12) {
+            if (alignedIndex >= 1) {
                 crossReturn1[index] = otherClose[alignedIndex] / otherClose[alignedIndex - 1] - 1.0
+            }
+            if (alignedIndex >= 12) {
                 crossReturn12[index] = otherClose[alignedIndex] / otherClose[alignedIndex - 12] - 1.0
+            }
+            if (alignedIndex >= 20) {
                 crossEma20Distance[index] = otherClose[alignedIndex] / otherEma20[alignedIndex] - 1.0
-                if (alignedIndex >= 20) {
                     var returnSum = 0.0
                     for (j in alignedIndex - 19..alignedIndex) returnSum += otherClose[j] / otherClose[j - 1] - 1.0
                     val meanReturn = returnSum / 20.0
