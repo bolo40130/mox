@@ -52,6 +52,45 @@ class PaperRiskRulesTest {
         assertNull(result.estimatedLiquidationPrice)
     }
 
+    @Test fun selectsMaintenanceBracketByPositionNotional() {
+        val config = PaperRiskConfig(
+            positionFraction = 0.20,
+            leverage = 10.0,
+            maintenanceMarginTiers = listOf(
+                MaintenanceMarginTier(15_000.0, 0.004, 0.0),
+                MaintenanceMarginTier(30_000.0, 0.005, 15.0),
+                MaintenanceMarginTier(100_000.0, 0.01, 165.0)
+            )
+        )
+        val result = PaperRiskRules.estimate(10_000.0, 50_000.0, 1, config)
+        assertEquals(20_000.0, result.notional, 0.001)
+        assertEquals(0.005, result.maintenanceMarginRate, 0.000001)
+        assertEquals(15.0, result.maintenanceAmount, 0.001)
+    }
+
+    @Test fun rejectsNotionalAboveLastConfiguredBracket() {
+        val config = PaperRiskConfig(
+            positionFraction = 1.0,
+            leverage = 20.0,
+            maintenanceMarginTiers = listOf(MaintenanceMarginTier(50_000.0, 0.01))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.estimate(10_000.0, 50_000.0, 1, config)
+        }
+    }
+
+    @Test fun rejectsUnorderedMaintenanceBrackets() {
+        val config = PaperRiskConfig(
+            maintenanceMarginTiers = listOf(
+                MaintenanceMarginTier(50_000.0, 0.005),
+                MaintenanceMarginTier(25_000.0, 0.01)
+            )
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.estimate(10_000.0, 50_000.0, 1, config)
+        }
+    }
+
     @Test fun separatesOpeningAndClosingFeesForPartialClose() {
         val fees = PaperRiskRules.feeForExecution(
             openingNotional = 1_000.0,
