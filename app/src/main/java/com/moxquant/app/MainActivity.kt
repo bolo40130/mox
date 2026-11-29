@@ -436,6 +436,7 @@ private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
 }
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NewsPage(
     items: List<NewsHeadline>,
@@ -510,7 +511,7 @@ private fun NewsPage(
                         Text(item.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(java.util.Date(item.publishedAt)) +
+                            (if (item.publishedAt > 0) java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(java.util.Date(item.publishedAt)) else "Date unavailable") +
                                 " · " + item.sourceFeed.substringAfter("://").substringBefore("/"),
                             color = TextMuted, fontSize = 9.sp
                         )
