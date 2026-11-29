@@ -17,13 +17,14 @@ def test_candles_upsert_and_roundtrip(tmp_path):
     assert loaded.close.iloc[0] == 101.0
 
 
-def test_news_is_deduplicated(tmp_path):
+def test_news_is_deduplicated_and_insert_count_is_accurate(tmp_path):
     store = MarketStore(tmp_path / "market.sqlite3")
     item = {
-        "id": "unique-id", "source_feed": "rss://test", "published_at": "2025-01-01T00:00:00+00:00",
+        "id": "unique-id", "source_feed": "rss://test",
+        "published_at": "2025-01-01T00:00:00+00:00",
         "title": "BTC headline", "url": "https://example.test", "assets": ["BTC"],
         "sentiment_score": 0.5, "sentiment_method": "test",
     }
-    store.upsert_news([item])
-    store.upsert_news([item])
+    assert store.upsert_news([item]) == 1
+    assert store.upsert_news([item]) == 0
     assert len(store.load_news()) == 1
