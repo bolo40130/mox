@@ -764,7 +764,7 @@ private fun ForecastPage(
             }
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
-                Text("No local model available for this pair, timeframe and horizon. Sync sufficient candle history, then train the model on the device.",
+                Text("尚无对应的本地模型。先在设置中分别同步 BTC 和 ETH 的同周期历史K线（每个市场至少700根），再同步资金费率/持仓量并更新新闻，最后回到这里训练手机本地模型。",
                     Modifier.padding(14.dp), color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
             }
         }
