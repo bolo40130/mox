@@ -6,7 +6,7 @@ Online quantitative research and forecasting for **BTCUSDT** and **ETHUSDT perpe
 
 - Binance USDⓈ-M perpetual market data: historical closed OHLCV candles, funding history, mark prices, current open interest, historical open-interest series and order-book snapshots.
 - Multi-timeframe collection: 5m, 15m, 1h, 4h and 1d data; higher-timeframe features are joined only after the higher-timeframe candle has closed.
-- Local persistence: Parquet for analytical datasets and SQLite (WAL mode) for candles, derivative observations, timestamped news and collection-run metadata.
+- Local persistence: Parquet for analytical datasets and SQLite (WAL mode) for candles, derivative observations, timestamped news, forecast history and collection-run metadata.
 - Technical features: multi-period returns, EMA distance, RSI, MACD, Bollinger position/width, ATR, ADX, stochastic oscillator, VWAP deviation, OBV, Chaikin money flow, Donchian position, realized volatility, volume z-score and taker-buy ratio.
 - Derivatives context: funding rates, mark-price basis, open-interest changes and rolling z-scores.
 - Cross-asset context: BTC/ETH returns, volatility, EMA state and rolling correlation.
@@ -15,7 +15,8 @@ Online quantitative research and forecasting for **BTCUSDT** and **ETHUSDT perpe
 - Forecast output: up/down probability, baseline-gated no-edge signal, expected return/price and a holdout-residual price band.
 - Validation: chronological train/calibration/test partitions with purge gaps, majority baseline, directional edge precision/coverage, Brier score, AUC, regression MAE/RMSE.
 - Backtesting: next-bar execution, configurable threshold, taker fees, slippage, funding events, drawdown, Sharpe, profit factor and equity-curve persistence.
-- Local Streamlit dashboard for data collection, training, forecasts, data-quality review and backtesting.
+- Forecast ledger: each live forecast is recorded once per source candle and horizon, then scored against actual future closed candles when the horizon matures.
+- Local Streamlit dashboard for data collection, training, forecasts, data-quality review, backtesting and realized forecast monitoring.
 - Data-quality checks: gaps, duplicates, invalid OHLC, nonpositive prices, negative volume and missing numeric values.
 
 ## Quick start
@@ -41,8 +42,9 @@ Train and forecast:
     mox train --symbol BTCUSDT --interval 5m --horizon 12
     mox forecast --symbol BTCUSDT --interval 5m --horizon 12
     mox backtest --symbol BTCUSDT --interval 5m --horizon 12
+    mox evaluate --symbol BTCUSDT --interval 5m --horizon 12
 
-Repeat the train/forecast/backtest commands for ETHUSDT. The 5-minute horizons 3, 12, 48 and 288 correspond to 15m, 1h, 4h and 24h. A horizon is measured in bars, not minutes.
+Repeat the train/forecast/backtest/evaluate commands for ETHUSDT. The 5-minute horizons 3, 12, 48 and 288 correspond to 15m, 1h, 4h and 24h. A horizon is measured in bars, not minutes. Forecasts are evaluated only after the exact future candle horizon has closed; records crossing missing candle intervals are not scored.
 
 ## Dashboard
 
@@ -78,6 +80,7 @@ This is research software, not financial advice, not a promise of accuracy and n
 - `storage.py`: SQLite persistence
 - `data_quality.py`: source integrity checks
 - `modeling.py`: classifiers, regressors, calibration, holdout evaluation and inference
+- `forecast_history.py`: persistent forecast ledger and realized performance
 - `backtest.py`: cost-aware research simulation
 - `dashboard.py`: local Streamlit interface
 - `cli.py`: command-line workflow
