@@ -42,7 +42,9 @@ data class MobileForecast(
     val holdoutAccuracy: Double,
     val majorityBaseline: Double,
     val brierScore: Double,
-    val returnMae: Double
+    val returnMae: Double,
+    val sourceOpenTime: Long,
+    val sourcePrice: Double
 )
 
 private data class Sample(val x: DoubleArray, val direction: Double, val futureReturn: Double)
@@ -297,7 +299,8 @@ object MobileQuantModel {
         val x = normalize(xRaw, model.means, model.scales)
         val probability = sigmoid(dot(model.directionWeights, x) + model.directionBias)
         val expectedReturn = (dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean
-        val lastPrice = candles.maxByOrNull { it.openTime }?.close ?: return null
+        val sourceCandle = ordered.lastOrNull() ?: return null
+        val lastPrice = sourceCandle.close
         val signal = when {
             !model.edgeApproved -> "NO_EDGE"
             probability >= .58 -> "BULLISH_BIAS"
@@ -308,7 +311,8 @@ object MobileQuantModel {
             probability, expectedReturn, lastPrice * (1.0 + expectedReturn),
             lastPrice * (1.0 + expectedReturn + model.residualLow),
             lastPrice * (1.0 + expectedReturn + model.residualHigh),
-            signal, model.accuracy, model.baseline, model.brier, model.returnMae
+            signal, model.accuracy, model.baseline, model.brier, model.returnMae,
+            sourceCandle.openTime, sourceCandle.close
         )
     }
 
