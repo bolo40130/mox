@@ -88,13 +88,17 @@ The `feature/autonomous-paper-trading` branch adds a local virtual-capital ledge
 - Persist positions, fills, fees, realized PnL, equity snapshots and ROI in SQLite.
 - Apply idempotent client order IDs and per-symbol / gross exposure limits.
 - A forecast with no approved edge moves the target position to flat; confidence thresholds and target allocation are configurable.
-- The initial autonomous CLI runner supports BTCUSDT and ETHUSDT perpetuals. Equity instruments are supported by the ledger, while a dedicated equity data/model adapter and the Android portfolio screen remain in development.
+- The initial autonomous CLI runner supports BTCUSDT and ETHUSDT perpetuals plus daily US-listed equities through Stooq (tickers such as AAPL default to AAPL.US; explicit exchange suffixes are retained). Daily equity validation understands weekends and normal market closures; irregular multi-session gaps are rejected.
+- The Streamlit dashboard exposes virtual capital, open positions, decisions, simulated fills and ROI. The Android portfolio screen and unattended scheduled decision loop remain in development.
 
 Example:
 
 ```bash
-mox paper-init --initial-cash 10000 --quote-currency USD
+mox paper-init --initial-cash 10000 --quote-currency USDT
 mox paper-run --symbol BTCUSDT --interval 5m --horizon 12
+mox stock-collect --symbol AAPL --days 1500
+mox stock-train --symbol AAPL --horizon 5
+mox paper-run --market equity --symbol AAPL.US --interval 1d --horizon 5
 mox paper-status
 mox paper-orders
 ```
