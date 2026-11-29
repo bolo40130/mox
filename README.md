@@ -78,6 +78,29 @@ See `.env.example`. Public market-data endpoints do not require API credentials.
 
 This is research software, not financial advice, not a promise of accuracy and not an execution bot. Never trust a forecast without out-of-sample validation. Only closed candles are ingested. Derivative, news, cross-asset and higher-timeframe joins are backward-looking and must not expose future observations to historical rows. Do not connect trading keys or enable automatic order placement in this project. The Android debug build and Python quality/test workflows are run from the integrated `main` branch before distributing an installable APK.
 
+## Autonomous paper trading (isolated feature branch)
+
+The `feature/autonomous-paper-trading` branch adds a local virtual-capital ledger. It is simulation-only: there is no exchange order endpoint, no broker connection and no trading-key support.
+
+- Create a paper account with configurable starting cash (default USD 10,000).
+- Record each model decision with its confidence, rationale, source and linked simulated fill.
+- Simulate cash-only equity buys/sells and long/short perpetual positions with configurable leverage, fees and slippage.
+- Persist positions, fills, fees, realized PnL, equity snapshots and ROI in SQLite.
+- Apply idempotent client order IDs and per-symbol / gross exposure limits.
+- A forecast with no approved edge moves the target position to flat; confidence thresholds and target allocation are configurable.
+- The initial autonomous CLI runner supports BTCUSDT and ETHUSDT perpetuals. Equity instruments are supported by the ledger, while a dedicated equity data/model adapter and the Android portfolio screen remain in development.
+
+Example:
+
+```bash
+mox paper-init --initial-cash 10000 --quote-currency USD
+mox paper-run --symbol BTCUSDT --interval 5m --horizon 12
+mox paper-status
+mox paper-orders
+```
+
+All balances and fills are virtual. A profitable simulation is not evidence that a strategy will be profitable with real capital.
+
 ## Architecture
 
 - `providers/`: Binance and RSS adapters
