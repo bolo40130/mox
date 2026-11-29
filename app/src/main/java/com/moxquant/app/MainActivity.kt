@@ -348,26 +348,36 @@ private fun MoxApp() {
                     records = forecastHistory, backtest = mobileBacktest, isBacktesting = isBacktesting,
                     backtestMessage = backtestMessage,
                     onRunBacktest = {
-                        scope.launch {
+                        if (!isBacktesting) scope.launch {
+                            val testSymbol = symbol
+                            val testInterval = interval
+                            val testHorizon = horizon
+                            val testModelFile = modelFile
                             isBacktesting = true
                             backtestMessage = "Running chronological holdout simulation..."
                             try {
-                                val history = localStore.loadAllCandles(symbol, interval)
-                                val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
-                                val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
-                                val otherHistory = localStore.loadAllCandles(otherSymbol, interval)
+                                val history = localStore.loadAllCandles(testSymbol, testInterval)
+                                val asset = if (testSymbol.startsWith("BTC")) "BTC" else "ETH"
+                                val otherSymbol = if (testSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+                                val otherHistory = localStore.loadAllCandles(otherSymbol, testInterval)
+                                val funding = localStore.loadFunding(testSymbol)
+                                val openInterest = localStore.loadOpenInterest(testSymbol, "5m")
+                                val archivedNews = localStore.loadNews()
                                 val result = withContext(Dispatchers.Default) {
                                     MobileQuantModel.backtest(
-                                        history, horizon, modelFile, asset,
-                                        localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"),
-                                        localStore.loadNews(), otherHistory
+                                        history, testHorizon, testModelFile, asset,
+                                        funding, openInterest, archivedNews, otherHistory
                                     )
                                 }
-                                mobileBacktest = result
-                                backtestMessage = if (result == null) "Train a local model and collect more history first."
-                                    else "Holdout simulation completed using " + result.trades + " trades."
+                                if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
+                                    mobileBacktest = result
+                                    backtestMessage = if (result == null) "Train a local model and collect more history first."
+                                        else "Holdout simulation completed using " + result.trades + " trades."
+                                }
                             } catch (e: Exception) {
-                                backtestMessage = "Backtest failed: " + (e.message ?: "unknown error")
+                                if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
+                                    backtestMessage = "Backtest failed: " + (e.message ?: "unknown error")
+                                }
                             } finally {
                                 isBacktesting = false
                             }
