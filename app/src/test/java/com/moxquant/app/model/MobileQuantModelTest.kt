@@ -65,7 +65,7 @@ class MobileQuantModelTest {
         ))
 
         val fundingRows = (0..candles.lastIndex step 96).map { index ->
-            FundingObservation(index * 300_000L, 0.0001, candles[index].close)
+            FundingObservation(index * 300_000L + 1L, 0.0001, candles[index].close)
         }
         val backtest = requireNotNull(MobileQuantModel.backtest(
             candles, 4, modelFile, fundingRows = fundingRows, otherAssetCandles = otherCandles
