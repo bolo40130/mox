@@ -12,6 +12,7 @@ from mox_quant.data_quality import inspect_candles
 from mox_quant.modeling import predict_latest, train_model
 from mox_quant.providers.binance import BinanceFuturesClient
 from mox_quant.providers.news import fetch_news
+from mox_quant.refresh import refresh_context
 
 
 st.set_page_config(page_title="Mox Quant", page_icon="📈", layout="wide")
@@ -77,10 +78,10 @@ if market_path.exists():
     chart = enriched.tail(500).set_index("open_time")
     if "close" in chart:
         st.line_chart(chart[["close"]])
-    indicators = [c for c in ("rsi_14", "macd_hist_norm", "atr_pct") if c in chart]
-    if indicators:
-        st.caption("Technical indicators")
-        st.line_chart(chart[indicators])
+    for indicator in ("rsi_14", "macd_hist_norm", "adx_14", "atr_pct"):
+        if indicator in chart:
+            st.caption(indicator)
+            st.line_chart(chart[[indicator]])
     if not report["ok"]:
         st.warning(f"Data quality issues: {report}")
 else:
@@ -111,18 +112,23 @@ with right:
     st.subheader("Latest forecast")
     if st.button("Generate forecast", disabled=raw.empty or not model_path.exists(),
                  use_container_width=True):
-        with st.spinner("Refreshing latest closed candles and calculating features..."):
+        with st.spinner("Refreshing candles, funding, open interest and latest RSS news..."):
+            context_status = refresh_context(symbol, store)
             latest = client.collect(symbol, interval, 5)
             frame = pd.concat([raw, latest]).drop_duplicates("open_time").sort_values("open_time")
+            frame.to_parquet(market_path, index=False)
             store.upsert_candles(symbol, interval, latest)
             forecast = predict_latest(_enrich(frame, symbol, interval, store),
                                       symbol, interval, horizon, settings.model_dir)
             st.session_state["last_forecast"] = forecast
+            st.session_state["refresh_warnings"] = context_status["warnings"]
+    for warning in st.session_state.get("refresh_warnings", []):
+        st.warning(warning)
     forecast = st.session_state.get("last_forecast")
     if forecast:
         f1, f2 = st.columns(2)
         f1.metric("Directional signal", forecast["signal"])
-        f2.metric("Up probability (uncalibrated)", f"{forecast['probability_up']:.1%}")
+        f2.metric("Up probability", f"{forecast['probability_up']:.1%}")
         f3, f4 = st.columns(2)
         f3.metric("Expected return", f"{forecast['expected_return']:.2%}")
         f4.metric("Expected price", f"{forecast['expected_price']:,.4f}")
@@ -157,4 +163,4 @@ if predictions_path.exists():
 else:
     st.caption("Train the model first to create an untouched holdout prediction set.")
 
-st.caption("Research estimates only. No live trading. Probabilities are not calibrated and past performance does not predict future results.")
+st.caption("Research estimates only. No live trading. Probabilities are calibrated on a separate chronological slice when possible; past performance does not predict future results.")
