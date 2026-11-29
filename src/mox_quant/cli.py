@@ -330,12 +330,15 @@ def paper_status(account_id: str = "default"):
     prices = {}
     client = BinanceFuturesClient()
     for position in positions:
-        if position.market == "perpetual":
-            try:
+        try:
+            if position.market == "perpetual":
                 mark = client.fetch_mark_price(position.symbol)
                 prices[position.symbol] = float(mark["markPrice"])
-            except Exception as exc:
-                print(f"[yellow]Using entry price for {position.symbol}: {exc}[/yellow]")
+            else:
+                latest_stock = StooqEquityClient().fetch_daily(position.symbol, 60)
+                prices[position.symbol] = float(latest_stock.iloc[-1]["close"])
+        except Exception as exc:
+            print(f"[yellow]Using entry price for {position.symbol}: {exc}[/yellow]")
     summary = ledger.summary(prices, account_id)
     performance = ledger.performance(account_id)
     table = Table(title=f"Paper account {account_id}")
