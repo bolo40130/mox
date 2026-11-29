@@ -43,6 +43,7 @@ import com.moxquant.app.model.MobileBacktestResult
 import com.moxquant.app.model.MobileQuantModel
 import com.moxquant.app.worker.MarketSyncWorker
 import com.moxquant.app.worker.NewsSyncWorker
+import com.moxquant.app.worker.PaperTradingWorker
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
