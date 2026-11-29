@@ -77,11 +77,17 @@ interface MarketDao {
     @Query("SELECT * FROM funding_observations WHERE symbol = :symbol ORDER BY fundingTime ASC")
     suspend fun funding(symbol: String): List<FundingEntity>
 
+    @Query("DELETE FROM funding_observations WHERE fundingTime < :cutoff")
+    suspend fun pruneFunding(cutoff: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putOpenInterest(rows: List<OpenInterestEntity>)
 
     @Query("SELECT * FROM open_interest_observations WHERE symbol = :symbol AND period = :period ORDER BY timestamp ASC")
     suspend fun openInterest(symbol: String, period: String): List<OpenInterestEntity>
+
+    @Query("DELETE FROM open_interest_observations WHERE timestamp < :cutoff")
+    suspend fun pruneOpenInterest(cutoff: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putForecast(record: ForecastEntity)
@@ -249,6 +255,7 @@ class LocalMarketStore(context: Context) {
 
     suspend fun saveFunding(symbol: String, rows: List<FundingObservation>) {
         dao.putFunding(rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
+        dao.pruneFunding(System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
     }
 
     suspend fun loadFunding(symbol: String): List<FundingObservation> = dao.funding(symbol).map {
@@ -259,6 +266,7 @@ class LocalMarketStore(context: Context) {
         dao.putOpenInterest(rows.map {
             OpenInterestEntity(symbol, period, it.timestamp, it.openInterest, it.openInterestValue)
         })
+        dao.pruneOpenInterest(System.currentTimeMillis() - 35L * 24 * 60 * 60 * 1000)
     }
 
     suspend fun loadOpenInterest(symbol: String, period: String): List<OpenInterestObservation> =
