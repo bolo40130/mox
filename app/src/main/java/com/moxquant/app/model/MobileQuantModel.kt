@@ -97,6 +97,7 @@ private data class ModelData(
     val validationBaseline: Double,
     val validationBrier: Double,
     val returnMae: Double,
+    val validationEdgeApproved: Boolean,
     val edgeApproved: Boolean
 )
 
@@ -296,7 +297,8 @@ object MobileQuantModel {
         val model = ModelData(
             means, scales, directionWeights, directionBias, calibrationA, calibrationB, returnWeights, returnBias,
             returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
-            accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier, returnMae, edgeApproved
+            accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier,
+            returnMae, validationEdgeApproved, edgeApproved
         )
         modelFile.parentFile?.mkdirs()
         val temp = File(modelFile.parentFile, modelFile.name + ".tmp")
@@ -362,7 +364,7 @@ object MobileQuantModel {
             val rawLogit = dot(model.directionWeights, x) + model.directionBias
             val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
             val position = when {
-                !model.edgeApproved -> 0
+                !model.validationEdgeApproved -> 0
                 probability >= .58 -> 1
                 probability <= .42 -> -1
                 else -> 0
@@ -724,7 +726,7 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 5)
+        .put("version", 6)
         .put("features", JSONArray(featureNames))
         .put("means", JSONArray(model.means.toList()))
         .put("scales", JSONArray(model.scales.toList()))
@@ -745,13 +747,14 @@ object MobileQuantModel {
         .put("validationBaseline", model.validationBaseline)
         .put("validationBrier", model.validationBrier)
         .put("returnMae", model.returnMae)
+        .put("validationEdgeApproved", model.validationEdgeApproved)
         .put("edgeApproved", model.edgeApproved)
 
     private fun decode(json: JSONObject): ModelData {
         fun array(name: String) = json.getJSONArray(name).let { values ->
             DoubleArray(values.length()) { values.getDouble(it) }
         }
-        require(json.optInt("version") == 5) { "Unsupported local model version" }
+        require(json.optInt("version") == 6) { "Unsupported local model version" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"
@@ -762,7 +765,28 @@ object MobileQuantModel {
             json.getDouble("returnScale"), json.getDouble("residualLow"), json.getDouble("residualHigh"),
             json.getDouble("accuracy"), json.getDouble("baseline"), json.getDouble("brier"),
             json.getDouble("validationAccuracy"), json.getDouble("validationBaseline"),
-            json.getDouble("validationBrier"), json.getDouble("returnMae"), json.getBoolean("edgeApproved")
-        )
+            json.getDouble("validationBrier"), json.getDouble("returnMae"),
+            json.getBoolean("validationEdgeApproved"), json.getBoolean("edgeApproved")
+        ).also { model ->
+            val arrays = listOf(model.means, model.scales, model.directionWeights, model.returnWeights)
+            require(arrays.all { it.size == featureNames.size && it.all(Double::isFinite) }) {
+                "Local model feature arrays are invalid"
+            }
+            require(model.scales.all { it > 0.0 }) { "Local model scales must be positive" }
+            val scalars = listOf(
+                model.directionBias, model.calibrationA, model.calibrationB, model.returnBias,
+                model.returnMean, model.returnScale, model.residualLow, model.residualHigh,
+                model.accuracy, model.baseline, model.brier, model.validationAccuracy,
+                model.validationBaseline, model.validationBrier, model.returnMae
+            )
+            require(scalars.all(Double::isFinite)) { "Local model contains non-finite values" }
+            require(model.returnScale > 0.0 && model.residualLow <= model.residualHigh) {
+                "Local model regression calibration is invalid"
+            }
+            require(listOf(model.accuracy, model.baseline, model.brier, model.validationAccuracy,
+                model.validationBaseline, model.validationBrier).all { it in 0.0..1.0 }) {
+                "Local model evaluation metrics are outside valid ranges"
+            }
+        }
     }
 }
