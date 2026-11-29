@@ -181,4 +181,22 @@ class PaperRiskRulesTest {
         ))
     }
 
+
+    @Test fun liquidationPriceUsesPersistedLongMarginAndFunding() {
+        val price = PaperRiskRules.estimateLiquidationPrice(
+            quantity = 1.0, entryPrice = 100.0,
+            isolatedMargin = 10.0, accumulatedFunding = 1.0
+        )
+        assertEquals(89.4472, price!!, 0.001)
+    }
+
+    @Test fun liquidationPriceUsesPersistedShortMarginAndFunding() {
+        val price = PaperRiskRules.estimateLiquidationPrice(
+            quantity = -1.0, entryPrice = 100.0,
+            isolatedMargin = 10.0, accumulatedFunding = -1.0
+        )
+        assertEquals(110.4478, price!!, 0.001)
+    }
+
+
 }

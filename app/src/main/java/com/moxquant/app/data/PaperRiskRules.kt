@@ -158,4 +158,25 @@ object PaperRiskRules {
     }
 
 
+
+    /** Estimates the mark price where the persisted isolated wallet reaches maintenance margin. */
+    fun estimateLiquidationPrice(
+        quantity: Double,
+        entryPrice: Double,
+        isolatedMargin: Double,
+        accumulatedFunding: Double,
+        maintenanceMarginRate: Double = 0.005
+    ): Double? {
+        require(quantity.isFinite() && quantity != 0.0)
+        require(entryPrice.isFinite() && entryPrice > 0.0)
+        require(isolatedMargin.isFinite() && isolatedMargin > 0.0)
+        require(accumulatedFunding.isFinite())
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
+        val side = if (quantity > 0.0) 1.0 else -1.0
+        val denominator = quantity * (1.0 - side * maintenanceMarginRate)
+        val price = (quantity * entryPrice - isolatedMargin - accumulatedFunding) / denominator
+        return price.takeIf { it.isFinite() && it > 0.0 }
+    }
+
+
 }

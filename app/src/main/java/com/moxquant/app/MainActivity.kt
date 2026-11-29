@@ -822,20 +822,16 @@ private fun PaperTradingPage(
                             Text("均价 " + formatPrice(position.averageEntry) + " · " + position.leverage + "x",
                                 color = TextMuted, fontSize = 10.sp)
                             val liquidationEstimate = runCatching {
-                                val positionNotional = abs(position.quantity * position.averageEntry)
-                                PaperRiskRules.estimate(
-                                    equity = positionNotional / position.leverage,
+                                PaperRiskRules.estimateLiquidationPrice(
+                                    quantity = position.quantity,
                                     entryPrice = position.averageEntry,
-                                    side = if (position.quantity > 0.0) 1 else -1,
-                                    config = PaperRiskConfig(
-                                        positionFraction = 1.0,
-                                        leverage = position.leverage,
-                                        feesEnabled = settings.feesEnabled,
-                                        openFeeRate = settings.openFeeRate,
-                                        closeFeeRate = settings.closeFeeRate
-                                    )
-                                ).estimatedLiquidationPrice
+                                    isolatedMargin = position.isolatedMargin,
+                                    accumulatedFunding = position.accumulatedFunding
+                                )
                             }.getOrNull()
+                            Text("逐仓保证金 " + compact(position.isolatedMargin) +
+                                " · 累计资金费 " + String.format(Locale.US, "%+.3f", position.accumulatedFunding),
+                                color = TextMuted, fontSize = 9.sp)
                             if (liquidationEstimate != null) {
                                 Text("模型估算强平价 " + formatPrice(liquidationEstimate),
                                     color = Down, fontSize = 9.sp)
