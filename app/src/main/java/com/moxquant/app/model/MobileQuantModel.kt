@@ -293,9 +293,9 @@ object MobileQuantModel {
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
-        if (samples.size < 500) return null
-        val trainEnd = (samples.size * .70).toInt().coerceIn(250, samples.size - 100)
-        val holdoutStart = (samples.size * .85).toInt().coerceAtLeast(trainEnd + horizon)
+        if (samples.size < max(700, 500 + 10 * horizon)) return null
+        val calibrationEnd = (samples.size * .75).toInt()
+        val holdoutStart = (samples.size * .85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
         if (holdoutStart >= samples.size) return null
         val netReturns = ArrayList<Double>()
         var index = holdoutStart
