@@ -85,10 +85,11 @@ The `feature/autonomous-paper-trading` branch adds a local virtual-capital ledge
 - Create a paper account with configurable starting cash (default USD 10,000).
 - Record each model decision with its confidence, rationale, source and linked simulated fill.
 - Simulate cash-only equity buys/sells and long/short perpetual positions with configurable leverage, fees and slippage.
-- Persist positions, fills, fees, realized PnL, equity snapshots and ROI in SQLite.
+- Persist positions, fills, fees, realized PnL, perpetual funding settlements, equity snapshots, ROI and max drawdown in SQLite.
+- Apply a 15% peak-to-trough drawdown circuit breaker that stops new risk and attempts to flatten the paper position.
 - Apply idempotent client order IDs and per-symbol / gross exposure limits.
 - A forecast with no approved edge moves the target position to flat; confidence thresholds and target allocation are configurable.
-- The initial autonomous CLI runner supports BTCUSDT and ETHUSDT perpetuals plus daily US-listed equities through Stooq (tickers such as AAPL default to AAPL.US). The first release keeps stock and USDT futures accounts USD-denominated; European listings and FX conversion are deferred. Daily equity validation understands weekends and normal market closures; irregular multi-session gaps are rejected.
+- The initial autonomous CLI runner supports BTCUSDT and ETHUSDT perpetuals plus daily US-listed equities through Stooq (tickers such as AAPL default to AAPL.US). The first release keeps stock and USDT futures accounts USD-denominated, treating USDT at par with USD for simulation; European listings and FX conversion are deferred. Daily equity validation understands weekends and normal market closures; irregular multi-session gaps are rejected.
 - The Streamlit dashboard exposes virtual capital, open positions, decisions, simulated fills and ROI. The Android portfolio screen and unattended scheduled decision loop remain in development.
 
 Example:
