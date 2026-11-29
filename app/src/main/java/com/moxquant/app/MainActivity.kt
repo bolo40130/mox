@@ -303,36 +303,46 @@ private fun MoxApp() {
                         }
                     },
                     onTrain = {
-                        scope.launch {
+                        if (!isTraining) scope.launch {
+                            val trainSymbol = symbol
+                            val trainInterval = interval
+                            val trainHorizon = horizon
+                            val trainModelFile = modelFile
                             isTraining = true
                             trainingMessage = "Preparing local candle history..."
                             try {
-                                val history = localStore.loadAllCandles(symbol, interval)
-                                val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
-                                val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
-                                val otherHistory = localStore.loadAllCandles(otherSymbol, interval)
-                                val funding = localStore.loadFunding(symbol)
-                                val openInterest = localStore.loadOpenInterest(symbol, "5m")
+                                val history = localStore.loadAllCandles(trainSymbol, trainInterval)
+                                val asset = if (trainSymbol.startsWith("BTC")) "BTC" else "ETH"
+                                val otherSymbol = if (trainSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+                                val otherHistory = localStore.loadAllCandles(otherSymbol, trainInterval)
+                                val funding = localStore.loadFunding(trainSymbol)
+                                val openInterest = localStore.loadOpenInterest(trainSymbol, "5m")
                                 val archivedNews = localStore.loadNews()
-                                trainingMessage = "Training on " + history.size + " candles · funding " + funding.size +
+                                val message = "Training on " + history.size + " candles · funding " + funding.size +
                                     " · OI " + openInterest.size + " · headlines " + archivedNews.size +
                                     " · cross-asset candles " + otherHistory.size + ". Keep the app open."
+                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) trainingMessage = message
                                 val result = withContext(Dispatchers.Default) {
-                                    MobileQuantModel.train(history, horizon, modelFile, asset, funding, openInterest, archivedNews, otherHistory)
+                                    MobileQuantModel.train(history, trainHorizon, trainModelFile, asset, funding, openInterest, archivedNews, otherHistory)
                                 }
-                                mobileForecast = withContext(Dispatchers.Default) {
-                                    MobileQuantModel.predict(history, horizon, modelFile, asset, funding, openInterest, archivedNews, otherHistory)
+                                val prediction = withContext(Dispatchers.Default) {
+                                    MobileQuantModel.predict(history, trainHorizon, trainModelFile, asset, funding, openInterest, archivedNews, otherHistory)
                                 }
-                                trainingMessage = "Model saved on this device · samples " + result.samples +
-                                    " · holdout accuracy " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
-                                    " · majority baseline " + String.format(Locale.US, "%.1f%%", result.majorityBaseline * 100)
+                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                    mobileForecast = prediction
+                                    trainingMessage = "Model saved on this device · samples " + result.samples +
+                                        " · holdout accuracy " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
+                                        " · majority baseline " + String.format(Locale.US, "%.1f%%", result.majorityBaseline * 100)
+                                }
                             } catch (e: Exception) {
-                                trainingMessage = "Training failed: " + (e.message ?: "not enough valid data")
+                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                    trainingMessage = "Training failed: " + (e.message ?: "not enough valid data")
+                                }
                             } finally {
                                 isTraining = false
                             }
                         }
-                    }, modifier = Modifier.padding(padding)
+                    }                    }, modifier = Modifier.padding(padding)
                 )
                 3 -> HistoryPage(
                     records = forecastHistory, backtest = mobileBacktest, isBacktesting = isBacktesting,
