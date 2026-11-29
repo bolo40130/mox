@@ -27,7 +27,7 @@ class MobileContextBuilderTest {
 
         assertEquals(0.0, context.fundingRate[0], 0.0)
         assertEquals(0.0002, context.fundingRate[1], 0.0)
-        assertEquals(0.0, context.fundingRate[2], 0.0) // funding observation expires after 24 hours only; timestamps here are milliseconds apart
+        assertEquals(0.0002, context.fundingRate[2], 0.0)
         assertEquals(0.0, context.newsCount1h[0], 0.0)
         assertEquals(ln(2.0), context.newsCount1h[1], 1e-9)
         assertEquals(ln(2.0), context.newsCount1h[2], 1e-9)
