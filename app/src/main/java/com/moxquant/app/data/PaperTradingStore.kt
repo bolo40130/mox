@@ -16,6 +16,21 @@ data class PaperAccount(
     val autoSymbol: String?
 )
 
+data class PaperTradingSettings(
+    val positionFraction: Double = 0.20,
+    val leverage: Double = 1.0,
+    val feesEnabled: Boolean = true,
+    val openFeeRate: Double = 0.0007,
+    val closeFeeRate: Double = 0.0007
+) {
+    fun validate() {
+        require(positionFraction.isFinite() && positionFraction in 0.01..1.0)
+        require(leverage.isFinite() && leverage in 1.0..200.0)
+        require(openFeeRate.isFinite() && openFeeRate in 0.0..0.10)
+        require(closeFeeRate.isFinite() && closeFeeRate in 0.0..0.10)
+    }
+}
+
 data class PaperPosition(
     val symbol: String,
     val quantity: Double,
@@ -68,7 +83,7 @@ data class PaperExecution(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 1
+    context.applicationContext, "mox-paper.db", null, 2
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -132,9 +147,46 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             payment REAL NOT NULL,
             UNIQUE(symbol,funding_time)
         )""")
+        createSettingsTable(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    private fun createSettingsTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS paper_settings (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            position_fraction REAL NOT NULL DEFAULT 0.20,
+            leverage REAL NOT NULL DEFAULT 1.0,
+            fees_enabled INTEGER NOT NULL DEFAULT 1,
+            open_fee_rate REAL NOT NULL DEFAULT 0.0007,
+            close_fee_rate REAL NOT NULL DEFAULT 0.0007
+        )""")
+        db.insertWithOnConflict("paper_settings", null, ContentValues().apply {
+            put("id", 1); put("position_fraction", 0.20); put("leverage", 1.0)
+            put("fees_enabled", 1); put("open_fee_rate", 0.0007); put("close_fee_rate", 0.0007)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createSettingsTable(db)
+    }
+
+    fun settings(): PaperTradingSettings = readableDatabase.rawQuery(
+        "SELECT position_fraction,leverage,fees_enabled,open_fee_rate,close_fee_rate FROM paper_settings WHERE id=1",
+        null
+    ).use { cursor ->
+        if (!cursor.moveToFirst()) PaperTradingSettings() else PaperTradingSettings(
+            cursor.getDouble(0), cursor.getDouble(1), cursor.getInt(2) == 1,
+            cursor.getDouble(3), cursor.getDouble(4)
+        )
+    }
+
+    fun updateSettings(settings: PaperTradingSettings) {
+        settings.validate()
+        writableDatabase.insertWithOnConflict("paper_settings", null, ContentValues().apply {
+            put("id", 1); put("position_fraction", settings.positionFraction)
+            put("leverage", settings.leverage); put("fees_enabled", if (settings.feesEnabled) 1 else 0)
+            put("open_fee_rate", settings.openFeeRate); put("close_fee_rate", settings.closeFeeRate)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
 
     fun createAccount(initialCash: Double, currency: String = "USDT") {
         require(initialCash.isFinite() && initialCash > 0.0) { "Initial virtual capital must be positive." }
@@ -263,19 +315,26 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         price: Double,
         sourceOpenTime: Long,
         confidenceThreshold: Double = 0.62,
-        targetFraction: Double = 0.20,
-        leverage: Double = 1.0,
-        feeBps: Double = 7.0,
-        feesEnabled: Boolean = true,
-        openFeeRate: Double = feeBps / 10_000.0,
-        closeFeeRate: Double = feeBps / 10_000.0
+        targetFraction: Double? = null,
+        leverage: Double? = null,
+        feeBps: Double? = null,
+        feesEnabled: Boolean? = null,
+        openFeeRate: Double? = null,
+        closeFeeRate: Double? = null
     ): PaperExecution {
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
-        require(confidenceThreshold in 0.5..0.99 && targetFraction in 0.01..1.0)
-        require(leverage.isFinite() && leverage in 1.0..200.0)
-        require(feeBps.isFinite() && feeBps >= 0.0)
-        require(openFeeRate.isFinite() && openFeeRate in 0.0..0.10)
-        require(closeFeeRate.isFinite() && closeFeeRate in 0.0..0.10)
+        require(confidenceThreshold in 0.5..0.99)
+        require(feeBps == null || (feeBps.isFinite() && feeBps >= 0.0))
+        val saved = settings()
+        val effectiveTargetFraction = targetFraction ?: saved.positionFraction
+        val effectiveLeverage = leverage ?: saved.leverage
+        val effectiveFeesEnabled = feesEnabled ?: saved.feesEnabled
+        val effectiveOpenFeeRate = openFeeRate ?: feeBps?.div(10_000.0) ?: saved.openFeeRate
+        val effectiveCloseFeeRate = closeFeeRate ?: feeBps?.div(10_000.0) ?: saved.closeFeeRate
+        require(effectiveTargetFraction.isFinite() && effectiveTargetFraction in 0.01..1.0)
+        require(effectiveLeverage.isFinite() && effectiveLeverage in 1.0..200.0)
+        require(effectiveOpenFeeRate.isFinite() && effectiveOpenFeeRate in 0.0..0.10)
+        require(effectiveCloseFeeRate.isFinite() && effectiveCloseFeeRate in 0.0..0.10)
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -291,7 +350,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "SELECT quantity,average_entry,leverage FROM paper_positions WHERE symbol=?",
                 arrayOf(symbol)
             ).use { cursor ->
-                if (!cursor.moveToFirst()) Triple(0.0, 0.0, leverage)
+                if (!cursor.moveToFirst()) Triple(0.0, 0.0, effectiveLeverage)
                 else Triple(cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2))
             }
             val current = existing.first
@@ -325,7 +384,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             val target = when (direction) {
                 null -> current
                 0 -> 0.0
-                else -> direction * equity * targetFraction * leverage / price
+                else -> direction * equity * effectiveTargetFraction * effectiveLeverage / price
             }
             val delta = target - current
             val forcedExit = direction == 0 && abs(current) > 1e-12
@@ -334,7 +393,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             } else if (delta > 0) "BUY" else "SELL"
 
             val decisionId = UUID.randomUUID().toString()
-            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; leverage=$leverage; confidenceThreshold=$confidenceThreshold; drawdownHalt=$drawdownHalt; liquidationTriggered=$liquidationTriggered"
+            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; leverage=$effectiveLeverage; confidenceThreshold=$confidenceThreshold; drawdownHalt=$drawdownHalt; liquidationTriggered=$liquidationTriggered"
             db.insertOrThrow("paper_decisions", null, ContentValues().apply {
                 put("id", decisionId); put("symbol", symbol); put("signal", normalizedSignal)
                 put("probability_up", probabilityUp); put("action", action)
@@ -350,8 +409,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val nextQuantity = current + signedDelta
                 val closing = if (current * signedDelta < 0) minOf(abs(current), quantity) else 0.0
                 val opening = (quantity - closing).coerceAtLeast(0.0)
-                val closingFee = if (feesEnabled) closing * price * closeFeeRate else 0.0
-                val openingFee = if (feesEnabled) opening * price * openFeeRate else 0.0
+                val closingFee = if (effectiveFeesEnabled) closing * price * effectiveCloseFeeRate else 0.0
+                val openingFee = if (effectiveFeesEnabled) opening * price * effectiveOpenFeeRate else 0.0
                 val fee = closingFee + openingFee
                 val realized = closing * (price - existing.second) * if (current >= 0) 1.0 else -1.0
                 val nextEntry = when {
@@ -379,7 +438,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     grossTotal to marginTotal
                 }
                 val gross = abs(nextQuantity * price) + otherRisk.first
-                val requiredMargin = abs(nextQuantity * price) / leverage + otherRisk.second
+                val requiredMargin = abs(nextQuantity * price) / effectiveLeverage + otherRisk.second
                 if (nextEquity <= 0 || gross > nextEquity * 200.0 + 1e-8 ||
                     requiredMargin > nextEquity + 1e-8
                 ) throw IllegalArgumentException("Order exceeds available virtual margin or the 200x portfolio exposure limit.")
@@ -390,7 +449,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 } else {
                     db.insertWithOnConflict("paper_positions", null, ContentValues().apply {
                         put("symbol", symbol); put("quantity", nextQuantity); put("average_entry", nextEntry)
-                        put("leverage", leverage); put("updated_at", System.currentTimeMillis())
+                        put("leverage", effectiveLeverage); put("updated_at", System.currentTimeMillis())
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
                 orderId = db.insertOrThrow("paper_trades", null, ContentValues().apply {
