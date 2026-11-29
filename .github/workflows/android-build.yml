@@ -2,9 +2,9 @@ name: Android app build
 
 on:
   push:
-    branches: [main, feature/android-native-app]
+    branches: [main, feature/android-native-app, feature/autonomous-paper-trading]
   pull_request:
-    branches: [main]
+    branches: [main, feature/autonomous-paper-trading]
   workflow_dispatch:
 
 permissions:
