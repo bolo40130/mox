@@ -45,6 +45,11 @@ class MobileQuantModelTest {
         assertTrue(prediction.upperPrice.isFinite())
         assertTrue(prediction.signal in setOf("NO_EDGE", "BULLISH_BIAS", "BEARISH_BIAS"))
 
+        val backtest = requireNotNull(MobileQuantModel.backtest(candles, 4, modelFile))
+        assertTrue(backtest.trades >= 0)
+        assertTrue(backtest.totalReturn.isFinite())
+        assertTrue(backtest.maxDrawdown in 0.0..1.0)
+
         directory.deleteRecursively()
     }
 }
