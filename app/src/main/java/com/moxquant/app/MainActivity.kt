@@ -107,6 +107,15 @@ private fun MoxApp() {
     var mobileBacktest by remember { mutableStateOf<MobileBacktestResult?>(null) }
     var isBacktesting by remember { mutableStateOf(false) }
     var backtestMessage by remember { mutableStateOf<String?>(null) }
+    val paperStore = remember { PaperTradingStore(context.applicationContext) }
+    var paperAccount by remember { mutableStateOf<PaperAccount?>(null) }
+    var paperSummary by remember { mutableStateOf<PaperSummary?>(null) }
+    var paperPositions by remember { mutableStateOf(emptyList<PaperPosition>()) }
+    var paperTrades by remember { mutableStateOf(emptyList<PaperTrade>()) }
+    var paperDecisions by remember { mutableStateOf(emptyList<PaperDecision>()) }
+    var paperMessage by remember { mutableStateOf<String?>(null) }
+    var paperBusy by remember { mutableStateOf(false) }
+    var paperInitialCapital by remember { mutableStateOf("10000") }
     val modelFile = remember(symbol, interval, horizon) {
         File(context.filesDir, "models/" + symbol + "_" + interval + "_" + horizon + ".json")
     }
@@ -138,15 +147,30 @@ private fun MoxApp() {
         mobileBacktest = null
         backtestMessage = null
     }
+    suspend fun refreshPaperState() {
+        val mark = state.ticker?.markPrice?.takeIf { it > 0.0 }
+            ?: state.candles.lastOrNull()?.close
+        val prices = if (mark != null) mapOf(symbol to mark) else emptyMap()
+        val snapshot = withContext(Dispatchers.IO) {
+            Triple(paperStore.account(), paperStore.positions(), paperStore.trades(100))
+        }
+        paperAccount = snapshot.first
+        paperPositions = snapshot.second
+        paperTrades = snapshot.third
+        paperDecisions = withContext(Dispatchers.IO) { paperStore.decisions(100) }
+        paperSummary = withContext(Dispatchers.IO) { paperStore.summary(prices) }
+    }
+
     LaunchedEffect(page, symbol, interval) {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
+        if (page == 4) runCatching { refreshPaperState() }
         if (page == 3) {
             runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
             forecastHistory = runCatching { localStore.loadForecasts(symbol, interval) }.getOrDefault(emptyList())
         }
     }
     LaunchedEffect(symbol, interval, horizon, page) {
-        if (page == 2) {
+        if (page == 2 || page == 4) {
             mobileForecast = null
             val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
             val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
@@ -259,6 +283,8 @@ private fun MoxApp() {
                     NavigationBarItem(selected = page == 3, onClick = { page = 3 },
                         icon = { Icon(Icons.Default.History, null) }, label = { Text("记录") })
                     NavigationBarItem(selected = page == 4, onClick = { page = 4 },
+                        icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text("模拟") })
+                    NavigationBarItem(selected = page == 5, onClick = { page = 5 },
                         icon = { Icon(Icons.Default.Settings, null) }, label = { Text("设置") })
                 }
             }
@@ -389,6 +415,46 @@ private fun MoxApp() {
                             }
                         }
                     }, modifier = Modifier.padding(padding)
+                )
+                4 -> PaperTradingPage(
+                    account = paperAccount, summary = paperSummary, positions = paperPositions,
+                    trades = paperTrades, decisions = paperDecisions, forecast = mobileForecast,
+                    markPrice = state.ticker?.markPrice?.takeIf { it > 0.0 } ?: state.candles.lastOrNull()?.close,
+                    initialCapital = paperInitialCapital, onInitialCapital = { paperInitialCapital = it },
+                    busy = paperBusy, message = paperMessage,
+                    onCreateAccount = {
+                        if (!paperBusy) scope.launch {
+                            paperBusy = true
+                            runCatching {
+                                val capital = paperInitialCapital.toDouble()
+                                withContext(Dispatchers.IO) { paperStore.createAccount(capital, "USDT") }
+                                refreshPaperState()
+                            }.onFailure { paperMessage = it.message ?: "无法创建模拟账户" }
+                            paperBusy = false
+                        }
+                    },
+                    onRunDecision = {
+                        val prediction = mobileForecast
+                        val price = state.ticker?.markPrice?.takeIf { it > 0.0 } ?: state.candles.lastOrNull()?.close
+                        if (!paperBusy && prediction != null && price != null) scope.launch {
+                            paperBusy = true
+                            paperMessage = "AI 正在评估信号并计算模拟仓位..."
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    paperStore.executeForecast(
+                                        symbol, prediction.signal, prediction.probabilityUp, price,
+                                        feeBps = 7.0
+                                    )
+                                }
+                                refreshPaperState()
+                            }.onSuccess {
+                                paperMessage = it.message
+                            }.onFailure { paperMessage = "模拟交易未执行：" + (it.message ?: "未知错误") }
+                            paperBusy = false
+                        }
+                    },
+                    onRefresh = { scope.launch { runCatching { refreshPaperState() } } },
+                    modifier = Modifier.padding(padding)
                 )
                 else -> SettingsPage(
                     modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
