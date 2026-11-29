@@ -54,6 +54,8 @@ def train_model(
     ordered = frame.sort_values("open_time").drop_duplicates("open_time").reset_index(drop=True)
     data = add_direction_target(build_features(ordered), horizon_bars)
     columns = _feature_columns(data)
+    if not columns:
+        raise ValueError("No numeric model features are available.")
     data = data.dropna(subset=columns + ["target", "future_return"]).copy()
     if len(data) < 500:
         raise ValueError(f"Only {len(data)} usable rows; collect more history (minimum 500).")
@@ -115,6 +117,11 @@ def train_model(
     auc = float(roc_auc_score(y, probabilities)) if len(np.unique(y)) == 2 else None
     majority = int(train.target.mean() >= 0.5)
     baseline_accuracy = float(accuracy_score(y, np.full(len(y), majority)))
+    baseline_probability = np.full(len(y), float(train.target.mean()))
+    brier = float(brier_score_loss(y, probabilities))
+    brier_baseline = float(brier_score_loss(y, baseline_probability))
+    accuracy = float(accuracy_score(y, predictions))
+    balanced_accuracy = float(balanced_accuracy_score(y, predictions))
     residuals = actual_returns - predicted_returns
     residual_quantiles = np.quantile(residuals, [0.10, 0.90]).tolist()
     regression_mae = float(mean_absolute_error(actual_returns, predicted_returns))
@@ -122,7 +129,11 @@ def train_model(
         actual_returns, np.full(len(actual_returns), train.future_return.median())
     ))
     model_beats_baseline = (
-        accuracy_score(y, predictions) > baseline_accuracy and auc is not None and auc > 0.5
+        accuracy > baseline_accuracy
+        and balanced_accuracy > 0.5
+        and brier < brier_baseline
+        and auc is not None
+        and auc > 0.5
     )
     metrics = {
         "samples_total": int(len(data)),
@@ -130,9 +141,10 @@ def train_model(
         "samples_calibration": int(len(calibration)),
         "samples_purged": int((split - train_end) + (calibration_split - core_end)),
         "samples_test": int(len(test)),
-        "accuracy": float(accuracy_score(y, predictions)),
-        "balanced_accuracy": float(balanced_accuracy_score(y, predictions)),
-        "brier_score": float(brier_score_loss(y, probabilities)),
+        "accuracy": accuracy,
+        "balanced_accuracy": balanced_accuracy,
+        "brier_score": brier,
+        "brier_baseline": brier_baseline,
         "auc": auc,
         "majority_baseline_accuracy": baseline_accuracy,
         "model_beats_majority_baseline": bool(model_beats_baseline),
@@ -220,11 +232,13 @@ def predict_latest(
     last = data.iloc[-1]
     price = float(last.close)
     low_return = max(-0.99, expected_return + low_residual)
-    high_return = expected_return + high_residual
+    high_return = max(low_return, expected_return + high_residual)
     metrics = artifact["metrics"]
     model_valid = (
-        metrics["model_beats_majority_baseline"]
+        metrics.get("model_beats_majority_baseline", False)
         and metrics.get("walk_forward_beats_baseline", False)
+        and metrics.get("walk_forward_available", False)
+        and metrics.get("walk_forward_fold_consistency", False)
     )
     signal = "NO_EDGE"
     if model_valid:
@@ -238,7 +252,10 @@ def predict_latest(
         "probability_up": p_up,
         "probability_down": 1 - p_up,
         "signal": signal,
-        "signal_gate": "model must beat majority-direction baseline in walk-forward folds and final holdout",
+        "signal_gate": (
+            "requires holdout accuracy, balanced accuracy, Brier skill, AUC, "
+            "and stable purged walk-forward folds to beat their baselines"
+        ),
         "expected_return": expected_return,
         "expected_price": price * (1 + expected_return),
         "empirical_price_band": {
