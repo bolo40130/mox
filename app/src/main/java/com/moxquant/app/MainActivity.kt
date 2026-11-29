@@ -424,6 +424,37 @@ private fun MoxApp() {
                     markPrice = state.ticker?.markPrice?.takeIf { it > 0.0 } ?: state.candles.lastOrNull()?.close,
                     initialCapital = paperInitialCapital, onInitialCapital = { paperInitialCapital = it },
                     busy = paperBusy, message = paperMessage,
+                    autoSupported = interval == "1h" && horizon == 4,
+                    onAutoToggle = { enabled ->
+                        if (!paperBusy) scope.launch {
+                            paperBusy = true
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    if (enabled) {
+                                        require(modelFile.isFile) { "请先训练当前市场的 1h / 4-bar 模型。" }
+                                        paperStore.setAutoEnabled(true, symbol)
+                                    } else {
+                                        paperStore.setAutoEnabled(false)
+                                    }
+                                }
+                                if (enabled) {
+                                    val request = PeriodicWorkRequestBuilder<PaperTradingWorker>(15, TimeUnit.MINUTES)
+                                        .setInputData(Data.Builder().putString("symbol", symbol).build())
+                                        .setConstraints(Constraints.Builder()
+                                            .setRequiredNetworkType(NetworkType.CONNECTED).build())
+                                        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                                        .build()
+                                    WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                                        "mox-paper-trading", ExistingPeriodicWorkPolicy.UPDATE, request
+                                    )
+                                } else {
+                                    WorkManager.getInstance(context).cancelUniqueWork("mox-paper-trading")
+                                }
+                                refreshPaperState()
+                            }.onFailure { paperMessage = it.message ?: "自动模拟交易设置失败" }
+                            paperBusy = false
+                        }
+                    },
                     onCreateAccount = {
                         if (!paperBusy) scope.launch {
                             paperBusy = true
@@ -512,6 +543,8 @@ private fun PaperTradingPage(
     onInitialCapital: (String) -> Unit,
     busy: Boolean,
     message: String?,
+    autoSupported: Boolean,
+    onAutoToggle: (Boolean) -> Unit,
     onCreateAccount: () -> Unit,
     onRunDecision: () -> Unit,
     onRefresh: () -> Unit,
@@ -566,6 +599,23 @@ private fun PaperTradingPage(
                         PaperMetric("已实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.realizedPnl) } ?: "—")
                         PaperMetric("手续费", value?.let { compact(it.fees) } ?: "—")
                         PaperMetric("最大回撤", value?.let { String.format(Locale.US, "%.2f%%", it.maxDrawdown * 100) } ?: "—")
+                    }
+                    Divider(color = Stroke)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("自动模拟交易", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            Text(
+                                if (account.autoEnabled) "运行中 · " + (account.autoSymbol ?: "BTCUSDT") + " · 每 15 分钟检查"
+                                else if (autoSupported) "开启后按 1h / 4-bar 模型自动模拟买卖"
+                                else "自动模式需要选择 1h 周期并使用 4-bar 预测",
+                                color = TextMuted, fontSize = 9.sp
+                            )
+                        }
+                        Switch(
+                            checked = account.autoEnabled,
+                            onCheckedChange = onAutoToggle,
+                            enabled = !busy && (account.autoEnabled || autoSupported)
+                        )
                     }
                 }
             }
