@@ -101,4 +101,34 @@ class MobileQuantModelTest {
         assertNull(MobileQuantModel.technicalSnapshot(candles))
     }
 
+    @Test
+    fun trainingRejectsPrimaryCandleGapsInsteadOfCompressingSamples() {
+        val candles = (0 until 800).map { index ->
+            val price = 100.0 + index * 0.001 + sin(index / 13.0) * 2.0
+            Candle(
+                openTime = index * 300_000L,
+                open = price,
+                high = price + 1.0,
+                low = price - 1.0,
+                close = price + 0.1,
+                volume = 10.0,
+                closeTime = (index + 1) * 300_000L - 1L
+            )
+        }
+        val gapCandles = candles.filterIndexed { index, _ -> index != 400 }
+        val otherCandles = candles.map { it.copy(
+            open = it.open * .5, high = it.high * .5, low = it.low * .5, close = it.close * .5
+        ) }
+        val directory = Files.createTempDirectory("mox-mobile-gap").toFile()
+        val failure = runCatching {
+            MobileQuantModel.train(
+                gapCandles, 4, File(directory, "BTCUSDT_5m_4.json"),
+                otherAssetCandles = otherCandles
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException && failure.message.orEmpty().contains("gaps"))
+        directory.deleteRecursively()
+    }
+
 }
