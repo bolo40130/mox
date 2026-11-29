@@ -184,7 +184,7 @@ private fun MoxApp() {
                             Column {
                                 Text("MOX QUANT", color = TextMain, fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                                Text("PERPETUAL MARKET INTELLIGENCE", color = TextMuted,
+                                Text("永续合约行情分析", color = TextMuted,
                                     fontSize = 8.sp, letterSpacing = 1.sp)
                             }
                         }
@@ -196,7 +196,7 @@ private fun MoxApp() {
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(6.dp).background(if (state.isOffline) Down else Up, CircleShape))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (state.isOffline) "OFFLINE" else "LIVE DATA",
+                                Text(if (state.isOffline) "离线缓存" else "实时行情",
                                     color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -409,19 +409,19 @@ private fun MarketPage(
             color = TextMuted, fontSize = 10.sp)
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard("24H HIGH", ticker?.let { "$" + formatPrice(it.highPrice) } ?: "—", Modifier.weight(1f))
-            MetricCard("24H LOW", ticker?.let { "$" + formatPrice(it.lowPrice) } ?: "—", Modifier.weight(1f))
-            MetricCard("FUNDING", ticker?.let { String.format(Locale.US, "%.4f%%", it.fundingRate * 100) } ?: "—", Modifier.weight(1f))
+            MetricCard("24H 最高", ticker?.let { "$" + formatPrice(it.highPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard("24H 最低", ticker?.let { "$" + formatPrice(it.lowPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard("资金费率", ticker?.let { String.format(Locale.US, "%.4f%%", it.fundingRate * 100) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard("MARK PRICE", ticker?.let { "$" + formatPrice(it.markPrice) } ?: "—", Modifier.weight(1f))
-            MetricCard("OPEN INTEREST", ticker?.let { compact(it.openInterest) } ?: "—", Modifier.weight(1f))
-            MetricCard("SPREAD", ticker?.spreadBps?.let { String.format(Locale.US, "%.2f bps", it) } ?: "—", Modifier.weight(1f))
+            MetricCard("标记价格", ticker?.let { "$" + formatPrice(it.markPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard("持仓量", ticker?.let { compact(it.openInterest) } ?: "—", Modifier.weight(1f))
+            MetricCard("买卖价差", ticker?.spreadBps?.let { String.format(Locale.US, "%.2f bps", it) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("PRICE CHART", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
+            Text("K线图", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
             Spacer(Modifier.weight(1f))
             Text("BINANCE USDⓈ-M", color = TextMuted, fontSize = 9.sp)
         }
@@ -472,9 +472,9 @@ private fun MarketPage(
         Spacer(Modifier.height(12.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
             Column(Modifier.padding(12.dp)) {
-                Text("MARKET CONTEXT", color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("合约数据概览", color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(5.dp))
-                Text("Read-only public market feed. Mark/index price, funding, open interest and order-book spread are context indicators, not standalone signals.",
+                Text("只读公共行情数据。标记/指数价格、资金费率、持仓量和盘口价差仅作为辅助背景，不应单独作为交易信号。",
                     color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
@@ -542,8 +542,8 @@ private fun NewsPage(
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("NEWS & SENTIMENT", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                Text("Crypto headlines", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("新闻与市场情绪", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text("加密市场快讯", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
             Button(onClick = onRefresh, enabled = !isLoading,
                 colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
@@ -554,7 +554,7 @@ private fun NewsPage(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("Public RSS feeds · Headlines are scored with transparent keyword rules, not an AI financial analyst.",
+        Text("公开 RSS 新闻源 · 使用可解释的关键词规则进行情绪评分，并非 AI 金融分析结论。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -573,7 +573,7 @@ private fun NewsPage(
         Spacer(Modifier.height(10.dp))
         if (visible.isEmpty()) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Text("No headlines stored yet. Tap update to fetch public RSS news.",
+                Text("本地还没有新闻记录。点击更新以获取公开 RSS 新闻。",
                     Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp)
             }
         } else {
@@ -630,13 +630,13 @@ private fun ForecastPage(
     LaunchedEffect(symbol, interval) { candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0) }
 
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("ON-DEVICE MODEL", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("手机本地模型", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
-        Text("Forecast workspace", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("走势预测", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(5.dp))
         Text(symbol + " · " + interval + " · local training on this phone", color = TextMuted, fontSize = 10.sp)
         Spacer(Modifier.height(14.dp))
-        Text("FORECAST HORIZON · CANDLES", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text("预测周期 · K线根数", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             listOf(1, 4, 12, 24, 48).forEach { value ->
@@ -650,7 +650,7 @@ private fun ForecastPage(
         Spacer(Modifier.height(12.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
             Column(Modifier.padding(13.dp)) {
-                Text("LOCAL DATASET", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("本地行情数据", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(5.dp))
                 Text(candleCount.toString() + " closed candles cached", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text("For more training data, sync 180 days from Settings. At least 700 candles are required.",
@@ -738,9 +738,9 @@ private fun HistoryPage(
     }.average()
     val returnMae = if (evaluated.isEmpty()) null else evaluated.map { kotlin.math.abs(it.expectedReturn - it.actualReturn!!) }.average()
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("PERFORMANCE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("表现统计", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
-        Text("Forecast history", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("预测历史", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricCard("RECORDED", records.size.toString(), Modifier.weight(1f))
@@ -753,7 +753,7 @@ private fun HistoryPage(
             MetricCard("RETURN MAE", returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(14.dp))
-        Text("MODEL HOLDOUT BACKTEST", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text("模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
         Button(onClick = onRunBacktest, enabled = !isBacktesting,
             modifier = Modifier.fillMaxWidth(),
@@ -784,7 +784,7 @@ private fun HistoryPage(
                 color = if (backtest.edgeApproved) Up else Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
         }
         Spacer(Modifier.height(14.dp))
-        Text("RECORDED FORECASTS", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text("历史预测记录", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
         if (records.isEmpty()) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -841,9 +841,9 @@ private fun SettingsPage(
     onSyncHistory: () -> Unit
 ) {
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("PREFERENCES", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("设置", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
-        Text("App settings", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("应用设置", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(14.dp))
         SettingRow("Device", "ROG Phone 7 · Snapdragon 8 Gen 2")
         SettingRow("Architecture", "Native Android · Kotlin · Jetpack Compose")
@@ -853,7 +853,7 @@ private fun SettingsPage(
         SettingRow("Permissions", "Internet only · no exchange API key")
         SettingRow("Trading", "Disabled · read-only research")
         Spacer(Modifier.height(16.dp))
-        Text("HISTORICAL DATA", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text("历史行情数据", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text("Download selected history range for " + symbol + " · " + interval + ". Daily models need a longer history than intraday models.",
             color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
@@ -879,7 +879,7 @@ private fun SettingsPage(
             Text(syncMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         }
         Spacer(Modifier.height(14.dp))
-        Text("DERIVATIVES CONTEXT", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text("衍生品数据", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text("Download up to 30 days of historical funding and 5-minute open-interest observations. Binance retention limits apply to open interest.",
             color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
