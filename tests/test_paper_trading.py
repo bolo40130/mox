@@ -178,3 +178,25 @@ def test_perpetual_funding_is_applied_once_and_not_before_position_open(tmp_path
     assert ledger.account().cash == pytest.approx(9_999.9)
     assert ledger.performance()["funding_pnl"] == pytest.approx(-0.1)
     assert ledger.performance()["net_realized_pnl"] == pytest.approx(-0.1)
+
+
+def test_forecast_decision_is_idempotent_per_closed_candle(tmp_path):
+    ledger = PaperTradingLedger(tmp_path / "paper.sqlite3")
+    ledger.create_account(initial_cash=10_000)
+    forecast = {
+        "signal": "UP", "probability_up": 0.8,
+        "as_of": "2025-01-02T00:04:59.999000+00:00",
+    }
+    first = apply_model_forecast(
+        ledger, account_id="default", symbol="BTCUSDT", market="perpetual",
+        forecast=forecast, price=100, fee_bps=0,
+    )
+    second = apply_model_forecast(
+        ledger, account_id="default", symbol="BTCUSDT", market="perpetual",
+        forecast=forecast, price=101, fee_bps=0,
+    )
+    assert first["executed"] is True
+    assert second["duplicate"] is True
+    assert second["order_id"] == first["order_id"]
+    assert len(ledger.orders()) == 1
+    assert len(ledger.decisions()) == 1
