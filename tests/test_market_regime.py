@@ -33,6 +33,8 @@ def test_regime_returns_finite_risk_context():
     assert report["risk_level"] in {"NORMAL", "ELEVATED", "HIGH"}
     assert np.isfinite(report["atr_percent"])
     assert report["atr_percent"] >= 0
+    assert 0.0 <= report["atr_percentile_rank"] <= 100.0
+    assert report["atr_90th_percentile_threshold"] >= 0
 
 def test_regime_reports_higher_timeframe_alignment_and_cross_asset_coupling():
     frame = _candles(np.linspace(100, 160, 180))
