@@ -1,6 +1,7 @@
 package com.moxquant.app.model
 
 import com.moxquant.app.data.Candle
+import com.moxquant.app.data.FundingObservation
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.sin
@@ -59,10 +60,16 @@ class MobileQuantModelTest {
         ) })
         assertTrue(prediction.signal in setOf("NO_EDGE", "BULLISH_BIAS", "BEARISH_BIAS"))
 
-        val backtest = requireNotNull(MobileQuantModel.backtest(candles, 4, modelFile, otherAssetCandles = otherCandles))
+        val fundingRows = (0..candles.lastIndex step 96).map { index ->
+            FundingObservation(index * 300_000L, 0.0001, candles[index].close)
+        }
+        val backtest = requireNotNull(MobileQuantModel.backtest(
+            candles, 4, modelFile, fundingRows = fundingRows, otherAssetCandles = otherCandles
+        ))
         assertTrue(backtest.trades >= 0)
         assertTrue(backtest.totalReturn.isFinite())
         assertTrue(backtest.maxDrawdown in 0.0..1.0)
+        assertNull(MobileQuantModel.backtest(candles, 4, modelFile, otherAssetCandles = otherCandles))
 
         val corrupted = JSONObject(modelFile.readText(Charsets.UTF_8))
             .put("directionWeights", JSONArray())
