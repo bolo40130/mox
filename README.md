@@ -76,7 +76,7 @@ See `.env.example`. Public market-data endpoints do not require API credentials.
 
 ## Data integrity and safety
 
-This is research software, not financial advice, not a promise of accuracy and not an execution bot. Never trust a forecast without out-of-sample validation. Only closed candles are ingested. Derivative, news, cross-asset and higher-timeframe joins are backward-looking and must not expose future observations to historical rows. Do not connect trading keys or enable automatic order placement in this project.
+This is research software, not financial advice, not a promise of accuracy and not an execution bot. Never trust a forecast without out-of-sample validation. Only closed candles are ingested. Derivative, news, cross-asset and higher-timeframe joins are backward-looking and must not expose future observations to historical rows. Do not connect trading keys or enable automatic order placement in this project. The Android debug build and Python quality/test workflows are run from the integrated `main` branch before distributing an installable APK.
 
 ## Architecture
 
