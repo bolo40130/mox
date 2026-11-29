@@ -631,7 +631,12 @@ private fun ForecastPage(
     val context = LocalContext.current
     val store = remember { LocalMarketStore(context.applicationContext) }
     var candleCount by remember { mutableIntStateOf(0) }
-    LaunchedEffect(symbol, interval) { candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0) }
+    var pairedCandleCount by remember { mutableIntStateOf(0) }
+    val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+    LaunchedEffect(symbol, interval) {
+        candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0)
+        pairedCandleCount = runCatching { store.loadAllCandles(otherSymbol, interval).size }.getOrDefault(0)
+    }
 
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("手机本地模型", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -656,13 +661,14 @@ private fun ForecastPage(
             Column(Modifier.padding(13.dp)) {
                 Text("本地行情数据", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(5.dp))
-                Text(candleCount.toString() + " closed candles cached", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("For more training data, sync 180 days from Settings. At least 700 candles are required.",
+                Text(candleCount.toString() + " " + symbol + " candles cached", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(pairedCandleCount.toString() + " " + otherSymbol + " paired candles cached", color = TextMuted, fontSize = 11.sp)
+                Text("Sync both BTC and ETH for this timeframe. At least 700 candles per market are required for cross-asset training.",
                     color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
         Spacer(Modifier.height(10.dp))
-        Button(onClick = onTrain, enabled = !isTraining && candleCount >= 700,
+        Button(onClick = onTrain, enabled = !isTraining && candleCount >= 700 && pairedCandleCount >= 700,
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg, disabledContainerColor = PanelAlt)) {
             if (isTraining) CircularProgressIndicator(Modifier.size(16.dp), color = Bg, strokeWidth = 2.dp)
