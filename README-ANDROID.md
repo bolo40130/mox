@@ -34,7 +34,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 5. Open **Forecast**, choose a horizon and train the on-device model.
 6. Generate / record forecasts, then use **History** to inspect exact-horizon outcomes and the chronological holdout backtest.
 
-The first sync needs an internet connection. Once downloaded, candle history, headlines and model files remain in private app storage and can be reused offline.
+The first sync needs an internet connection. WorkManager refreshes public market snapshots every 15 minutes and RSS headlines about every 6 hours when Android permits background work. Once downloaded, candle history, headlines and model files remain in private app storage and can be reused offline.
 
 ## Local storage and network behavior
 
