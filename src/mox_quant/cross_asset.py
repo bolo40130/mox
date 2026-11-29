@@ -42,7 +42,7 @@ def merge_cross_asset_features(
         left_on="open_time",
         right_on="companion_close_time",
         direction="backward",
-        tolerance=interval * 2,
+        tolerance=interval,
         allow_exact_matches=True,
     ).drop(columns=["companion_close_time"], errors="ignore")
     other_return = f"{prefix}_ret_1"
