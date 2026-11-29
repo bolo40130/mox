@@ -17,7 +17,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val account = paper.account() ?: return@withContext Result.success()
             if (!account.autoEnabled) return@withContext Result.success()
 
-            val symbol = inputData.getString("symbol") ?: "BTCUSDT"
+            val symbol = account.autoSymbol?.takeIf { it.isNotBlank() } ?: return@withContext Result.success()
             val interval = "1h"
             val horizon = 4
             val otherSymbol = if (symbol == "BTCUSDT") "ETHUSDT" else "BTCUSDT"
@@ -32,6 +32,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val otherHistory = store.loadAllCandles(otherSymbol, interval)
             val fundingRows = store.loadFunding(symbol)
             paper.applyFunding(symbol, fundingRows, ticker.markPrice)
+            paper.liquidateBreachedPositions(mapOf(symbol to ticker.markPrice))
             val modelFile = File(
                 applicationContext.filesDir,
                 "models/" + symbol + "_" + interval + "_" + horizon + ".json"

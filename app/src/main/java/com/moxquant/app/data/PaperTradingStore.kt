@@ -559,4 +559,93 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             fundingPnl, equity / account.initialCash - 1.0, snapshots, gross
         )
     }
+
+    /**
+     * Checks isolated-position maintenance margin using the latest mark prices.
+     * Educational approximation only: it uses a default maintenance rate and a
+     * separate simulated liquidation fee, not a complete exchange liquidation engine.
+     */
+    fun liquidateBreachedPositions(
+        markPrices: Map<String, Double>,
+        maintenanceMarginRate: Double = 0.005,
+        liquidationFeeRate: Double = 0.005
+    ): List<String> {
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
+        require(liquidationFeeRate.isFinite() && liquidationFeeRate in 0.0..0.05)
+        val db = writableDatabase
+        val liquidated = mutableListOf<String>()
+        db.beginTransaction()
+        try {
+            val cashAtStart = db.rawQuery(
+                "SELECT cash FROM paper_account WHERE id=1", null
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getDouble(0) else null }
+                ?: return emptyList()
+            var cash = cashAtStart
+            val feeSettings = settings()
+            val openPositions = db.rawQuery(
+                "SELECT symbol,quantity,average_entry,leverage FROM paper_positions", null
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(
+                        PaperPosition(cursor.getString(0), cursor.getDouble(1),
+                            cursor.getDouble(2), cursor.getDouble(3))
+                    )
+                }
+            }
+            openPositions.forEach { position ->
+                val mark = markPrices[position.symbol] ?: return@forEach
+                if (!mark.isFinite() || mark <= 0.0) return@forEach
+                val quantity = position.quantity
+                val notional = abs(quantity * mark)
+                val isolatedMargin = abs(quantity * position.averageEntry) /
+                    position.leverage.coerceIn(1.0, 200.0)
+                val unrealized = quantity * (mark - position.averageEntry)
+                val isolatedEquity = isolatedMargin + unrealized
+                val maintenance = notional * maintenanceMarginRate
+                if (isolatedEquity > maintenance) return@forEach
+
+                val realized = unrealized
+                val closeFee = if (feeSettings.feesEnabled) notional * feeSettings.closeFeeRate else 0.0
+                val liquidationFee = notional * liquidationFeeRate
+                val totalFees = closeFee + liquidationFee
+                cash += realized - totalFees
+                val decisionId = UUID.randomUUID().toString()
+                val now = System.currentTimeMillis()
+                val side = if (quantity > 0.0) "SELL" else "BUY"
+                db.insertOrThrow("paper_decisions", null, ContentValues().apply {
+                    put("id", decisionId); put("symbol", position.symbol)
+                    put("signal", "LIQUIDATION"); put("probability_up", 0.5)
+                    put("action", "LIQUIDATION")
+                    put("rationale", "Mark-price isolated margin breach: isolatedEquity=$isolatedEquity; maintenance=$maintenance; mark=$mark; simulatedLiquidationFee=$liquidationFee")
+                    put("source_open_time", now); put("created_at", now)
+                })
+                db.insertOrThrow("paper_trades", null, ContentValues().apply {
+                    put("symbol", position.symbol); put("side", "LIQUIDATION_$side")
+                    put("quantity", abs(quantity)); put("price", mark)
+                    put("notional", notional); put("fee", totalFees)
+                    put("realized_pnl", realized); put("signal", "LIQUIDATION")
+                    put("decision_id", decisionId); put("created_at", now)
+                })
+                db.delete("paper_positions", "symbol=?", arrayOf(position.symbol))
+                liquidated += position.symbol
+            }
+            if (liquidated.isNotEmpty()) {
+                db.execSQL("UPDATE paper_account SET cash=? WHERE id=1", arrayOf(cash))
+                val initial = db.rawQuery(
+                    "SELECT initial_cash FROM paper_account WHERE id=1", null
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getDouble(0) else 0.0 }
+                db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
+                    put("timestamp", System.currentTimeMillis()); put("equity", cash)
+                    put("roi", if (initial > 0.0) cash / initial - 1.0 else 0.0)
+                    put("gross_exposure", 0.0)
+                })
+            }
+            db.setTransactionSuccessful()
+            return liquidated
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+
 }
