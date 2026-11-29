@@ -319,8 +319,17 @@ object MobileQuantModel {
         slippageBps: Double = 2.0
     ): MobileBacktestResult? {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
+        if (!feeBps.isFinite() || feeBps < 0.0 || !slippageBps.isFinite() || slippageBps < 0.0) {
+            throw IllegalArgumentException("Fees and slippage must be finite, non-negative basis points")
+        }
         if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        if (ordered.any {
+                !it.open.isFinite() || !it.high.isFinite() || !it.low.isFinite() ||
+                    !it.close.isFinite() || !it.volume.isFinite() ||
+                    it.open <= 0.0 || it.high <= 0.0 || it.low <= 0.0 || it.close <= 0.0 || it.volume < 0.0
+            }) return null
+        if (fundingRows.any { !it.fundingRate.isFinite() || !it.markPrice.isFinite() || it.markPrice < 0.0 }) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
@@ -533,7 +542,7 @@ object MobileQuantModel {
         val realizedVol = sqrt(returnVariance / 20.0)
         val current = candles[i]
         val closePrice = max(current.close, 1e-12)
-        return doubleArrayOf(
+        val featureVector = doubleArrayOf(
             close[i] / close[i - 1] - 1.0,
             close[i] / close[i - 3] - 1.0,
             close[i] / close[i - 6] - 1.0,
@@ -558,6 +567,7 @@ object MobileQuantModel {
             context.crossAssetVolatility20[i], context.crossAssetEma20Distance[i],
             context.crossAssetCorrelation20[i]
         )
+        return featureVector.takeIf { values -> values.all { it.isFinite() } }
     }
 
     private fun ema(values: DoubleArray, period: Int): DoubleArray {
