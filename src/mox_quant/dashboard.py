@@ -15,6 +15,7 @@ from mox_quant.forecast_history import (
 from mox_quant.modeling import predict_latest, train_model
 from mox_quant.paper_trading import PaperTradingLedger, apply_model_forecast
 from mox_quant.providers.binance import BinanceFuturesClient
+from mox_quant.providers.stooq import StooqEquityClient
 from mox_quant.providers.news import fetch_news
 from mox_quant.refresh import refresh_context
 
@@ -249,13 +250,16 @@ if paper_account is None:
 else:
     paper_prices = {}
     for position in paper.positions("default"):
-        if position.market == "perpetual":
-            try:
+        try:
+            if position.market == "perpetual":
                 paper_prices[position.symbol] = float(
                     client.fetch_mark_price(position.symbol)["markPrice"]
                 )
-            except Exception:
-                paper_prices[position.symbol] = position.average_entry
+            else:
+                stock_mark = StooqEquityClient().fetch_daily(position.symbol, 60)
+                paper_prices[position.symbol] = float(stock_mark.iloc[-1]["close"])
+        except Exception:
+            paper_prices[position.symbol] = position.average_entry
     if symbol not in paper_prices and not raw.empty:
         paper_prices[symbol] = float(raw.iloc[-1].close)
     paper_summary = paper.summary(paper_prices, "default")
