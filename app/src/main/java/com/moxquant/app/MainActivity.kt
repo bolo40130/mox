@@ -132,14 +132,16 @@ private fun MoxApp() {
         }
     }
     LaunchedEffect(symbol, interval, horizon, page) {
-        val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
-        mobileForecast = withContext(Dispatchers.Default) {
-            runCatching {
-                MobileQuantModel.predict(
-                    localStore.loadAllCandles(symbol, interval), horizon, modelFile, asset,
-                    localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"), localStore.loadNews()
-                )
-            }.getOrNull()
+        if (page == 2) {
+            val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
+            mobileForecast = withContext(Dispatchers.Default) {
+                runCatching {
+                    MobileQuantModel.predict(
+                        localStore.loadAllCandles(symbol, interval), horizon, modelFile, asset,
+                        localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"), localStore.loadNews()
+                    )
+                }.getOrNull()
+            }
         }
         trainingMessage = null
     }
