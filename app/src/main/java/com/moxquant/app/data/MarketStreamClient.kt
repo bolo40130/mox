@@ -1,0 +1,101 @@
+package com.moxquant.app.data
+
+import android.os.Handler
+import android.os.Looper
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+data class MarketStreamUpdate(
+    val lastPrice: Double? = null,
+    val priceChangePercent: Double? = null,
+    val markPrice: Double? = null,
+    val indexPrice: Double? = null,
+    val fundingRate: Double? = null
+)
+
+class MarketStreamClient {
+    private val main = Handler(Looper.getMainLooper())
+    private val client = OkHttpClient.Builder()
+        .pingInterval(20, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .build()
+    private var socket: WebSocket? = null
+    private var active = false
+    private var retryDelay = 2_000L
+    private var currentSymbol = ""
+    private var callback: ((MarketStreamUpdate) -> Unit)? = null
+
+    private val reconnect = Runnable { openSocket() }
+
+    fun connect(symbol: String, onUpdate: (MarketStreamUpdate) -> Unit) {
+        close()
+        currentSymbol = symbol.lowercase(Locale.US)
+        callback = onUpdate
+        active = true
+        retryDelay = 2_000L
+        openSocket()
+    }
+
+    private fun openSocket() {
+        if (!active || currentSymbol.isBlank()) return
+        val streams = currentSymbol + "@ticker/" + currentSymbol + "@markPrice@1s"
+        val request = Request.Builder()
+            .url("wss://fstream.binance.com/stream?streams=" + streams)
+            .build()
+        socket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                retryDelay = 2_000L
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                runCatching {
+                    val root = JSONObject(text)
+                    val data = root.optJSONObject("data") ?: root
+                    when (data.optString("e")) {
+                        "24hrTicker" -> MarketStreamUpdate(
+                            lastPrice = data.optString("c").toDoubleOrNull(),
+                            priceChangePercent = data.optString("P").toDoubleOrNull()
+                        )
+                        "markPriceUpdate" -> MarketStreamUpdate(
+                            markPrice = data.optString("p").toDoubleOrNull(),
+                            indexPrice = data.optString("i").toDoubleOrNull(),
+                            fundingRate = data.optString("r").toDoubleOrNull()
+                        )
+                        else -> null
+                    }
+                }.getOrNull()?.let { update ->
+                    main.post { if (active) callback?.invoke(update) }
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                scheduleReconnect()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                scheduleReconnect()
+            }
+        })
+    }
+
+    private fun scheduleReconnect() {
+        if (!active) return
+        main.removeCallbacks(reconnect)
+        main.postDelayed(reconnect, retryDelay)
+        retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
+    }
+
+    fun close() {
+        active = false
+        main.removeCallbacks(reconnect)
+        socket?.close(1000, "screen stopped")
+        socket = null
+        callback = null
+    }
+}
