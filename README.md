@@ -18,10 +18,10 @@ See [README-ANDROID.md](README-ANDROID.md) for the mobile app implementation and
 - Python research ensemble: gradient-boosted trees and random forests for directional probabilities and expected-return regression. The Android runtime intentionally uses a separate small regularized logistic / linear model to control RAM, latency and energy use; larger mobile models must prove stable out-of-sample gains before adoption.
 - Forecast output: up/down probability, baseline-gated no-edge signal, expected return/price and a holdout-residual price band.
 - Validation: expanding-window walk-forward folds, a separate chronological probability-calibration slice, a final purged holdout, majority and Brier baselines, balanced accuracy, fold consistency, edge precision/coverage, Brier score, 10-bin expected calibration error (ECE), AUC and regression MAE/RMSE. Directional signals are withheld unless holdout and walk-forward evidence beat their baselines.
-- Backtesting: next-bar execution, configurable threshold, taker fees, slippage, funding events, drawdown, Sharpe, profit factor and equity-curve persistence. Optional volatility targeting sizes exposure from lagged realized volatility and enforces a configurable maximum exposure (no leverage by default).
+- Backtesting: next-bar execution, configurable threshold, taker fees, slippage, funding events, drawdown, Sharpe, profit factor and equity-curve persistence. Funding events are aligned only to their actual settlement candles; a backtest is refused when the stored event series does not cover the complete holdout window or contains a settlement gap, rather than silently treating missing history as zero cost. Optional volatility targeting sizes exposure from lagged realized volatility and enforces a configurable maximum exposure (no leverage by default).
 - Forecast ledger: each live forecast is recorded once per source candle and horizon, then scored against actual future closed candles when the horizon matures.
 - Optional Python Streamlit research dashboard for data collection, training, forecasts, data-quality review, backtesting and realized forecast monitoring.
-- Data-quality checks: gaps, duplicates, invalid OHLC, nonpositive prices, negative volume and missing numeric values.
+- Data-quality checks: gaps, irregular intervals, duplicate or off-grid timestamps, wrong candle duration, invalid OHLC, nonpositive prices, negative volume and missing or non-finite numeric values.
 
 ## Quick start
 
@@ -36,7 +36,7 @@ Requires Python 3.11+.
 Collect both markets at all supported timeframes, plus derivative data and recent news:
 
     mox collect-bundle --days 180
-    mox derivatives --days 30
+    mox derivatives --days 365
     mox news
     mox quality --symbol BTCUSDT --interval 5m
     mox quality --symbol ETHUSDT --interval 5m
