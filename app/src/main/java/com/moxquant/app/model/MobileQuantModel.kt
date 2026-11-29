@@ -54,7 +54,7 @@ data class MobileForecast(
     val sourcePrice: Double
 )
 
-private data class Sample(val x: DoubleArray, val direction: Double, val futureReturn: Double)
+private data class Sample(val x: DoubleArray, val direction: Double, val futureReturn: Double, val candleIndex: Int)
 private data class Indicators(
     val close: DoubleArray,
     val ema12: DoubleArray,
@@ -98,7 +98,9 @@ object MobileQuantModel {
 
     fun technicalSnapshot(candles: List<Candle>): TechnicalSnapshot? {
         if (candles.size < 51) return null
-        val ordered = candles.sortedBy { it.openTime }
+        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val intervalMillis = inferIntervalMillis(ordered) ?: return null
+        if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
         val emptyContext = MobileContextBuilder.build(ordered, "BTC", emptyList(), emptyList(), emptyList())
         val features = featureAt(ordered, ordered.lastIndex, prepare(ordered, emptyContext)) ?: return null
         return TechnicalSnapshot(
@@ -269,7 +271,7 @@ object MobileQuantModel {
         val netReturns = ArrayList<Double>()
         var index = holdoutStart
         while (index < samples.size) {
-            val candleIndex = index + 50
+            val candleIndex = samples[index].candleIndex
             val entryIndex = candleIndex + 1
             val exitIndex = candleIndex + horizon
             if (exitIndex >= ordered.size || entryIndex >= ordered.size) break
@@ -296,7 +298,8 @@ object MobileQuantModel {
                     netReturns.add((marketReturn - costs - fundingCost).coerceAtLeast(-1.0))
                 }
             }
-            index += horizon.coerceAtLeast(1)
+            nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
+            index++
         }
         var equity = 1.0
         var peak = 1.0
@@ -335,7 +338,7 @@ object MobileQuantModel {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         if (!modelFile.isFile || candles.size < 60 || otherAssetCandles.size < 700) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
-        val ordered = candles.sortedBy { it.openTime }
+        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val xRaw = featureAt(ordered, ordered.size - 1, prepare(ordered, context)) ?: return null
         val x = normalize(xRaw, model.means, model.scales)
@@ -370,6 +373,28 @@ object MobileQuantModel {
             if (futureReturn.isFinite()) rows.add(Sample(x, if (futureReturn > 0) 1.0 else 0.0, futureReturn))
         }
         return rows
+    }
+
+    private fun inferIntervalMillis(candles: List<Candle>): Long? {
+        if (candles.size < 2) return null
+        val frequencies = HashMap<Long, Int>()
+        for (i in 1 until minOf(candles.size, 2_000)) {
+            val delta = candles[i].openTime - candles[i - 1].openTime
+            if (delta > 0) frequencies[delta] = (frequencies[delta] ?: 0) + 1
+        }
+        return frequencies.maxByOrNull { it.value }?.key
+    }
+
+    private fun hasContiguousWindow(
+        candles: List<Candle>, index: Int, lookback: Int, horizon: Int, intervalMillis: Long
+    ): Boolean {
+        val first = index - lookback
+        val last = index + horizon
+        if (first < 0 || last >= candles.size) return false
+        for (i in first + 1..last) {
+            if (candles[i].openTime - candles[i - 1].openTime != intervalMillis) return false
+        }
+        return true
     }
 
     private fun prepare(candles: List<Candle>, context: MobileContextFeatures): Indicators {
