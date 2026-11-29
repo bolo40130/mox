@@ -1,0 +1,62 @@
+package com.moxquant.app.worker
+
+import android.content.Context
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.moxquant.app.data.LocalMarketStore
+import com.moxquant.app.data.PaperTradingStore
+import com.moxquant.app.model.MobileQuantModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class PaperTradingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            val paper = PaperTradingStore(applicationContext)
+            val account = paper.account() ?: return@withContext Result.success()
+            if (!account.autoEnabled) return@withContext Result.success()
+
+            val symbol = inputData.getString("symbol") ?: "BTCUSDT"
+            val interval = "1h"
+            val horizon = 4
+            val otherSymbol = if (symbol == "BTCUSDT") "ETHUSDT" else "BTCUSDT"
+            val store = LocalMarketStore(applicationContext)
+            val ticker = store.loadTicker(symbol) ?: return@withContext Result.retry()
+            val intervalMillis = 3_600_000L
+            if (ticker.markPrice <= 0.0 || System.currentTimeMillis() - ticker.updatedAt > intervalMillis * 3) {
+                return@withContext Result.retry()
+            }
+
+            val history = store.loadAllCandles(symbol, interval)
+            val otherHistory = store.loadAllCandles(otherSymbol, interval)
+            val modelFile = File(
+                applicationContext.filesDir,
+                "models/" + symbol + "_" + interval + "_" + horizon + ".json"
+            )
+            if (!modelFile.isFile || history.size < 750 || otherHistory.size < 750) {
+                return@withContext Result.success()
+            }
+            val asset = if (symbol == "BTCUSDT") "BTC" else "ETH"
+            val forecast = withContext(Dispatchers.Default) {
+                MobileQuantModel.predict(
+                    history, horizon, modelFile, asset,
+                    store.loadFunding(symbol), store.loadOpenInterest(symbol, "5m"),
+                    store.loadNews(), otherHistory
+                )
+            } ?: return@withContext Result.success()
+
+            paper.executeForecast(
+                symbol = symbol, signal = forecast.signal,
+                probabilityUp = forecast.probabilityUp, price = ticker.markPrice,
+                confidenceThreshold = 0.62, targetFraction = 0.20,
+                leverage = 1.0, feeBps = 7.0
+            )
+            Result.success()
+        } catch (_: IllegalArgumentException) {
+            Result.success()
+        } catch (_: Exception) {
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
+        }
+    }
+}
