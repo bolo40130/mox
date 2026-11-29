@@ -155,25 +155,28 @@ object MobileQuantModel {
         val usedRows = (0 until trainRows.size step stride).toList()
         val positiveWeight = usedRows.size / (2.0 * usedRows.count { trainRows[it].direction > .5 }.coerceAtLeast(1))
         val negativeWeight = usedRows.size / (2.0 * usedRows.count { trainRows[it].direction <= .5 }.coerceAtLeast(1))
+        val trainingX = Array(usedRows.size) { row -> normalize(trainRows[usedRows[row]].x, means, scales) }
+        val trainingDirections = DoubleArray(usedRows.size) { trainRows[usedRows[it]].direction }
+        val trainingReturns = DoubleArray(usedRows.size) { trainRows[usedRows[it]].futureReturn }
 
         repeat(180) { iteration ->
             val gradients = DoubleArray(featureNames.size)
             var biasGradient = 0.0
-            usedRows.forEach { index ->
-                val row = trainRows[index]
-                val x = normalize(row.x, means, scales)
+            for (rowIndex in trainingX.indices) {
+                val x = trainingX[rowIndex]
+                val label = trainingDirections[rowIndex]
                 val p = sigmoid(dot(directionWeights, x) + directionBias)
-                val classWeight = if (row.direction > .5) positiveWeight else negativeWeight
-                val error = (p - row.direction) * classWeight
+                val classWeight = if (label > .5) positiveWeight else negativeWeight
+                val error = (p - label) * classWeight
                 for (j in gradients.indices) gradients[j] += error * x[j]
                 biasGradient += error
             }
             val learningRate = 0.045 / (1.0 + iteration * 0.004)
             for (j in directionWeights.indices) {
-                val gradient = gradients[j] / usedRows.size + 0.001 * directionWeights[j]
+                val gradient = gradients[j] / trainingX.size + 0.001 * directionWeights[j]
                 directionWeights[j] -= learningRate * gradient
             }
-            directionBias -= learningRate * biasGradient / usedRows.size
+            directionBias -= learningRate * biasGradient / trainingX.size
         }
 
         val returnMean = trainRows.sumOf { it.futureReturn } / trainRows.size
@@ -184,19 +187,18 @@ object MobileQuantModel {
         repeat(140) { iteration ->
             val gradients = DoubleArray(featureNames.size)
             var biasGradient = 0.0
-            usedRows.forEach { index ->
-                val row = trainRows[index]
-                val x = normalize(row.x, means, scales)
-                val target = (row.futureReturn - returnMean) / returnScale
+            for (rowIndex in trainingX.indices) {
+                val x = trainingX[rowIndex]
+                val target = (trainingReturns[rowIndex] - returnMean) / returnScale
                 val error = dot(returnWeights, x) + returnBias - target
                 for (j in gradients.indices) gradients[j] += error * x[j]
                 biasGradient += error
             }
             val learningRate = 0.025 / (1.0 + iteration * 0.003)
             for (j in returnWeights.indices) {
-                returnWeights[j] -= learningRate * (gradients[j] / usedRows.size + 0.01 * returnWeights[j])
+                returnWeights[j] -= learningRate * (gradients[j] / trainingX.size + 0.01 * returnWeights[j])
             }
-            returnBias -= learningRate * biasGradient / usedRows.size
+            returnBias -= learningRate * biasGradient / trainingX.size
         }
 
         val calibration = fitPlatt(calibrationRows, means, scales, directionWeights, directionBias)
@@ -477,15 +479,19 @@ object MobileQuantModel {
     ): Pair<Double, Double> {
         if (rows.size < 50 || rows.count { it.direction > .5 } < 10 ||
             rows.count { it.direction <= .5 } < 10) return 1.0 to 0.0
+        val logits = DoubleArray(rows.size) { index ->
+            val x = normalize(rows[index].x, means, scales)
+            dot(weights, x) + bias
+        }
+        val labels = DoubleArray(rows.size) { rows[it].direction }
         var slope = 1.0
         var intercept = 0.0
         repeat(180) { iteration ->
             var slopeGradient = 0.0
             var interceptGradient = 0.0
-            rows.forEach { row ->
-                val x = normalize(row.x, means, scales)
-                val rawLogit = dot(weights, x) + bias
-                val error = sigmoid(slope * rawLogit + intercept) - row.direction
+            for (index in logits.indices) {
+                val rawLogit = logits[index]
+                val error = sigmoid(slope * rawLogit + intercept) - labels[index]
                 slopeGradient += error * rawLogit
                 interceptGradient += error
             }
