@@ -88,7 +88,8 @@ The `feature/autonomous-paper-trading` branch adds a local virtual-capital ledge
 - Persist positions, fills, fees, realized PnL, perpetual funding settlements, equity snapshots, ROI and max drawdown in SQLite.
 - Apply a 15% peak-to-trough drawdown circuit breaker that stops new risk and attempts to flatten the paper position.
 - Apply idempotent client order IDs and per-symbol / gross exposure limits.
-- A forecast with no approved edge moves the target position to flat; confidence thresholds and target allocation are configurable.
+- A forecast with no approved edge moves the target position to flat; confidence thresholds and target allocation are configurable. Weak directional forecasts do not churn existing positions.
+- The continuous `paper-auto` runner evaluates a configurable mix of stocks and perpetuals, with one decision per closed candle; keep the process running to continue the simulation.
 - The initial autonomous CLI runner supports BTCUSDT and ETHUSDT perpetuals plus daily US-listed equities through Stooq (tickers such as AAPL default to AAPL.US). The first release keeps stock and USDT futures accounts USD-denominated, treating USDT at par with USD for simulation; European listings and FX conversion are deferred. Daily equity validation understands weekends and normal market closures; irregular multi-session gaps are rejected.
 - The Streamlit dashboard exposes virtual capital, open positions, decisions, simulated fills and ROI. The Android portfolio screen and unattended scheduled decision loop remain in development.
 
@@ -100,6 +101,7 @@ mox paper-run --symbol BTCUSDT --interval 5m --horizon 12
 mox stock-collect --symbol AAPL --days 1500
 mox stock-train --symbol AAPL --horizon 5
 mox paper-run --market equity --symbol AAPL.US --interval 1d --horizon 5
+mox paper-auto --symbols BTCUSDT:perpetual,ETHUSDT:perpetual,AAPL:equity --poll-seconds 900
 mox paper-status
 mox paper-orders
 ```
