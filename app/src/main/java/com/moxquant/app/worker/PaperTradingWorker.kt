@@ -30,6 +30,8 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
 
             val history = store.loadAllCandles(symbol, interval)
             val otherHistory = store.loadAllCandles(otherSymbol, interval)
+            val fundingRows = store.loadFunding(symbol)
+            paper.applyFunding(symbol, fundingRows, ticker.markPrice)
             val modelFile = File(
                 applicationContext.filesDir,
                 "models/" + symbol + "_" + interval + "_" + horizon + ".json"
@@ -41,7 +43,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val forecast = withContext(Dispatchers.Default) {
                 MobileQuantModel.predict(
                     history, horizon, modelFile, asset,
-                    store.loadFunding(symbol), store.loadOpenInterest(symbol, "5m"),
+                    fundingRows, store.loadOpenInterest(symbol, "5m"),
                     store.loadNews(), otherHistory
                 )
             } ?: return@withContext Result.success()
