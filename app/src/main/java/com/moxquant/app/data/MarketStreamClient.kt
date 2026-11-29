@@ -97,10 +97,11 @@ class MarketStreamClient {
                             if (open == null || high == null || low == null || close == null ||
                                 volume == null || openTime < 0L || closeTime < openTime ||
                                 high < maxOf(open, close, low) || low > minOf(open, close, high)
-                            ) null else MarketStreamUpdate(
-                                candle = Candle(openTime, open, high, low, close, volume, closeTime),
-                                candleClosed = kline.optBoolean("x")
-                            )
+                            ) null else {
+                                val candle = Candle(openTime, open, high, low, close, volume, closeTime)
+                                if (!MarketRepository.isValidCandle(candle, currentInterval)) null
+                                else MarketStreamUpdate(candle = candle, candleClosed = kline.optBoolean("x"))
+                            }
                         }
                         else -> null
                     }
