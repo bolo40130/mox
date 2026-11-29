@@ -48,6 +48,9 @@ interface MarketDao {
     @Query("SELECT * FROM candles WHERE symbol = :symbol AND interval = :interval ORDER BY openTime DESC LIMIT 300")
     suspend fun candles(symbol: String, interval: String): List<CandleEntity>
 
+    @Query("SELECT * FROM candles WHERE symbol = :symbol AND interval = :interval ORDER BY openTime ASC")
+    suspend fun allCandles(symbol: String, interval: String): List<CandleEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putTicker(ticker: TickerEntity)
 
@@ -103,6 +106,11 @@ class LocalMarketStore(context: Context) {
 
     suspend fun loadCandles(symbol: String, interval: String): List<Candle> =
         dao.candles(symbol, interval).asReversed().map {
+            Candle(it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
+        }
+
+    suspend fun loadAllCandles(symbol: String, interval: String): List<Candle> =
+        dao.allCandles(symbol, interval).map {
             Candle(it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
         }
 }
