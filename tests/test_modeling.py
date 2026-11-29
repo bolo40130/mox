@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from mox_quant.modeling import predict_latest, train_model
 
@@ -37,3 +38,8 @@ def test_training_purges_horizon_overlap_and_saves_holdout_predictions(tmp_path)
     assert 0 <= forecast["probability_up"] <= 1
     assert "expected_price" in forecast
     assert forecast["probabilities_calibrated"] is True
+
+    invalid = frame.copy()
+    invalid.loc[invalid.index[-1], "close"] = np.nan
+    with pytest.raises(ValueError, match="invalid candle history"):
+        predict_latest(invalid, "BTCUSDT", "5m", 3, tmp_path)
