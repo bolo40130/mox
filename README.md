@@ -37,10 +37,11 @@ Collect both markets at all supported timeframes, plus derivative data and recen
 
     mox collect-bundle --days 180
     mox derivatives --days 365
-Funding history is collected for up to 365 days; the Binance open-interest endpoint is limited to 30 days, so the collector caps that request independently.
     mox news
     mox quality --symbol BTCUSDT --interval 5m
     mox quality --symbol ETHUSDT --interval 5m
+
+Funding history is collected for up to 365 days; the Binance open-interest endpoint is limited to 30 days, so the collector caps that request independently.
 
 Train and forecast:
 
