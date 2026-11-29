@@ -115,6 +115,7 @@ private fun MoxApp() {
     var backtestMessage by remember { mutableStateOf<String?>(null) }
     val paperStore = remember { PaperTradingStore(context.applicationContext) }
     var paperAccount by remember { mutableStateOf<PaperAccount?>(null) }
+    var paperSettings by remember { mutableStateOf(PaperTradingSettings()) }
     var paperSummary by remember { mutableStateOf<PaperSummary?>(null) }
     var paperPositions by remember { mutableStateOf(emptyList<PaperPosition>()) }
     var paperTrades by remember { mutableStateOf(emptyList<PaperTrade>()) }
@@ -165,6 +166,7 @@ private fun MoxApp() {
         paperTrades = snapshot.third
         paperDecisions = withContext(Dispatchers.IO) { paperStore.decisions(100) }
         paperSummary = withContext(Dispatchers.IO) { paperStore.summary(prices) }
+        paperSettings = withContext(Dispatchers.IO) { paperStore.settings() }
     }
 
     LaunchedEffect(page, symbol, interval) {
@@ -423,7 +425,19 @@ private fun MoxApp() {
                     }, modifier = Modifier.padding(padding)
                 )
                 4 -> PaperTradingPage(
-                    account = paperAccount, summary = paperSummary, positions = paperPositions,
+                    account = paperAccount, summary = paperSummary, settings = paperSettings,
+                    onSettingsChange = { nextSettings ->
+                        if (!paperBusy) scope.launch {
+                            paperBusy = true
+                            runCatching {
+                                withContext(Dispatchers.IO) { paperStore.updateSettings(nextSettings) }
+                                paperSettings = nextSettings
+                                paperMessage = "模拟交易参数已保存，手动和自动模拟交易都会使用这些参数。"
+                            }.onFailure { paperMessage = "参数保存失败：" + (it.message ?: "未知错误") }
+                            paperBusy = false
+                        }
+                    },
+                    positions = paperPositions,
                     trades = paperTrades, decisions = paperDecisions, forecast = mobileForecast,
                     markPrice = state.ticker?.markPrice?.takeIf { it > 0.0 } ?: state.candles.lastOrNull()?.close,
                     initialCapital = paperInitialCapital, onInitialCapital = { paperInitialCapital = it },
@@ -481,7 +495,7 @@ private fun MoxApp() {
                                     paperStore.applyFunding(symbol, localStore.loadFunding(symbol), price)
                                     paperStore.executeForecast(
                                         symbol, prediction.signal, prediction.probabilityUp, price,
-                                        sourceOpenTime = prediction.sourceOpenTime, feeBps = 7.0
+                                        sourceOpenTime = prediction.sourceOpenTime
                                     )
                                 }
                                 refreshPaperState()
@@ -540,6 +554,8 @@ private fun MoxApp() {
 private fun PaperTradingPage(
     account: PaperAccount?,
     summary: PaperSummary?,
+    settings: PaperTradingSettings,
+    onSettingsChange: (PaperTradingSettings) -> Unit,
     positions: List<PaperPosition>,
     trades: List<PaperTrade>,
     decisions: List<PaperDecision>,
@@ -556,6 +572,7 @@ private fun PaperTradingPage(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var draftSettings by remember(settings) { mutableStateOf(settings) }
     Column(
         modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -632,6 +649,58 @@ private fun PaperTradingPage(
             }
 
             Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("模拟交易风险参数", color = TextMain, fontWeight = FontWeight.SemiBold)
+                    Text("目标仓位：${String.format(Locale.US, "%.0f", draftSettings.positionFraction * 100)}% 权益",
+                        color = TextMuted, fontSize = 10.sp)
+                    Slider(
+                        value = draftSettings.positionFraction.toFloat(),
+                        onValueChange = { draftSettings = draftSettings.copy(positionFraction = it.toDouble()) },
+                        valueRange = 0.01f..1.0f, steps = 98
+                    )
+                    Text("杠杆：${String.format(Locale.US, "%.0f", draftSettings.leverage)}x（上限 200x）",
+                        color = TextMuted, fontSize = 10.sp)
+                    Slider(
+                        value = draftSettings.leverage.toFloat(),
+                        onValueChange = { draftSettings = draftSettings.copy(leverage = it.toDouble()) },
+                        valueRange = 1f..200f, steps = 198
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("启用手续费", color = TextMain, fontSize = 11.sp)
+                            Text("开仓和平仓分别计费", color = TextMuted, fontSize = 9.sp)
+                        }
+                        Switch(
+                            checked = draftSettings.feesEnabled,
+                            onCheckedChange = { draftSettings = draftSettings.copy(feesEnabled = it) }
+                        )
+                    }
+                    Text("开仓费率：${String.format(Locale.US, "%.3f", draftSettings.openFeeRate * 100)}%",
+                        color = TextMuted, fontSize = 10.sp)
+                    Slider(
+                        value = draftSettings.openFeeRate.toFloat(),
+                        onValueChange = { draftSettings = draftSettings.copy(openFeeRate = it.toDouble()) },
+                        valueRange = 0f..0.10f, steps = 99
+                    )
+                    Text("平仓费率：${String.format(Locale.US, "%.3f", draftSettings.closeFeeRate * 100)}%",
+                        color = TextMuted, fontSize = 10.sp)
+                    Slider(
+                        value = draftSettings.closeFeeRate.toFloat(),
+                        onValueChange = { draftSettings = draftSettings.copy(closeFeeRate = it.toDouble()) },
+                        valueRange = 0f..0.10f, steps = 99
+                    )
+                    Text("200x 是软件模拟上限，不代表所有币种/仓位都能使用。当前强平估算仍是独立风险模型，尚未接入每个合约的实时档位数据；高杠杆结果仅供压力测试。",
+                        color = Gold, fontSize = 9.sp)
+                    Button(
+                        onClick = { onSettingsChange(draftSettings) },
+                        enabled = !busy && draftSettings != settings,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)
+                    ) { Text("保存模拟参数") }
+                }
+            }
+
+            Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("AI 最新判断", color = TextMain, fontWeight = FontWeight.SemiBold)
                     if (forecast == null) {
@@ -659,7 +728,7 @@ private fun PaperTradingPage(
                         }
                     }
                     if (message != null) Text(message, color = TextMuted, fontSize = 10.sp)
-                    Text("NO EDGE 会尝试平仓；低置信度方向信号保持现有仓位。单次目标仓位不超过权益的 20%，杠杆最高 3 倍。", color = TextMuted, fontSize = 9.sp)
+                    Text("NO EDGE 会尝试平仓；低置信度方向信号保持现有仓位。仓位比例、杠杆和开平仓手续费使用上方保存的参数。", color = TextMuted, fontSize = 9.sp)
                 }
             }
 
