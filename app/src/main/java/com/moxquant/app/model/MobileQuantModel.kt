@@ -396,6 +396,7 @@ object MobileQuantModel {
             max(lastPrice * (1.0 + expectedReturn + model.residualHigh),
                 max(lastPrice * (1.0 + expectedReturn + model.residualLow), 0.01)),
             signal, model.accuracy, model.baseline, model.brier, model.returnMae,
+            model.validationAccuracy, model.validationBaseline, model.validationBrier,
             sourceCandle.openTime, sourceCandle.close
         )
     }
@@ -589,7 +590,7 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 4)
+        .put("version", 5)
         .put("features", JSONArray(featureNames))
         .put("means", JSONArray(model.means.toList()))
         .put("scales", JSONArray(model.scales.toList()))
@@ -606,6 +607,9 @@ object MobileQuantModel {
         .put("accuracy", model.accuracy)
         .put("baseline", model.baseline)
         .put("brier", model.brier)
+        .put("validationAccuracy", model.validationAccuracy)
+        .put("validationBaseline", model.validationBaseline)
+        .put("validationBrier", model.validationBrier)
         .put("returnMae", model.returnMae)
         .put("edgeApproved", model.edgeApproved)
 
@@ -613,7 +617,7 @@ object MobileQuantModel {
         fun array(name: String) = json.getJSONArray(name).let { values ->
             DoubleArray(values.length()) { values.getDouble(it) }
         }
-        require(json.optInt("version") == 4) { "Unsupported local model version" }
+        require(json.optInt("version") == 5) { "Unsupported local model version" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"
@@ -623,7 +627,8 @@ object MobileQuantModel {
             json.getDouble("calibrationA"), json.getDouble("calibrationB"), array("returnWeights"), json.getDouble("returnBias"), json.getDouble("returnMean"),
             json.getDouble("returnScale"), json.getDouble("residualLow"), json.getDouble("residualHigh"),
             json.getDouble("accuracy"), json.getDouble("baseline"), json.getDouble("brier"),
-            json.getDouble("returnMae"), json.getBoolean("edgeApproved")
+            json.getDouble("validationAccuracy"), json.getDouble("validationBaseline"),
+            json.getDouble("validationBrier"), json.getDouble("returnMae"), json.getBoolean("edgeApproved")
         )
     }
 }
