@@ -26,7 +26,9 @@ def classify_market_regime(frame: pd.DataFrame, volatility_window: int = 96) -> 
     if len(trailing_atr) < 24:
         return {"available": False, "regime": "UNKNOWN", "risk_level": "UNKNOWN"}
     reference = float(trailing_atr.median())
-    high_volatility = reference > 0 and atr >= reference * 1.8
+    volatility_threshold = float(trailing_atr.quantile(0.90))
+    atr_percentile = float((trailing_atr <= atr).mean())
+    high_volatility = volatility_threshold > 0 and atr >= volatility_threshold
     adx = float(row["adx_14"])
     ema_gap = float(row["ema_gap_21"])
     plus_di = float(row["plus_di_14"])
@@ -48,6 +50,8 @@ def classify_market_regime(frame: pd.DataFrame, volatility_window: int = 96) -> 
         "adx_14": adx,
         "atr_percent": atr * 100.0,
         "atr_median_percent": reference * 100.0,
+        "atr_90th_percentile_threshold": volatility_threshold * 100.0,
+        "atr_percentile_rank": atr_percentile * 100.0,
         "volatility_multiple": atr / reference if reference > 0 else None,
         "trend_strength": "STRONG" if adx >= 25 else ("MODERATE" if adx >= 18 else "WEAK"),
         "description": (
@@ -56,7 +60,7 @@ def classify_market_regime(frame: pd.DataFrame, volatility_window: int = 96) -> 
             "Directional trend conditions are present." if regime.startswith("TREND_") else
             "No strong directional trend is detected."
         ),
-        "method": "ADX(14), EMA(21) direction, DI direction and trailing ATR median",
+        "method": "ADX(14), EMA(21) direction, DI direction and trailing ATR 90th percentile",
     }
 
     timeframe_signals = {}
