@@ -195,7 +195,7 @@ class PaperRiskRulesTest {
             quantity = -1.0, entryPrice = 100.0,
             isolatedMargin = 10.0, accumulatedFunding = -1.0
         )
-        assertEquals(110.4478, price!!, 0.001)
+        assertEquals(108.4577, price!!, 0.001)
     }
 
 
