@@ -90,6 +90,8 @@ def evaluate_pending_forecasts(
     initialize_forecast_history(path)
     if candles.empty:
         return 0
+    if interval not in INTERVAL_MS:
+        raise ValueError(f"Unsupported interval: {interval}")
     ordered = candles.sort_values("open_time").reset_index(drop=True).copy()
     ordered["open_time"] = pd.to_datetime(ordered["open_time"], utc=True)
     index_by_time = {stamp.isoformat(): index for index, stamp in enumerate(ordered["open_time"])}
@@ -103,7 +105,8 @@ def evaluate_pending_forecasts(
         ).fetchall()
         resolved = 0
         for forecast_id, horizon, source_time, source_close in pending:
-            source_key = pd.Timestamp(source_time).isoformat()
+            source_stamp = pd.Timestamp(source_time)
+            source_key = source_stamp.isoformat()
             source_index = index_by_time.get(source_key)
             if source_index is None:
                 continue
@@ -111,7 +114,10 @@ def evaluate_pending_forecasts(
             if target_index >= len(ordered):
                 continue
             target = ordered.iloc[target_index]
-            if pd.Timestamp(target["close_time"]) > now:
+            expected_open = source_stamp + pd.Timedelta(
+                milliseconds=INTERVAL_MS[interval] * int(horizon)
+            )
+            if target["open_time"] != expected_open or pd.Timestamp(target["close_time"]) > now:
                 continue
             actual_close = float(target["close"])
             actual_return = actual_close / float(source_close) - 1
