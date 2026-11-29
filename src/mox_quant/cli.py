@@ -14,9 +14,10 @@ from mox_quant.data_quality import inspect_candles
 from mox_quant.derivatives import merge_derivatives_features
 from mox_quant.modeling import predict_latest, train_model
 from mox_quant.news_features import merge_news_features
-from mox_quant.providers.binance import BinanceFuturesClient
+from mox_quant.providers.binance import BinanceFuturesClient, INTERVAL_MS
 from mox_quant.providers.news import fetch_news
 from mox_quant.storage import MarketStore
+from mox_quant.timeframes import merge_timeframe_features
 
 app = typer.Typer(help="Mox Quant — BTC/ETH perpetual-futures research")
 
@@ -38,9 +39,17 @@ def _enrich(frame, symbol: str, interval: str, store: MarketStore):
     companion_symbol = "ETHUSDT" if symbol == "BTCUSDT" else "BTCUSDT"
     companion_path = _path(companion_symbol, interval)
     if companion_path.exists():
-        companion = pd.read_parquet(companion_path)
-        frame = merge_cross_asset_features(frame, companion, companion_symbol)
-    return frame
+        frame = merge_cross_asset_features(frame, pd.read_parquet(companion_path), companion_symbol)
+    if interval not in INTERVAL_MS:
+        raise typer.BadParameter(f"Unsupported interval: {interval}")
+    higher = {}
+    for higher_interval in ("15m", "1h", "4h", "1d"):
+        if INTERVAL_MS[higher_interval] <= INTERVAL_MS[interval]:
+            continue
+        higher_path = _path(symbol, higher_interval)
+        if higher_path.exists():
+            higher[higher_interval] = pd.read_parquet(higher_path)
+    return merge_timeframe_features(frame, higher)
 
 
 def _load_model_frame(symbol: str, interval: str):
@@ -93,9 +102,17 @@ def collect(symbol: str = "BTCUSDT", interval: str = "5m", days: int = 180):
 
 @app.command()
 def collect_all(interval: str = "5m", days: int = 180):
-    """Collect both supported perpetual markets."""
+    """Collect one selected timeframe for both supported perpetual markets."""
     for symbol in ("BTCUSDT", "ETHUSDT"):
         collect(symbol=symbol, interval=interval, days=days)
+
+
+@app.command()
+def collect_bundle(days: int = 180):
+    """Collect BTC and ETH across 5m, 15m, 1h, 4h and 1d timeframes."""
+    for symbol in ("BTCUSDT", "ETHUSDT"):
+        for interval in ("5m", "15m", "1h", "4h", "1d"):
+            collect(symbol=symbol, interval=interval, days=days)
 
 
 @app.command()
