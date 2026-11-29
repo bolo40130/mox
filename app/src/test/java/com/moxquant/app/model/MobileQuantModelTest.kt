@@ -78,4 +78,23 @@ class MobileQuantModelTest {
 
         directory.deleteRecursively()
     }
+    @Test
+    fun technicalSnapshotRejectsMalformedOhlcCandles() {
+        val candles = (0 until 60).map { index ->
+            val price = 100.0 + index * 0.1
+            Candle(
+                openTime = index * 300_000L,
+                open = price,
+                high = price + 1.0,
+                low = price - 1.0,
+                close = price + 0.2,
+                volume = 10.0,
+                closeTime = (index + 1) * 300_000L - 1L
+            )
+        }.toMutableList()
+        candles[59] = candles[59].copy(high = candles[59].low - 1.0)
+
+        assertNull(MobileQuantModel.technicalSnapshot(candles))
+    }
+
 }
