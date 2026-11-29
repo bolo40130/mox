@@ -271,6 +271,8 @@ if __name__ == "__main__":
 @app.command()
 def stock_collect(symbol: str, days: int = 1500):
     """Download completed daily equity candles from Stooq (read-only)."""
+    import pandas as pd
+
     ticker = StooqEquityClient.normalize_symbol(symbol).upper()
     frame = StooqEquityClient().fetch_daily(ticker, days)
     path = _path(ticker, "1d")
@@ -289,6 +291,8 @@ def stock_collect(symbol: str, days: int = 1500):
 @app.command()
 def stock_train(symbol: str, horizon: int = 5):
     """Train a daily equity model using trading-session-aware chronological splits."""
+    import pandas as pd
+
     ticker = StooqEquityClient.normalize_symbol(symbol).upper()
     path = _path(ticker, "1d")
     if not path.exists():
