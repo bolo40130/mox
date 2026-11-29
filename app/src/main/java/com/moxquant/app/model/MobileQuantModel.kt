@@ -226,23 +226,26 @@ object MobileQuantModel {
         val ema26 = indicators.ema26
         val ema50 = indicators.ema50
         val macdSignal = indicators.macdSignal
-        val gains = ArrayList<Double>(14)
-        val losses = ArrayList<Double>(14)
+        var gainSum = 0.0
+        var lossSum = 0.0
         for (j in i - 13..i) {
             val change = close[j] - close[j - 1]
-            gains.add(max(change, 0.0))
-            losses.add(max(-change, 0.0))
+            gainSum += max(change, 0.0)
+            lossSum += max(-change, 0.0)
         }
-        val averageGain = gains.average()
-        val averageLoss = losses.average()
+        val averageGain = gainSum / 14.0
+        val averageLoss = lossSum / 14.0
         val rsi = when {
             averageLoss <= 1e-12 && averageGain <= 1e-12 -> 50.0
             averageLoss <= 1e-12 -> 100.0
             else -> 100.0 - 100.0 / (1.0 + averageGain / averageLoss)
         }
-        val window = (i - 19..i).map { close[it] }
-        val mean = window.average()
-        val std = sqrt(window.sumOf { (it - mean) * (it - mean) } / window.size)
+        var closeSum = 0.0
+        for (j in i - 19..i) closeSum += close[j]
+        val mean = closeSum / 20.0
+        var closeVariance = 0.0
+        for (j in i - 19..i) closeVariance += (close[j] - mean) * (close[j] - mean)
+        val std = sqrt(closeVariance / 20.0)
         val bollinger = if (std > 1e-12) (close[i] - mean) / (4.0 * std) + .5 else .5
         var atr = 0.0
         for (j in i - 13..i) {
@@ -251,13 +254,22 @@ object MobileQuantModel {
                 max(abs(candles[j].high - previous), abs(candles[j].low - previous)))
         }
         atr /= 14.0
-        val volumeWindow = (i - 19..i).map { candles[it].volume }
-        val volumeMean = volumeWindow.average()
-        val volumeStd = sqrt(volumeWindow.sumOf { (it - volumeMean) * (it - volumeMean) } / volumeWindow.size)
+        var volumeSum = 0.0
+        for (j in i - 19..i) volumeSum += candles[j].volume
+        val volumeMean = volumeSum / 20.0
+        var volumeVariance = 0.0
+        for (j in i - 19..i) volumeVariance += (candles[j].volume - volumeMean) * (candles[j].volume - volumeMean)
+        val volumeStd = sqrt(volumeVariance / 20.0)
         val volumeZ = if (volumeStd > 1e-12) (candles[i].volume - volumeMean) / volumeStd else 0.0
-        val returns = (i - 19..i).map { close[it] / close[it - 1] - 1.0 }
-        val returnMean = returns.average()
-        val realizedVol = sqrt(returns.sumOf { (it - returnMean) * (it - returnMean) } / returns.size)
+        var returnSum = 0.0
+        for (j in i - 19..i) returnSum += close[j] / close[j - 1] - 1.0
+        val returnMean = returnSum / 20.0
+        var returnVariance = 0.0
+        for (j in i - 19..i) {
+            val value = close[j] / close[j - 1] - 1.0
+            returnVariance += (value - returnMean) * (value - returnMean)
+        }
+        val realizedVol = sqrt(returnVariance / 20.0)
         val current = candles[i]
         val closePrice = max(current.close, 1e-12)
         return doubleArrayOf(
