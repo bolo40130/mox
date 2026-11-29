@@ -11,7 +11,7 @@ def align_funding_events(
     funding: pd.DataFrame,
     max_event_gap: str = "12h",
 ) -> pd.Series:
-    """Align discrete settlement events to candle opens without hiding missing coverage."""
+    """Assign each settlement to its containing candle and reject incomplete coverage."""
     required = {"fundingTime", "fundingRate"}
     if funding is None or funding.empty or not required.issubset(funding.columns):
         raise ValueError("Funding history is required for a cost-aware backtest.")
@@ -28,25 +28,42 @@ def align_funding_events(
     if not candles.is_monotonic_increasing or candles.duplicated().any():
         raise ValueError("Backtest candle timestamps must be strictly increasing.")
 
+    deltas = candles.diff().dropna()
+    if deltas.empty:
+        raise ValueError("At least two candle timestamps are required to infer the interval.")
+    interval = deltas.mode().iloc[0]
+    if interval <= pd.Timedelta(0) or not deltas.eq(interval).all():
+        raise ValueError("Backtest candles must form a contiguous, regular interval.")
     gap_limit = pd.Timedelta(max_event_gap)
     if gap_limit <= pd.Timedelta(0):
         raise ValueError("Maximum funding event gap must be positive.")
-    start, end = candles.min(), candles.max()
+
+    start = candles.iloc[0]
+    end_exclusive = candles.iloc[-1] + interval
     prior = events.loc[events["time"] <= start, "time"]
     if prior.empty or start - prior.iloc[-1] > gap_limit:
         raise ValueError("Funding history does not cover the beginning of the holdout window.")
     covered = events.loc[
-        (events["time"] > prior.iloc[-1]) & (events["time"] <= end), "time"
+        (events["time"] > prior.iloc[-1]) & (events["time"] < end_exclusive), "time"
     ]
     event_times = pd.DatetimeIndex([prior.iloc[-1], *covered.tolist()])
     if len(event_times) > 1 and (event_times[1:] - event_times[:-1]).max() > gap_limit:
         raise ValueError("Funding history has a settlement gap inside the holdout window.")
-    if end - event_times[-1] > gap_limit:
+    if end_exclusive - event_times[-1] > gap_limit:
         raise ValueError("Funding history does not cover the end of the holdout window.")
 
-    rate_by_time = events.set_index("time")["rate"]
-    aligned = candles.map(rate_by_time).fillna(0.0).astype(float)
-    return pd.Series(aligned.to_numpy(), index=open_times.index, dtype=float)
+    candle_ns = candles.astype("int64").to_numpy()
+    interval_ns = interval.value
+    aligned = np.zeros(len(candles), dtype=float)
+    event_ns = events["time"].astype("int64").to_numpy()
+    event_rates = events["rate"].to_numpy(dtype=float)
+    for timestamp, rate in zip(event_ns, event_rates, strict=True):
+        if timestamp < candle_ns[0] or timestamp >= candle_ns[-1] + interval_ns:
+            continue
+        candle_index = int(np.searchsorted(candle_ns, timestamp, side="right") - 1)
+        if candle_index >= 0 and timestamp < candle_ns[candle_index] + interval_ns:
+            aligned[candle_index] += rate
+    return pd.Series(aligned, index=open_times.index, dtype=float)
 
 
 def simulate_directional_strategy(
