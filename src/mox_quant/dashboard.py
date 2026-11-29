@@ -140,6 +140,10 @@ with right:
         f1, f2 = st.columns(2)
         f1.metric("Directional signal", forecast["signal"])
         f2.metric("Up probability", f"{forecast['probability_up']:.1%}")
+        evaluation = forecast.get("evaluation", {})
+        ece = evaluation.get("expected_calibration_error")
+        if ece is not None:
+            st.caption(f"Holdout probability calibration error (ECE, lower is better): {ece:.4f}")
         gate_reasons = forecast.get("signal_gate_reasons", [])
         if gate_reasons:
             st.warning("Directional signal suppressed: " + ", ".join(gate_reasons))
