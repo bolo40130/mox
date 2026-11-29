@@ -6,10 +6,12 @@ import pandas as pd
 from mox_quant.providers.binance import INTERVAL_MS
 
 
-def inspect_candles(frame: pd.DataFrame, interval: str) -> dict:
-    """Return deterministic integrity checks; never silently repair source market data."""
+def inspect_candles(frame: pd.DataFrame, interval: str, market_type: str = "crypto") -> dict:
+    """Check OHLCV integrity; equity daily bars allow normal non-trading sessions."""
     if interval not in INTERVAL_MS:
         raise ValueError(f"Unsupported interval: {interval}")
+    if market_type not in {"crypto", "equity"} or (market_type == "equity" and interval != "1d"):
+        raise ValueError("Equity data quality mode supports daily bars only.")
     required = {"open_time", "close_time", "open", "high", "low", "close", "volume"}
     missing_columns = sorted(required - set(frame.columns))
     if missing_columns:
@@ -28,10 +30,16 @@ def inspect_candles(frame: pd.DataFrame, interval: str) -> dict:
     )
     delta_ms = times.diff().dt.total_seconds() * 1000
     valid_deltas = delta_ms.dropna()
-    gaps = int((valid_deltas > expected * 1.01).sum())
-    irregular_intervals = int(
-        (valid_deltas.sub(expected).abs() > expected * 0.01).sum()
-    )
+    if market_type == "equity":
+        day_steps = valid_deltas / expected
+        whole_days = np.isclose(day_steps, np.round(day_steps), atol=1e-8)
+        gaps = int((day_steps > 4).sum())
+        irregular_intervals = int((~whole_days | (day_steps < 1) | (day_steps > 4)).sum())
+    else:
+        gaps = int((valid_deltas > expected * 1.01).sum())
+        irregular_intervals = int(
+            (valid_deltas.sub(expected).abs() > expected * 0.01).sum()
+        )
     duplicates = int(times.duplicated().sum())
     numeric = ordered[["open", "high", "low", "close", "volume"]].apply(
         pd.to_numeric, errors="coerce"
