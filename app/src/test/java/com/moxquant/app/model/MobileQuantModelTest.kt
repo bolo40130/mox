@@ -46,6 +46,8 @@ class MobileQuantModelTest {
         assertTrue(prediction.expectedPrice.isFinite())
         assertTrue(prediction.lowerPrice.isFinite())
         assertTrue(prediction.upperPrice.isFinite())
+        assertTrue(prediction.atrPercent.isFinite() && prediction.atrPercent >= 0.0)
+        assertTrue(prediction.realizedVolatilityPercent.isFinite() && prediction.realizedVolatilityPercent >= 0.0)
         assertTrue(prediction.signal in setOf("NO_EDGE", "BULLISH_BIAS", "BEARISH_BIAS"))
 
         val backtest = requireNotNull(MobileQuantModel.backtest(candles, 4, modelFile, otherAssetCandles = otherCandles))
