@@ -9,6 +9,9 @@ from mox_quant.backtest import simulate_directional_strategy
 from mox_quant.cli import _enrich, _path, _store
 from mox_quant.config import settings
 from mox_quant.data_quality import inspect_candles
+from mox_quant.forecast_history import (
+    evaluate_pending_forecasts, forecast_performance, record_forecast,
+)
 from mox_quant.modeling import predict_latest, train_model
 from mox_quant.providers.binance import BinanceFuturesClient
 from mox_quant.providers.news import fetch_news
@@ -61,8 +64,8 @@ with col_c:
     if st.button("Fetch latest news", use_container_width=True):
         with st.spinner("Reading configured RSS feeds..."):
             items = fetch_news()
-            store.upsert_news(items)
-        st.success(f"Fetched {len(items):,} news items.")
+            inserted = store.upsert_news(items)
+        st.success(f"Fetched {len(items):,}; inserted {inserted:,} new news items.")
 
 if market_path.exists():
     raw = pd.read_parquet(market_path).sort_values("open_time")
@@ -120,7 +123,9 @@ with right:
             store.upsert_candles(symbol, interval, latest)
             forecast = predict_latest(_enrich(frame, symbol, interval, store),
                                       symbol, interval, horizon, settings.model_dir)
+            forecast_id = record_forecast(settings.db_path, forecast)
             st.session_state["last_forecast"] = forecast
+            st.session_state["last_forecast_id"] = forecast_id
             st.session_state["refresh_warnings"] = context_status["warnings"]
     for warning in st.session_state.get("refresh_warnings", []):
         st.warning(warning)
@@ -134,7 +139,7 @@ with right:
         f4.metric("Expected price", f"{forecast['expected_price']:,.4f}")
         st.caption("Empirical holdout residual band — not a guaranteed prediction interval.")
         st.json(forecast["empirical_price_band"])
-        st.caption(f"Forecast timestamp: {forecast['as_of']}")
+        st.caption(f"Forecast timestamp: {forecast['as_of']} · saved ID: {st.session_state.get('last_forecast_id')}")
     else:
         st.caption("Generate a forecast after training a model.")
 
@@ -162,5 +167,24 @@ if predictions_path.exists():
         st.json(st.session_state["last_backtest"])
 else:
     st.caption("Train the model first to create an untouched holdout prediction set.")
+
+st.divider()
+st.subheader("Real-world forecast monitoring")
+if st.button("Evaluate matured forecasts", use_container_width=True):
+    latest = client.collect(symbol, interval, 5)
+    if not latest.empty:
+        raw = pd.concat([raw, latest]).drop_duplicates("open_time").sort_values("open_time")
+        raw.to_parquet(market_path, index=False)
+        store.upsert_candles(symbol, interval, latest)
+    resolved = evaluate_pending_forecasts(settings.db_path, raw, symbol, interval)
+    st.session_state["forecast_performance"] = forecast_performance(
+        settings.db_path, symbol, interval, horizon
+    )
+    st.session_state["newly_resolved"] = resolved
+if "forecast_performance" in st.session_state:
+    st.caption(f"Newly resolved: {st.session_state.get('newly_resolved', 0)}")
+    st.json(st.session_state["forecast_performance"])
+else:
+    st.caption("Forecasts are logged automatically. Once their horizons have elapsed, evaluate them against actual closed candles.")
 
 st.caption("Research estimates only. No live trading. Probabilities are calibrated on a separate chronological slice when possible; past performance does not predict future results.")
