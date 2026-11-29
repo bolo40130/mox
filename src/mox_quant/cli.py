@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import typer
@@ -8,9 +8,12 @@ from rich import print
 from rich.table import Table
 
 from mox_quant.config import settings
+from mox_quant.data_quality import inspect_candles
+from mox_quant.derivatives import merge_derivatives_features
 from mox_quant.modeling import predict_latest, train_model
 from mox_quant.providers.binance import BinanceFuturesClient
 from mox_quant.providers.news import fetch_news
+from mox_quant.storage import MarketStore
 
 app = typer.Typer(help="Mox Quant — BTC/ETH perpetual-futures research")
 
@@ -19,11 +22,29 @@ def _path(symbol: str, interval: str) -> Path:
     return settings.data_dir / "market" / f"{symbol}_{interval}.parquet"
 
 
+def _store() -> MarketStore:
+    return MarketStore(settings.db_path)
+
+
+def _load_model_frame(symbol: str, interval: str):
+    import pandas as pd
+    path = _path(symbol, interval)
+    if not path.exists():
+        raise typer.BadParameter(f"No data at {path}; run collect first.")
+    frame = pd.read_parquet(path)
+    store = _store()
+    funding = store.load_funding(symbol)
+    oi = store.load_open_interest(symbol, "5m")
+    return merge_derivatives_features(frame, funding, oi)
+
+
 @app.command()
 def doctor():
-    """Check configuration and connectivity to public market data."""
+    """Check configuration, database initialization and public market connectivity."""
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     settings.model_dir.mkdir(parents=True, exist_ok=True)
+    _store()
+    print(f"[green]OK[/green] SQLite: {settings.db_path.resolve()}")
     client = BinanceFuturesClient()
     for symbol in ("BTCUSDT", "ETHUSDT"):
         try:
@@ -31,17 +52,16 @@ def doctor():
             print(f"[green]OK[/green] {symbol}: mark price {result.get('markPrice')}")
         except Exception as exc:
             print(f"[red]FAILED[/red] {symbol}: {exc}")
-    print(f"Data: {settings.data_dir.resolve()}")
-    print(f"Models: {settings.model_dir.resolve()}")
 
 
 @app.command()
 def collect(symbol: str = "BTCUSDT", interval: str = "5m", days: int = 180):
-    """Download historical closed candles and persist Parquet."""
+    """Download historical closed candles to Parquet and SQLite."""
     import pandas as pd
     symbol = symbol.upper()
     if days < 2:
         raise typer.BadParameter("days must be at least 2")
+    started = datetime.now(timezone.utc).isoformat()
     frame = BinanceFuturesClient().collect(symbol, interval, days)
     if frame.empty:
         raise typer.Exit(code=1)
@@ -49,20 +69,62 @@ def collect(symbol: str = "BTCUSDT", interval: str = "5m", days: int = 180):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         frame = pd.concat([pd.read_parquet(path), frame])
-    frame = frame.drop_duplicates("open_time").sort_values("open_time")
+    frame = frame.drop_duplicates("open_time").sort_values("open_time").reset_index(drop=True)
     frame.to_parquet(path, index=False)
-    print(f"[green]Saved {len(frame)} candles[/green] → {path}")
+    store = _store()
+    written = store.upsert_candles(symbol, interval, frame)
+    store.record_run(f"candles:{symbol}:{interval}", started,
+                     datetime.now(timezone.utc).isoformat(), written, "success")
+    print(f"[green]Saved {len(frame)} candles[/green] to Parquet and SQLite.")
+
+
+@app.command()
+def collect_all(interval: str = "5m", days: int = 180):
+    """Collect both supported perpetual markets."""
+    for symbol in ("BTCUSDT", "ETHUSDT"):
+        collect(symbol=symbol, interval=interval, days=days)
+
+
+@app.command()
+def derivatives(days: int = 30, oi_period: str = "5m"):
+    """Collect funding history and available open-interest history for BTC and ETH."""
+    if days < 1:
+        raise typer.BadParameter("days must be at least 1")
+    client, store = BinanceFuturesClient(), _store()
+    start_ms = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp() * 1000)
+    for symbol in ("BTCUSDT", "ETHUSDT"):
+        started = datetime.now(timezone.utc).isoformat()
+        funding = client.fetch_funding(symbol, start_ms)
+        oi = client.fetch_open_interest_history(symbol, oi_period, start_ms)
+        funding_count = store.upsert_funding(symbol, funding)
+        oi_count = store.upsert_open_interest(symbol, oi_period, oi)
+        store.record_run(f"derivatives:{symbol}", started, datetime.now(timezone.utc).isoformat(),
+                         funding_count + oi_count, "success",
+                         f"funding={funding_count}; open_interest={oi_count}; period={oi_period}")
+        print(f"[green]{symbol}[/green] funding={funding_count}, open_interest={oi_count}")
+
+
+@app.command()
+def quality(symbol: str = "BTCUSDT", interval: str = "5m"):
+    """Inspect saved candle integrity without silently altering source data."""
+    import pandas as pd
+    path = _path(symbol.upper(), interval)
+    if not path.exists():
+        raise typer.BadParameter(f"No data at {path}; run collect first.")
+    report = inspect_candles(pd.read_parquet(path), interval)
+    table = Table(title=f"{symbol.upper()} {interval} data quality")
+    for key, value in report.items():
+        table.add_row(str(key), str(value))
+    print(table)
+    if not report.get("ok", False):
+        raise typer.Exit(code=2)
 
 
 @app.command()
 def train(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
-    """Train and evaluate a chronological holdout ensemble."""
-    import pandas as pd
+    """Train and evaluate a horizon-purged chronological ensemble."""
     symbol = symbol.upper()
-    path = _path(symbol, interval)
-    if not path.exists():
-        raise typer.BadParameter(f"No data at {path}; run collect first.")
-    result = train_model(pd.read_parquet(path), symbol, interval, horizon, settings.model_dir)
+    result = train_model(_load_model_frame(symbol, interval), symbol, interval, horizon, settings.model_dir)
     table = Table(title=f"{symbol} {interval} / {horizon}-bar evaluation")
     for key, value in result["metrics"].items():
         table.add_row(key, str(value))
@@ -72,7 +134,7 @@ def train(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
 
 @app.command()
 def forecast(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
-    """Refresh recent candles and generate a forecast from a trained model."""
+    """Refresh recent closed candles and generate a forecast."""
     import pandas as pd
     symbol = symbol.upper()
     path = _path(symbol, interval)
@@ -80,15 +142,23 @@ def forecast(symbol: str = "BTCUSDT", interval: str = "5m", horizon: int = 12):
         raise typer.BadParameter("No historical data; run collect first.")
     latest = BinanceFuturesClient().collect(symbol, interval, 5)
     frame = pd.concat([pd.read_parquet(path), latest]).drop_duplicates("open_time").sort_values("open_time")
-    print(predict_latest(frame, symbol, interval, horizon, settings.model_dir))
+    store = _store()
+    store.upsert_candles(symbol, interval, latest)
+    enriched = merge_derivatives_features(frame, store.load_funding(symbol),
+                                           store.load_open_interest(symbol, "5m"))
+    print(predict_latest(enriched, symbol, interval, horizon, settings.model_dir))
 
 
 @app.command()
 def news(limit: int = 10):
-    """Read latest headlines from configured RSS sources."""
-    for item in fetch_news()[:limit]:
-        print(f"{item['published_at'] or 'timestamp unavailable'} | {','.join(item['assets']) or 'general'} "
-              f"| {item['sentiment_score']:+.2f} | {item['title']}\n{item['url']}")
+    """Fetch, deduplicate and display latest timestamped RSS headlines."""
+    items = fetch_news()
+    inserted = _store().upsert_news(items)
+    print(f"Fetched {len(items)} items; {inserted} inserted into the local news store.")
+    for item in items[:limit]:
+        print(f"{item['published_at'] or 'timestamp unavailable'} | "
+              f"{','.join(item['assets']) or 'general'} | {item['sentiment_score']:+.2f} | "
+              f"{item['title']}\n{item['url']}")
 
 
 if __name__ == "__main__":
