@@ -689,6 +689,7 @@ private fun ForecastPage(
     var candleCount by remember { mutableIntStateOf(0) }
     var pairedCandleCount by remember { mutableIntStateOf(0) }
     val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+    val minimumTrainingCandles = maxOf(750 + horizon, 550 + 11 * horizon)
     LaunchedEffect(symbol, interval) {
         candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0)
         pairedCandleCount = runCatching { store.loadAllCandles(otherSymbol, interval).size }.getOrDefault(0)
@@ -719,12 +720,12 @@ private fun ForecastPage(
                 Spacer(Modifier.height(5.dp))
                 Text(candleCount.toString() + " " + symbol + " candles cached", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(pairedCandleCount.toString() + " " + otherSymbol + " paired candles cached", color = TextMuted, fontSize = 11.sp)
-                Text("Sync both BTC and ETH for this timeframe. At least 700 candles per market are required for cross-asset training.",
+                Text("Sync both BTC and ETH for this timeframe. This horizon needs at least " + minimumTrainingCandles + " contiguous candles per market.",
                     color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
         Spacer(Modifier.height(10.dp))
-        Button(onClick = onTrain, enabled = !isTraining && candleCount >= 700 && pairedCandleCount >= 700,
+        Button(onClick = onTrain, enabled = !isTraining && candleCount >= minimumTrainingCandles && pairedCandleCount >= minimumTrainingCandles,
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg, disabledContainerColor = PanelAlt)) {
             if (isTraining) CircularProgressIndicator(Modifier.size(16.dp), color = Bg, strokeWidth = 2.dp)
