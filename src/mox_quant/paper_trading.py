@@ -144,6 +144,11 @@ class PaperTradingLedger:
                 )
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"Paper account already exists: {account_id}") from exc
+            db.execute(
+                "INSERT INTO paper_equity_snapshots(account_id,timestamp,cash,position_value,"
+                "unrealized_pnl,equity,gross_exposure,roi) VALUES(?,?,?,?,?,?,?,?)",
+                (account_id, _now(), initial_cash, 0.0, 0.0, initial_cash, 0.0, 0.0),
+            )
         return PaperAccount(account_id, initial_cash, initial_cash, currency)
 
     def account(self, account_id: str = "default") -> PaperAccount:
@@ -450,16 +455,18 @@ def apply_model_forecast(
     positions = [p for p in ledger.positions(account_id) if p.symbol == symbol.upper() and p.market == market]
     current = positions[0].quantity if positions else 0.0
     summary = ledger.summary({symbol.upper(): price}, account_id)
+    performance = ledger.performance(account_id)
+    drawdown_halt = performance["max_drawdown"] <= -0.15
     equity = float(summary["equity"])
     if equity <= 0:
         raise ValueError("Paper account equity is depleted; automatic trading is disabled.")
 
-    direction = None
-    if signal in ("UP", "BULLISH_BIAS") and probability_up >= confidence_threshold:
+    direction = 0 if drawdown_halt else None
+    if not drawdown_halt and signal in ("UP", "BULLISH_BIAS") and probability_up >= confidence_threshold:
         direction = 1
-    elif signal in ("DOWN", "BEARISH_BIAS") and probability_up <= 1.0 - confidence_threshold:
+    elif not drawdown_halt and signal in ("DOWN", "BEARISH_BIAS") and probability_up <= 1.0 - confidence_threshold:
         direction = -1
-    elif signal in ("NO_EDGE", "HOLD"):
+    elif not drawdown_halt and signal in ("NO_EDGE", "HOLD"):
         direction = 0
 
     if direction is None:
@@ -478,7 +485,7 @@ def apply_model_forecast(
     rationale = (
         f"signal={signal}; probability_up={probability_up:.4f}; confidence={confidence:.4f}; "
         f"threshold={confidence_threshold:.4f}; target_fraction={target_equity_fraction:.3f}; "
-        f"current_quantity={current:.8f}; target_quantity={target_quantity:.8f}"
+        f"current_quantity={current:.8f}; target_quantity={target_quantity:.8f}; drawdown_halt={drawdown_halt}"
     )
     decision_id = ledger.record_decision(
         account_id, symbol, market, action, min(max(confidence, 0.0), 1.0),
