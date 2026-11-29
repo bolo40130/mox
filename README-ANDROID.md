@@ -13,7 +13,8 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 - Room / SQLite local persistence and cached market view when offline.
 - Network-constrained WorkManager background refresh.
 - Public RSS headlines, BTC/ETH relevance filtering and transparent keyword sentiment, archived locally.
-- Lightweight logistic direction and linear expected-return model trained on the phone from closed-candle technical features.
+- Historical funding-rate and 5-minute open-interest collection, stored locally; Binance retention limits are respected.
+- Lightweight logistic direction and linear expected-return model trained on the phone from causal technical, funding, open-interest and timestamp-safe news features.
 - Chronological holdout evaluation, majority-baseline gating and residual price band; signal remains NO_EDGE unless the holdout beats the baseline.
 - No exchange API key, account login, trading permissions or order execution.
 
@@ -33,7 +34,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 
 ## Model limitations
 
-The on-device model is a deliberately small first mobile baseline, not a direct port of the Python HistGradientBoosting / RandomForest ensemble. It uses causal technical features and a chronological holdout. Probabilities are not separately calibrated; accuracy, Brier score and majority baseline are displayed. The empirical residual band is descriptive, not a guaranteed prediction interval. Derivatives/news features and a full walk-forward mobile validation suite remain future improvements.
+The on-device model is a deliberately small first mobile baseline, not a direct port of the Python HistGradientBoosting / RandomForest ensemble. It uses causal technical features plus as-of funding, open-interest and timestamp-safe RSS context, with a chronological holdout. Probabilities are not separately calibrated; accuracy, Brier score and majority baseline are displayed. The empirical residual band is descriptive, not a guaranteed prediction interval. Derivatives/news features and a full walk-forward mobile validation suite remain future improvements.
 
 The Python research pipeline remains in the repository as a separate reference and research environment. The Android app must not claim parity with that pipeline until the corresponding mobile feature, validation and evaluation logic is implemented.
 
