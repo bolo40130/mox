@@ -534,7 +534,11 @@ object MobileQuantModel {
         val rows = ArrayList<Sample>()
         val intervalMillis = inferIntervalMillis(candles) ?: return rows
         val indicators = prepare(candles, context)
-        for (i in 50 until candles.size - horizon) {
+        // Bound sample-object and feature-vector memory on long 5m histories.
+        // Deterministic chronological thinning preserves ordering and all split boundaries.
+        val candidateCount = (candles.size - 50 - horizon).coerceAtLeast(1)
+        val sampleStride = max(1, (candidateCount + 49_999) / 50_000)
+        for (i in 50 until candles.size - horizon step sampleStride) {
             if (!hasContiguousWindow(candles, i, 50, horizon, intervalMillis)) continue
             val x = featureAt(candles, i, indicators) ?: continue
             val futureReturn = candles[i + horizon].close / candles[i].close - 1.0
