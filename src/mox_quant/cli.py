@@ -344,7 +344,8 @@ def paper_status(account_id: str = "default"):
         table.add_row(key, f"{summary[key]:,.4f}" if key != "roi" else f"{summary[key] * 100:.2f}%")
     print(table)
     print(f"Orders: {performance['trades']} | Fees: {performance['fees_paid']:.4f} | "
-          f"Realized PnL: {performance['realized_pnl']:.4f}")
+          f"Realized PnL: {performance['realized_pnl']:.4f} | "
+          f"Funding PnL: {performance['funding_pnl']:.4f}")
 
 
 @app.command()
@@ -417,6 +418,13 @@ def paper_run(
         enriched, symbol, interval, horizon, settings.model_dir, market_type=market_type
     )
     price = float(frame["close"].iloc[-1])
+    if market == "perpetual":
+        funding_events = _store().load_funding(symbol).to_dict(orient="records")
+        funding_payment = ledger.apply_funding(
+            account_id, symbol, funding_events, mark_price=price
+        )
+        if funding_payment:
+            print(f"[yellow]Funding settlement:[/yellow] {funding_payment:+.4f}")
     decision = apply_model_forecast(
         ledger, account_id=account_id, symbol=symbol, market=market,
         forecast=forecast, price=price, confidence_threshold=confidence_threshold,
