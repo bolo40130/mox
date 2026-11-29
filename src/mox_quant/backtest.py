@@ -19,12 +19,18 @@ def align_funding_events(
     rates = pd.to_numeric(funding["fundingRate"], errors="coerce")
     if times.isna().any() or not np.isfinite(rates.to_numpy(dtype=float)).all():
         raise ValueError("Funding history contains invalid timestamps or rates.")
-    events = pd.DataFrame({"time": times, "rate": rates}).drop_duplicates("time").sort_values("time")
+    if times.duplicated().any():
+        raise ValueError("Funding history contains duplicate settlement timestamps.")
+    events = pd.DataFrame({"time": times, "rate": rates}).sort_values("time")
     candles = pd.to_datetime(open_times, utc=True, errors="coerce")
     if candles.isna().any() or candles.empty:
         raise ValueError("Backtest candle timestamps must be valid and non-empty.")
+    if not candles.is_monotonic_increasing or candles.duplicated().any():
+        raise ValueError("Backtest candle timestamps must be strictly increasing.")
 
     gap_limit = pd.Timedelta(max_event_gap)
+    if gap_limit <= pd.Timedelta(0):
+        raise ValueError("Maximum funding event gap must be positive.")
     start, end = candles.min(), candles.max()
     prior = events.loc[events["time"] <= start, "time"]
     if prior.empty or start - prior.iloc[-1] > gap_limit:
