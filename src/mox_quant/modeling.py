@@ -11,6 +11,7 @@ from sklearn.ensemble import (
     HistGradientBoostingClassifier, HistGradientBoostingRegressor,
     RandomForestClassifier, RandomForestRegressor,
 )
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score, balanced_accuracy_score, brier_score_loss, mean_absolute_error,
     mean_squared_error, roc_auc_score,
@@ -27,6 +28,10 @@ EXCLUDED = {
 
 def _feature_columns(frame: pd.DataFrame) -> list[str]:
     return [c for c in frame.select_dtypes(include=[np.number]).columns if c not in EXCLUDED]
+
+
+def _raw_up_probability(models, features: pd.DataFrame) -> np.ndarray:
+    return np.mean([model.predict_proba(features)[:, 1] for model in models], axis=0)
 
 
 def train_model(
@@ -50,9 +55,12 @@ def train_model(
 
     split = int(len(data) * train_fraction)
     train_end = split - horizon_bars
-    train, test = data.iloc[:train_end], data.iloc[split:]
-    if len(train) < 250 or len(test) < 100:
-        raise ValueError("Insufficient samples after purging the horizon boundary.")
+    train_pool, test = data.iloc[:train_end], data.iloc[split:]
+    calibration_split = int(len(train_pool) * 0.8)
+    core_end = calibration_split - horizon_bars
+    train, calibration = train_pool.iloc[:core_end], train_pool.iloc[calibration_split:]
+    if len(train) < 250 or len(calibration) < 50 or len(test) < 100:
+        raise ValueError("Insufficient samples after calibration and horizon purges.")
     if train.target.nunique() < 2 or test.target.nunique() < 2:
         raise ValueError("Train/test window has one class only; use a larger or different data window.")
 
@@ -82,7 +90,16 @@ def train_model(
     for model in regressors:
         model.fit(train[columns], train.future_return.astype(float))
 
-    probabilities = np.mean([m.predict_proba(test[columns])[:, 1] for m in classifiers], axis=0)
+    calibrator = None
+    if calibration.target.nunique() == 2:
+        calibration_raw = _raw_up_probability(classifiers, calibration[columns])
+        calibrator = LogisticRegression(C=1.0, solver="lbfgs", random_state=42)
+        calibrator.fit(calibration_raw.reshape(-1, 1), calibration.target.astype(int))
+    raw_test_probabilities = _raw_up_probability(classifiers, test[columns])
+    probabilities = (
+        calibrator.predict_proba(raw_test_probabilities.reshape(-1, 1))[:, 1]
+        if calibrator is not None else raw_test_probabilities
+    )
     predicted_returns = np.mean([m.predict(test[columns]) for m in regressors], axis=0)
     y = test.target.astype(int).to_numpy()
     actual_returns = test.future_return.astype(float).to_numpy()
@@ -91,19 +108,26 @@ def train_model(
     up_mask, down_mask = probabilities >= 0.60, probabilities <= 0.40
     auc = float(roc_auc_score(y, probabilities)) if len(np.unique(y)) == 2 else None
     majority = int(train.target.mean() >= 0.5)
+    baseline_accuracy = float(accuracy_score(y, np.full(len(y), majority)))
     residuals = actual_returns - predicted_returns
     residual_quantiles = np.quantile(residuals, [0.10, 0.90]).tolist()
     regression_mae = float(mean_absolute_error(actual_returns, predicted_returns))
+    regression_baseline_mae = float(mean_absolute_error(
+        actual_returns, np.full(len(actual_returns), train.future_return.median())
+    ))
+    model_beats_baseline = accuracy_score(y, predictions) > baseline_accuracy and auc is not None and auc > 0.5
     metrics = {
         "samples_total": int(len(data)),
         "samples_train": int(len(train)),
-        "samples_purged": int(split - train_end),
+        "samples_calibration": int(len(calibration)),
+        "samples_purged": int((split - train_end) + (calibration_split - core_end)),
         "samples_test": int(len(test)),
         "accuracy": float(accuracy_score(y, predictions)),
         "balanced_accuracy": float(balanced_accuracy_score(y, predictions)),
         "brier_score": float(brier_score_loss(y, probabilities)),
         "auc": auc,
-        "majority_baseline_accuracy": float(accuracy_score(y, np.full(len(y), majority))),
+        "majority_baseline_accuracy": baseline_accuracy,
+        "model_beats_majority_baseline": bool(model_beats_baseline),
         "test_up_rate": float(y.mean()),
         "edge_samples": int(edge_mask.sum()),
         "edge_coverage": float(edge_mask.mean()),
@@ -112,21 +136,21 @@ def train_model(
         "down_precision": float((y[down_mask] == 0).mean()) if down_mask.any() else None,
         "return_mae": regression_mae,
         "return_rmse": float(np.sqrt(mean_squared_error(actual_returns, predicted_returns))),
-        "return_baseline_mae": float(mean_absolute_error(
-            actual_returns, np.full(len(actual_returns), train.future_return.median())
-        )),
+        "return_baseline_mae": regression_baseline_mae,
+        "regression_beats_median_baseline": bool(regression_mae < regression_baseline_mae),
         "test_start": test.open_time.iloc[0].isoformat(),
         "test_end": test.open_time.iloc[-1].isoformat(),
         "probability_mean": float(probabilities.mean()),
         "probability_std": float(probabilities.std()),
-        "validation_method": "chronological_holdout_with_horizon_purge",
-        "probabilities_calibrated": False,
+        "validation_method": "chronological_holdout_with_calibration_and_horizon_purges",
+        "probabilities_calibrated": calibrator is not None,
         "return_band_method": "holdout_residual_10th_90th_percentiles",
     }
     artifact = {
-        "schema_version": 3,
+        "schema_version": 4,
         "classifiers": classifiers,
         "regressors": regressors,
+        "probability_calibrator": calibrator,
         "features": columns,
         "symbol": symbol,
         "interval": interval,
@@ -135,6 +159,7 @@ def train_model(
         "residual_quantiles": residual_quantiles,
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "training_end": train.open_time.iloc[-1].isoformat(),
+        "calibration_end": calibration.open_time.iloc[-1].isoformat(),
     }
     model_dir.mkdir(parents=True, exist_ok=True)
     path = model_dir / f"{symbol}_{interval}_{horizon_bars}.joblib"
@@ -164,7 +189,7 @@ def predict_latest(
     if not path.exists():
         raise FileNotFoundError(f"Model missing: {path}; run mox train first.")
     artifact = joblib.load(path)
-    if artifact.get("schema_version") != 3:
+    if artifact.get("schema_version") != 4:
         raise ValueError("Model artifact is outdated; retrain with the current Mox Quant version.")
     if (artifact["symbol"], artifact["interval"], artifact["horizon_bars"]) != (
         symbol, interval, horizon_bars
@@ -175,13 +200,22 @@ def predict_latest(
     if data.empty:
         raise ValueError("Not enough recent candles for feature calculation.")
     row = data.iloc[[-1]][artifact["features"]]
-    p_up = float(np.mean([m.predict_proba(row)[0, 1] for m in artifact["classifiers"]]))
+    raw_probability = float(_raw_up_probability(artifact["classifiers"], row)[0])
+    calibrator = artifact.get("probability_calibrator")
+    p_up = (
+        float(calibrator.predict_proba(np.array([[raw_probability]]))[0, 1])
+        if calibrator is not None else raw_probability
+    )
     expected_return = float(np.mean([m.predict(row)[0] for m in artifact["regressors"]]))
     low_residual, high_residual = artifact["residual_quantiles"]
     last = data.iloc[-1]
     price = float(last.close)
     low_return = max(-0.99, expected_return + low_residual)
     high_return = expected_return + high_residual
+    model_valid = artifact["metrics"]["model_beats_majority_baseline"]
+    signal = "NO_EDGE"
+    if model_valid:
+        signal = "UP" if p_up >= 0.60 else ("DOWN" if p_up <= 0.40 else "NO_EDGE")
     return {
         "symbol": symbol,
         "interval": interval,
@@ -190,7 +224,8 @@ def predict_latest(
         "last_close": price,
         "probability_up": p_up,
         "probability_down": 1 - p_up,
-        "signal": "UP" if p_up >= 0.60 else ("DOWN" if p_up <= 0.40 else "NO_EDGE"),
+        "signal": signal,
+        "signal_gate": "model must beat majority-direction holdout baseline",
         "expected_return": expected_return,
         "expected_price": price * (1 + expected_return),
         "empirical_price_band": {
@@ -199,6 +234,6 @@ def predict_latest(
             "method": "holdout residual band; not a guaranteed prediction interval",
         },
         "evaluation": artifact["metrics"],
-        "probabilities_calibrated": False,
-        "warning": "Research estimate only; not a calibrated guarantee or trade instruction.",
+        "probabilities_calibrated": calibrator is not None,
+        "warning": "Research estimate only; not a guaranteed prediction or trade instruction.",
     }
