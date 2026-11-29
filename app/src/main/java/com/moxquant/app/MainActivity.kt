@@ -165,7 +165,7 @@ private fun MoxApp() {
 
     val streamClient = remember { MarketStreamClient() }
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(symbol, page, lifecycleOwner) {
+    DisposableEffect(symbol, interval, page, lifecycleOwner) {
         fun startStream() {
             if (page == 0) {
                 streamClient.connect(symbol, interval) { update ->
