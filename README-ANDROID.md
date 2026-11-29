@@ -13,11 +13,11 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 - Room / SQLite local persistence and cached market view when offline.
 - Network-constrained WorkManager background refresh.
 - Public RSS headlines, BTC/ETH relevance filtering and transparent keyword sentiment, archived locally.
-- Historical funding-rate and 5-minute open-interest collection, stored locally; Binance retention limits are respected.
+- Up to 365 days of historical funding-rate events and up to 30 days of 5-minute open-interest collection, stored locally; Binance retention limits are respected.
 - Lightweight logistic direction and linear expected-return model trained on the phone from causal technical, funding, open-interest, timestamp-safe news and BTC/ETH cross-asset features. Long histories are deterministically thinned in chronological order to at most 50,000 samples to bound feature-vector memory and training cost. Both BTC and ETH histories are required for consistent paired-market training; longer horizons require more contiguous candles. The model uses separate training, calibration, validation-gate and final holdout slices.
 - Causal market-regime and volatility-risk context in the Python forecast research pipeline, using ADX(14), EMA(21), directional indicators and trailing ATR median; insufficient history is reported as UNKNOWN rather than guessed.
 - Separate validation-slice majority-baseline, balanced-accuracy and Brier-skill gating, plus untouched final holdout checks against direction and Brier baselines; signal remains NO_EDGE unless both validation and holdout evidence pass. The holdout is used only as a final approval gate, not for model fitting.
-- Local forecast ledger, exact-horizon realized scoring, Brier / direction-accuracy tracking and cost-aware holdout backtest with next-bar entry, fees, slippage and archived funding. Mobile backtest trade eligibility is determined only by the earlier validation slice; the final holdout is not reused to select trades. Local model files are schema-versioned and rejected if feature arrays, scales, coefficients or evaluation metrics are malformed. Forecasts surface ATR(14), 20-bar realized volatility, a lightweight on-device trend / high-volatility regime, ATR percentile and prior 20/50-bar swing support/resistance. The app suppresses directional bias during unusually high volatility, an opposing EMA trend or proximity within half an ATR of an opposing swing level; these are risk filters, not trading instructions.
+- Local forecast ledger, exact-horizon realized scoring, Brier / direction-accuracy tracking and cost-aware holdout backtest with next-bar entry, fees, slippage and archived funding; the app refuses to report a cost-aware result unless funding events cover the entire holdout window without long settlement gaps. Mobile backtest trade eligibility is determined only by the earlier validation slice; the final holdout is not reused to select trades. Local model files are schema-versioned and rejected if feature arrays, scales, coefficients or evaluation metrics are malformed. Forecasts surface ATR(14), 20-bar realized volatility, a lightweight on-device trend / high-volatility regime, ATR percentile and prior 20/50-bar swing support/resistance. The app suppresses directional bias during unusually high volatility, an opposing EMA trend or proximity within half an ATR of an opposing swing level; these are risk filters, not trading instructions.
 - No exchange API key, account login, trading permissions or order execution.
 
 ## Device and build
@@ -30,7 +30,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 
 1. Open **Market** and select a timeframe.
 2. In **Settings**, sync historical candles for BTCUSDT and ETHUSDT using the same timeframe. The model requires a horizon-dependent contiguous history (roughly 750 candles for short horizons and over 1,000 for the longest mobile horizons); daily candles need a multi-year range.
-3. Sync recent funding and open-interest history.
+3. Sync up to 365 days of funding events and up to 30 days of open-interest history. The mobile holdout backtest requires funding coverage across its full test window.
 4. Open **News** and fetch the latest RSS headlines.
 5. Open **Forecast**, choose a horizon and train the on-device model.
 6. Generate / record forecasts, then use **History** to inspect exact-horizon outcomes and the chronological holdout backtest.
