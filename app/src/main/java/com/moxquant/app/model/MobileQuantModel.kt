@@ -123,6 +123,7 @@ object MobileQuantModel {
     ): MobileTrainingResult {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         require(candles.size >= 700) { "At least 700 closed candles are required; sync more history first" }
+        require(otherAssetCandles.size >= 700) { "Sync at least 700 paired BTC/ETH candles for cross-asset context" }
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
@@ -254,7 +255,7 @@ object MobileQuantModel {
         feeBps: Double = 5.0,
         slippageBps: Double = 2.0
     ): MobileBacktestResult? {
-        if (!modelFile.isFile || candles.size < 700) return null
+        if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
@@ -329,7 +330,7 @@ object MobileQuantModel {
         newsRows: List<NewsHeadline> = emptyList(),
         otherAssetCandles: List<Candle> = emptyList()
     ): MobileForecast? {
-        if (!modelFile.isFile || candles.size < 60) return null
+        if (!modelFile.isFile || candles.size < 60 || otherAssetCandles.size < 700) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val ordered = candles.sortedBy { it.openTime }
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
