@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Entity(tableName = "candles", primaryKeys = ["symbol", "interval", "openTime"])
 data class CandleEntity(
@@ -59,13 +61,43 @@ interface MarketDao {
 
     @Query("DELETE FROM candles WHERE openTime < :cutoff")
     suspend fun pruneCandles(cutoff: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putNews(rows: List<NewsEntity>)
+
+    @Query("SELECT * FROM news_items ORDER BY publishedAt DESC LIMIT 200")
+    suspend fun recentNews(): List<NewsEntity>
 }
 
-@Database(entities = [CandleEntity::class, TickerEntity::class], version = 1, exportSchema = false)
+@Entity(tableName = "news_items")
+data class NewsEntity(
+    @PrimaryKey val id: String,
+    val sourceFeed: String,
+    val title: String,
+    val url: String,
+    val publishedAt: Long,
+    val assets: String,
+    val sentimentScore: Double
+)
+
+@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class], version = 2, exportSchema = false)
 abstract class MoxDatabase : RoomDatabase() {
     abstract fun marketDao(): MarketDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""CREATE TABLE IF NOT EXISTS news_items (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    sourceFeed TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    publishedAt INTEGER NOT NULL,
+                    assets TEXT NOT NULL,
+                    sentimentScore REAL NOT NULL
+                )""")
+            }
+        }
         @Volatile private var INSTANCE: MoxDatabase? = null
 
         fun get(context: Context): MoxDatabase = INSTANCE ?: synchronized(this) {
@@ -73,7 +105,7 @@ abstract class MoxDatabase : RoomDatabase() {
                 context.applicationContext,
                 MoxDatabase::class.java,
                 "mox-market.db"
-            ).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
         }
     }
 }
@@ -113,4 +145,14 @@ class LocalMarketStore(context: Context) {
         dao.allCandles(symbol, interval).map {
             Candle(it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
         }
+
+    suspend fun saveNews(rows: List<NewsHeadline>) {
+        dao.putNews(rows.map {
+            NewsEntity(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
+        })
+    }
+
+    suspend fun loadNews(): List<NewsHeadline> = dao.recentNews().map {
+        NewsHeadline(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
+    }
 }
