@@ -14,7 +14,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 - Network-constrained WorkManager background refresh.
 - Public RSS headlines, BTC/ETH relevance filtering and transparent keyword sentiment, archived locally.
 - Historical funding-rate and 5-minute open-interest collection, stored locally; Binance retention limits are respected.
-- Lightweight logistic direction and linear expected-return model trained on the phone from causal technical, funding, open-interest, timestamp-safe news and BTC/ETH cross-asset features. Both BTC and ETH histories are required for consistent paired-market training.
+- Lightweight logistic direction and linear expected-return model trained on the phone from causal technical, funding, open-interest, timestamp-safe news and BTC/ETH cross-asset features. Both BTC and ETH histories are required for consistent paired-market training; longer horizons require more contiguous candles. The model uses separate training, calibration, validation-gate and final holdout slices.
 - Chronological holdout evaluation, majority-baseline gating and residual price band; signal remains NO_EDGE unless the holdout beats the baseline.
 - Local forecast ledger, exact-horizon realized scoring, Brier / direction-accuracy tracking and cost-aware holdout backtest with next-bar entry, fees, slippage and archived funding.
 - No exchange API key, account login, trading permissions or order execution.
@@ -28,7 +28,7 @@ MOX is being built as an installable Android app first, targeting the ASUS ROG P
 ## First-run workflow
 
 1. Open **Market** and select a timeframe.
-2. In **Settings**, sync historical candles for BTCUSDT and ETHUSDT using the same timeframe. The model requires at least 700 candles for each market; daily candles need a multi-year range.
+2. In **Settings**, sync historical candles for BTCUSDT and ETHUSDT using the same timeframe. The model requires a horizon-dependent contiguous history (roughly 750 candles for short horizons and over 1,000 for the longest mobile horizons); daily candles need a multi-year range.
 3. Sync recent funding and open-interest history.
 4. Open **News** and fetch the latest RSS headlines.
 5. Open **Forecast**, choose a horizon and train the on-device model.
