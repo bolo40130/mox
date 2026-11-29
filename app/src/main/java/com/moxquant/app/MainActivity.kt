@@ -718,7 +718,7 @@ private fun ForecastPage(
         }
         Spacer(Modifier.height(12.dp))
         Text("MODEL LIMITATIONS", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        Text("This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical candle features. Its probabilities are not separately calibrated. The signal is gated to NO EDGE unless chronological holdout accuracy beats the majority baseline. This is not the same ensemble as the Python research pipeline and is not a trading instruction.",
+        Text("This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice, then evaluated on a later holdout; calibration is not a guarantee. The signal is gated to NO EDGE unless holdout accuracy beats the majority baseline. This is not the same ensemble as the Python research pipeline and is not a trading instruction.",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
     }
 }
