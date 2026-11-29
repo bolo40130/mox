@@ -61,6 +61,7 @@ def test_support_resistance_excludes_current_candle_and_reports_atr_distance():
 
 def test_context_gate_suppresses_high_volatility_and_conflicting_levels():
     report = {
+        "available": True,
         "risk_level": "HIGH",
         "higher_timeframe_consensus": "DOWN",
         "price_levels": {"near_resistance": True, "near_support": False},
@@ -74,6 +75,7 @@ def test_context_gate_suppresses_high_volatility_and_conflicting_levels():
 
 def test_context_gate_keeps_aligned_signal_without_risk_flags():
     report = {
+        "available": True,
         "risk_level": "NORMAL",
         "higher_timeframe_consensus": "UP",
         "price_levels": {"near_resistance": False, "near_support": False},
