@@ -6,6 +6,43 @@ import pandas as pd
 from mox_quant.providers.binance import INTERVAL_MS
 
 
+def align_funding_events(
+    open_times: pd.Series,
+    funding: pd.DataFrame,
+    max_event_gap: str = "12h",
+) -> pd.Series:
+    """Align discrete settlement events to candle opens without hiding missing coverage."""
+    required = {"fundingTime", "fundingRate"}
+    if funding is None or funding.empty or not required.issubset(funding.columns):
+        raise ValueError("Funding history is required for a cost-aware backtest.")
+    times = pd.to_datetime(funding["fundingTime"], utc=True, errors="coerce")
+    rates = pd.to_numeric(funding["fundingRate"], errors="coerce")
+    if times.isna().any() or not np.isfinite(rates.to_numpy(dtype=float)).all():
+        raise ValueError("Funding history contains invalid timestamps or rates.")
+    events = pd.DataFrame({"time": times, "rate": rates}).drop_duplicates("time").sort_values("time")
+    candles = pd.to_datetime(open_times, utc=True, errors="coerce")
+    if candles.isna().any() or candles.empty:
+        raise ValueError("Backtest candle timestamps must be valid and non-empty.")
+
+    gap_limit = pd.Timedelta(max_event_gap)
+    start, end = candles.min(), candles.max()
+    prior = events.loc[events["time"] <= start, "time"]
+    if prior.empty or start - prior.iloc[-1] > gap_limit:
+        raise ValueError("Funding history does not cover the beginning of the holdout window.")
+    covered = events.loc[
+        (events["time"] > prior.iloc[-1]) & (events["time"] <= end), "time"
+    ]
+    event_times = pd.DatetimeIndex([prior.iloc[-1], *covered.tolist()])
+    if len(event_times) > 1 and (event_times[1:] - event_times[:-1]).max() > gap_limit:
+        raise ValueError("Funding history has a settlement gap inside the holdout window.")
+    if end - event_times[-1] > gap_limit:
+        raise ValueError("Funding history does not cover the end of the holdout window.")
+
+    rate_by_time = events.set_index("time")["rate"]
+    aligned = candles.map(rate_by_time).fillna(0.0).astype(float)
+    return pd.Series(aligned.to_numpy(), index=open_times.index, dtype=float)
+
+
 def simulate_directional_strategy(
     frame: pd.DataFrame,
     probability_up: pd.Series,
