@@ -27,13 +27,17 @@ def simulate_directional_strategy(
         raise ValueError("frame and probability_up must have equal length")
     if frame.empty:
         raise ValueError("Cannot backtest an empty frame.")
-    if (frame["close"] <= 0).any() or frame["close"].isna().any():
-        raise ValueError("Close prices must be finite and positive.")
-    if not np.isfinite(probability_up.to_numpy(dtype=float)).all():
-        raise ValueError("Probabilities must be finite; filter invalid predictions before backtesting.")
+    if not np.isfinite([fee_bps, slippage_bps]).all() or fee_bps < 0 or slippage_bps < 0:
+        raise ValueError("Fees and slippage must be finite, non-negative basis points.")
 
-    data = frame[["close"]].copy()
+    close = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(close).all() or (close <= 0).any():
+        raise ValueError("Close prices must be finite and positive.")
     probabilities = probability_up.to_numpy(dtype=float)
+    if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
+        raise ValueError("Probabilities must be finite values between 0 and 1.")
+
+    data = pd.DataFrame({"close": close}, index=frame.index)
     desired = np.zeros(len(data), dtype=float)
     state = 0.0
     for i, p_up in enumerate(probabilities):
@@ -61,7 +65,13 @@ def simulate_directional_strategy(
     costs = turnover * ((fee_bps + slippage_bps) / 10_000)
     funding = pd.Series(0.0, index=data.index)
     if funding_rate is not None:
-        funding = funding_rate.reindex(data.index).fillna(0) * position
+        funding_values = pd.to_numeric(funding_rate, errors="coerce")
+        if not np.isfinite(funding_values.to_numpy(dtype=float)).all():
+            raise ValueError("Funding rates must be finite; clean missing or invalid observations first.")
+        funding = funding_values.reindex(data.index)
+        if funding.isna().any():
+            raise ValueError("Funding rates must align with the backtest index; missing rows are not assumed to be zero.")
+        funding = funding * position
     strategy_return = position * market_return - costs - funding
     equity = (1 + strategy_return).cumprod()
     drawdown = equity / equity.cummax() - 1
