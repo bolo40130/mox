@@ -503,12 +503,13 @@ class PaperTradingLedger:
                 max_drawdown = min(max_drawdown, value / high_watermark - 1.0)
         realized = float(orders["realized_pnl"])
         fees = float(orders["fees"])
+        funding_pnl = float(funding["funding_pnl"])
         return {
             "initial_cash": account.initial_cash, "cash": account.cash,
             "equity": equity, "roi": equity / account.initial_cash - 1.0,
             "trades": int(orders["trades"]), "fees_paid": fees,
-            "realized_pnl": realized, "net_realized_pnl": realized - fees,
-            "funding_pnl": float(funding["funding_pnl"]),
+            "realized_pnl": realized, "net_realized_pnl": realized - fees + funding_pnl,
+            "funding_pnl": funding_pnl,
             "max_drawdown": max_drawdown,
             "gross_exposure": float(latest["gross_exposure"]) if latest else 0.0,
         }
