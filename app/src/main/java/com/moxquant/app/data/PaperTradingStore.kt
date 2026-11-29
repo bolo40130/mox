@@ -494,11 +494,15 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     }
                     else -> existing.third.coerceIn(1.0, 200.0)
                 }
-                val nextMargin = when {
+                val nextMarginBeforeFee = when {
                     abs(nextQuantity) < 1e-12 -> 0.0
                     current == 0.0 || current * nextQuantity < 0 -> abs(nextQuantity * price) / effectiveLeverage
                     current * signedDelta >= 0 -> existingMargin + opening * price / effectiveLeverage
                     else -> existingMargin * (abs(nextQuantity) / abs(current))
+                }
+                val nextMargin = (nextMarginBeforeFee - openingFee).coerceAtLeast(0.0)
+                if (abs(nextQuantity) >= 1e-12 && nextMargin <= 0.0) {
+                    throw IllegalArgumentException("Opening fees consume the isolated margin budget.")
                 }
                 val nextFunding = when {
                     abs(nextQuantity) < 1e-12 || current * nextQuantity < 0 -> 0.0
