@@ -172,6 +172,12 @@ private fun MoxApp() {
                                 indexPrice = update.indexPrice ?: current.indexPrice,
                                 fundingRate = update.fundingRate ?: current.fundingRate
                             ),
+                            candles = update.candle?.let { incoming ->
+                                val old = state.candles
+                                if (old.lastOrNull()?.openTime == incoming.openTime) old.dropLast(1) + incoming
+                                else (old + incoming).takeLast(300)
+                            } ?: state.candles,
+                            lastUpdated = System.currentTimeMillis(),
                             isOffline = false
                         )
                     }
