@@ -56,23 +56,43 @@ class MarketApi {
         val book = JSONObject(get("/fapi/v1/depth?symbol=$symbol&limit=5"))
         val bids = book.optJSONArray("bids") ?: JSONArray()
         val asks = book.optJSONArray("asks") ?: JSONArray()
+        fun number(source: JSONObject, key: String, positive: Boolean = false, nonNegative: Boolean = false): Double {
+            val value = source.optString(key).toDoubleOrNull()
+                ?: throw IllegalStateException("Binance response is missing numeric field: $key")
+            require(value.isFinite() && (!positive || value > 0.0) && (!nonNegative || value >= 0.0)) {
+                "Binance returned an invalid numeric field: $key"
+            }
+            return value
+        }
+        val lastPrice = number(ticker, "lastPrice", positive = true)
+        val highPrice = number(ticker, "highPrice", positive = true)
+        val lowPrice = number(ticker, "lowPrice", positive = true)
+        require(highPrice >= lastPrice && lowPrice <= lastPrice && highPrice >= lowPrice) {
+            "Binance returned inconsistent 24-hour price fields"
+        }
         val spread = if (bids.length() > 0 && asks.length() > 0) {
-            val bid = bids.getJSONArray(0).getString(0).toDouble()
-            val ask = asks.getJSONArray(0).getString(0).toDouble()
-            ((ask - bid) / ((ask + bid) / 2.0)) * 10_000.0
+            val bid = bids.getJSONArray(0).getString(0).toDoubleOrNull()
+                ?: throw IllegalStateException("Invalid best bid")
+            val ask = asks.getJSONArray(0).getString(0).toDoubleOrNull()
+                ?: throw IllegalStateException("Invalid best ask")
+            require(bid.isFinite() && ask.isFinite() && bid > 0.0 && ask >= bid) {
+                "Binance returned an invalid order book"
+            }
+            (((ask - bid) / ((ask + bid) / 2.0)) * 10_000.0).takeIf { it.isFinite() }
+                ?: throw IllegalStateException("Invalid order-book spread")
         } else null
 
         MarketTicker(
             symbol = symbol,
-            lastPrice = ticker.optString("lastPrice").toDoubleOrNull() ?: 0.0,
-            priceChangePercent = ticker.optString("priceChangePercent").toDoubleOrNull() ?: 0.0,
-            highPrice = ticker.optString("highPrice").toDoubleOrNull() ?: 0.0,
-            lowPrice = ticker.optString("lowPrice").toDoubleOrNull() ?: 0.0,
-            quoteVolume = ticker.optString("quoteVolume").toDoubleOrNull() ?: 0.0,
-            markPrice = mark.optString("markPrice").toDoubleOrNull() ?: 0.0,
-            indexPrice = mark.optString("indexPrice").toDoubleOrNull() ?: 0.0,
-            fundingRate = mark.optString("lastFundingRate").toDoubleOrNull() ?: 0.0,
-            openInterest = interest.optString("openInterest").toDoubleOrNull() ?: 0.0,
+            lastPrice = lastPrice,
+            priceChangePercent = number(ticker, "priceChangePercent"),
+            highPrice = highPrice,
+            lowPrice = lowPrice,
+            quoteVolume = number(ticker, "quoteVolume", nonNegative = true),
+            markPrice = number(mark, "markPrice", positive = true),
+            indexPrice = number(mark, "indexPrice", positive = true),
+            fundingRate = number(mark, "lastFundingRate"),
+            openInterest = number(interest, "openInterest", nonNegative = true),
             spreadBps = spread,
             updatedAt = System.currentTimeMillis()
         )
@@ -89,11 +109,14 @@ class MarketApi {
             if (array.length() == 0) break
             for (i in 0 until array.length()) {
                 val row = array.getJSONObject(i)
-                result.add(FundingObservation(
-                    row.optLong("fundingTime"),
-                    row.optString("fundingRate").toDoubleOrNull() ?: 0.0,
-                    row.optString("markPrice").toDoubleOrNull() ?: 0.0
-                ))
+                val fundingTime = row.optLong("fundingTime")
+                val fundingRate = row.optString("fundingRate").toDoubleOrNull()
+                    ?: throw IllegalStateException("Invalid Binance funding rate")
+                val markPrice = row.optString("markPrice").toDoubleOrNull() ?: 0.0
+                require(fundingTime > 0L && fundingRate.isFinite() && markPrice.isFinite() && markPrice >= 0.0) {
+                    "Binance returned an invalid funding observation"
+                }
+                result.add(FundingObservation(fundingTime, fundingRate, markPrice))
             }
             val next = array.getJSONObject(array.length() - 1).optLong("fundingTime") + 1L
             if (next <= cursor) break
@@ -122,11 +145,15 @@ class MarketApi {
             if (array.length() == 0) break
             for (i in 0 until array.length()) {
                 val row = array.getJSONObject(i)
-                result.add(OpenInterestObservation(
-                    row.optLong("timestamp"),
-                    row.optString("sumOpenInterest").toDoubleOrNull() ?: 0.0,
-                    row.optString("sumOpenInterestValue").toDoubleOrNull() ?: 0.0
-                ))
+                val timestamp = row.optLong("timestamp")
+                val amount = row.optString("sumOpenInterest").toDoubleOrNull()
+                    ?: throw IllegalStateException("Invalid Binance open-interest amount")
+                val value = row.optString("sumOpenInterestValue").toDoubleOrNull()
+                    ?: throw IllegalStateException("Invalid Binance open-interest value")
+                require(timestamp > 0L && amount.isFinite() && value.isFinite() && amount > 0.0 && value > 0.0) {
+                    "Binance returned an invalid open-interest observation"
+                }
+                result.add(OpenInterestObservation(timestamp, amount, value))
             }
             val next = array.getJSONObject(array.length() - 1).optLong("timestamp") + 1L
             if (next <= cursor) break
