@@ -13,7 +13,8 @@ def test_forecast_is_resolved_only_after_horizon_closes(tmp_path):
         "last_close": 100.0, "probability_up": 0.7,
         "expected_return": 0.01, "expected_price": 101.0, "signal": "UP",
     }
-    record_forecast(db_path, forecast)
+    forecast_id = record_forecast(db_path, forecast)
+    assert record_forecast(db_path, forecast) == forecast_id
     candles = pd.DataFrame({
         "open_time": pd.to_datetime([
             "2024-01-01T00:00:00Z", "2024-01-01T00:05:00Z",
