@@ -20,6 +20,7 @@ def test_equity_paper_orders_track_cash_position_and_roi(tmp_path):
     assert position.quantity == 6
     assert position.average_entry == 100
     assert ledger.summary({"AAPL": 110})["cash"] == 9_440
+    assert ledger.orders()[0]["realized_pnl"] == pytest.approx(40)
     assert len(ledger.orders()) == 2
 
 
