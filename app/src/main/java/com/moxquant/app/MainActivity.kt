@@ -89,6 +89,7 @@ private fun MoxApp() {
     var isTraining by remember { mutableStateOf(false) }
     var trainingMessage by remember { mutableStateOf<String?>(null) }
     var mobileForecast by remember { mutableStateOf<MobileForecast?>(null) }
+    var forecastHistory by remember { mutableStateOf(emptyList<ForecastRecord>()) }
     val modelFile = remember(symbol, interval, horizon) {
         File(context.filesDir, "models/" + symbol + "_" + interval + "_" + horizon + ".json")
     }
@@ -116,8 +117,12 @@ private fun MoxApp() {
         state = MarketScreenState(symbol = symbol, interval = interval, isLoading = true)
         refreshMarket()
     }
-    LaunchedEffect(page) {
+    LaunchedEffect(page, symbol, interval) {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
+        if (page == 3) {
+            runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
+            forecastHistory = runCatching { localStore.loadForecasts(symbol, interval) }.getOrDefault(emptyList())
+        }
     }
     LaunchedEffect(symbol, interval, horizon, page) {
         val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
@@ -227,6 +232,22 @@ private fun MoxApp() {
                     symbol = symbol, interval = interval, horizon = horizon, forecast = mobileForecast,
                     isTraining = isTraining, trainingMessage = trainingMessage,
                     onHorizon = { horizon = it },
+                    onRecord = {
+                        scope.launch {
+                            val prediction = mobileForecast
+                            val latest = localStore.loadAllCandles(symbol, interval).lastOrNull()
+                            if (prediction != null && latest != null) {
+                                val recordId = symbol + "_" + interval + "_" + horizon + "_" + latest.openTime
+                                localStore.saveForecast(ForecastRecord(
+                                    recordId, symbol, interval, horizon, latest.openTime, latest.close,
+                                    prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
+                                    prediction.lowerPrice, prediction.upperPrice, prediction.signal,
+                                    null, null, null
+                                ))
+                                trainingMessage = "Forecast recorded locally for candle " + latest.openTime
+                            }
+                        }
+                    },
                     onTrain = {
                         scope.launch {
                             isTraining = true
@@ -256,7 +277,7 @@ private fun MoxApp() {
                         }
                     }, modifier = Modifier.padding(padding)
                 )
-                3 -> HistoryPage(Modifier.padding(padding))
+                3 -> HistoryPage(forecastHistory, Modifier.padding(padding))
                 else -> SettingsPage(
                     modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
                     syncMessage = historySyncMessage,
@@ -531,6 +552,7 @@ private fun ForecastPage(
     isTraining: Boolean,
     trainingMessage: String?,
     onHorizon: (Int) -> Unit,
+    onRecord: () -> Unit,
     onTrain: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -611,6 +633,11 @@ private fun ForecastPage(
                         color = TextMuted, fontSize = 9.sp)
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onRecord, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
+                Text("RECORD FORECAST TO LOCAL HISTORY", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            }
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
                 Text("No local model available for this pair, timeframe and horizon. Sync sufficient candle history, then train the model on the device.",
@@ -625,18 +652,69 @@ private fun ForecastPage(
 }
 
 @Composable
-private fun HistoryPage(modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxSize().background(Bg).padding(16.dp)) {
+private fun HistoryPage(records: List<ForecastRecord>, modifier: Modifier = Modifier) {
+    val evaluated = records.filter { it.actualReturn != null && it.actualDirection != null }
+    val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
+        (it.probabilityUp >= .5) == (it.actualDirection == 1)
+    }.toDouble() / evaluated.size
+    val brier = if (evaluated.isEmpty()) null else evaluated.averageOf {
+        val actual = it.actualDirection!!.toDouble()
+        (it.probabilityUp - actual) * (it.probabilityUp - actual)
+    }
+    val returnMae = if (evaluated.isEmpty()) null else evaluated.averageOf {
+        kotlin.math.abs(it.expectedReturn - it.actualReturn!!)
+    }
+    Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("PERFORMANCE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
         Text("Forecast history", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-            Text("Forecast records and realized outcomes will be stored locally. Evaluation runs only after the exact target candle has closed; missing candles are never counted as wins or losses.",
-                Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("RECORDED", records.size.toString(), Modifier.weight(1f))
+            MetricCard("EVALUATED", evaluated.size.toString(), Modifier.weight(1f))
+            MetricCard("DIRECTION ACC.", accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
-        Spacer(Modifier.height(12.dp))
-        MetricCard("HISTORY STATUS", "Awaiting local model integration", Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("REALIZED BRIER", brier?.let { String.format(Locale.US, "%.4f", it) } ?: "—", Modifier.weight(1f))
+            MetricCard("RETURN MAE", returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(14.dp))
+        if (records.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Text("No forecasts recorded yet. Generate a local forecast and save it to begin measuring real outcomes.",
+                    Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            }
+        } else {
+            records.take(60).forEach { record ->
+                Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 7.dp)) {
+                    Column(Modifier.padding(11.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(record.signal.replace("_", " "), color = when (record.signal) {
+                                "BULLISH_BIAS" -> Up
+                                "BEARISH_BIAS" -> Down
+                                else -> Gold
+                            }, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text(if (record.actualReturn == null) "PENDING" else "EVALUATED",
+                                color = if (record.actualReturn == null) TextMuted else Up, fontSize = 8.sp)
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                            .format(java.util.Date(record.sourceOpenTime)) + " · " + record.interval +
+                            " · horizon " + record.horizon, color = TextMuted, fontSize = 9.sp)
+                        Text("P(up) " + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
+                            " · expected " + String.format(Locale.US, "%+.3f%%", record.expectedReturn * 100) +
+                            (record.actualReturn?.let { " · actual " + String.format(Locale.US, "%+.3f%%", it * 100) } ?: ""),
+                            color = TextMain, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text("Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome.",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
     }
 }
 
