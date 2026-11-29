@@ -16,8 +16,11 @@ def sample_frame(n=400):
 
 def test_features_are_created():
     result = build_features(sample_frame())
-    assert "rsi_14" in result
-    assert "macd_hist_norm" in result
+    for name in (
+        "rsi_14", "macd_hist_norm", "adx_14", "stoch_k_14",
+        "vwap_gap_24", "obv_change_24", "donchian_position_20", "cmf_20",
+    ):
+        assert name in result
     assert result["ret_1"].iloc[-1] > 0
 
 
