@@ -303,8 +303,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "SELECT COALESCE(MAX(equity),?) FROM paper_snapshots", arrayOf(initialCash.toString())
             ).use { cursor -> if (cursor.moveToFirst()) max(initialCash, cursor.getDouble(0)) else initialCash }
             val drawdownHalt = equity / highWatermark - 1.0 <= -0.15
-            val liquidationTriggered = abs(current) > 1e-12 &&
-                equity <= abs(current * price) * 0.005
+            // Do not infer liquidation from a fixed 0.5% threshold. The exchange-style
+            // bracket, isolated wallet balance and mark price are not yet wired into
+            // this portfolio-level executor, so a guessed trigger would liquidate valid positions.
+            val liquidationTriggered = false
             val normalizedSignal = signal.uppercase()
             val alreadyProcessed = db.rawQuery(
                 "SELECT 1 FROM paper_decisions WHERE symbol=? AND source_open_time=? LIMIT 1",
