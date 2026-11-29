@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from mox_quant.validation import evaluate_walk_forward
+from mox_quant.validation import evaluate_walk_forward, expected_calibration_error
 
 
 def test_walk_forward_requires_complete_purged_folds_and_reports_baselines():
@@ -39,3 +39,21 @@ def test_walk_forward_rejects_invalid_horizon_or_too_few_folds():
         evaluate_walk_forward(frame, ["feature"], horizon_bars=1, folds=1)
     result = evaluate_walk_forward(frame.iloc[:5], ["feature"], horizon_bars=1)
     assert result["walk_forward_available"] is False
+
+
+
+def test_expected_calibration_error_is_weighted_and_bounded():
+    actual = np.array([1, 1, 0, 0], dtype=float)
+    probabilities = np.array([0.9, 0.8, 0.2, 0.1])
+    assert expected_calibration_error(actual, probabilities, bins=2) == 0.15
+
+
+def test_expected_calibration_error_rejects_invalid_inputs():
+    import pytest
+
+    with pytest.raises(ValueError):
+        expected_calibration_error([], [], bins=10)
+    with pytest.raises(ValueError):
+        expected_calibration_error([0, 1], [0.2, 1.2])
+    with pytest.raises(ValueError):
+        expected_calibration_error([0, 2], [0.2, 0.8])
