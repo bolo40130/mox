@@ -31,7 +31,8 @@ data class MobileForecast(
     val signal: String,
     val holdoutAccuracy: Double,
     val majorityBaseline: Double,
-    val brierScore: Double
+    val brierScore: Double,
+    val returnMae: Double
 )
 
 private data class Sample(val x: DoubleArray, val direction: Double, val futureReturn: Double)
@@ -214,7 +215,7 @@ object MobileQuantModel {
             probability, expectedReturn, lastPrice * (1.0 + expectedReturn),
             lastPrice * (1.0 + expectedReturn + model.residualLow),
             lastPrice * (1.0 + expectedReturn + model.residualHigh),
-            signal, model.accuracy, model.baseline, model.brier
+            signal, model.accuracy, model.baseline, model.brier, model.returnMae
         )
     }
 
