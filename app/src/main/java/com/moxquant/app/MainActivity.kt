@@ -27,6 +27,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
@@ -851,36 +853,62 @@ private fun MetricCard(label: String, value: String, modifier: Modifier = Modifi
 
 @Composable
 private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
-    Canvas(modifier.background(Bg)) {
-        if (candles.isEmpty()) return@Canvas
-        val low = candles.minOf { it.low }
-        val high = candles.maxOf { it.high }
-        val range = max(high - low, high * 0.0001)
-        val priceHeight = size.height * .77f
-        val volumeTop = size.height * .83f
-        val maxVolume = max(candles.maxOf { it.volume }, 1e-12)
-        val slot = size.width / candles.size
-        val bodyWidth = max(1.5f, slot * .58f)
-        repeat(4) { i ->
-            val y = priceHeight * i / 3f
-            drawLine(Stroke, Offset(0f, y), Offset(size.width, y), 1f)
+    var selectedIndex by remember(candles) { mutableIntStateOf((candles.size - 1).coerceAtLeast(0)) }
+    val selected = candles.getOrNull(selectedIndex)
+    Column(modifier.background(Bg)) {
+        if (selected != null) {
+            val time = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                .format(java.util.Date(selected.openTime))
+            Text(
+                "\${time}  开 \${formatPrice(selected.open)}  高 \${formatPrice(selected.high)}  低 \${formatPrice(selected.low)}  收 \${formatPrice(selected.close)}",
+                color = TextMain, fontSize = 9.sp, maxLines = 2,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp)
+            )
+            Text("成交量 \${NumberFormat.getNumberInstance(Locale.US).format(selected.volume)} · 点击图表切换K线",
+                color = TextMuted, fontSize = 8.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
         }
-        candles.forEachIndexed { index, candle ->
-            val x = slot * (index + .5f)
-            fun y(price: Double) = priceHeight - ((price - low) / range * priceHeight).toFloat()
-            val color = if (candle.close >= candle.open) Up else Down
-            drawLine(color, Offset(x, y(candle.high)), Offset(x, y(candle.low)), 1.2f, StrokeCap.Round)
-            val top = min(y(candle.open), y(candle.close))
-            val bottom = max(y(candle.open), y(candle.close))
-            drawRect(color, Offset(x - bodyWidth / 2f, top),
-                androidx.compose.ui.geometry.Size(bodyWidth, max(1.5f, bottom - top)))
-            val volumeHeight = (candle.volume / maxVolume * (size.height - volumeTop)).toFloat()
-            drawRect(color.copy(alpha = .45f), Offset(x - bodyWidth / 2f, size.height - volumeHeight),
-                androidx.compose.ui.geometry.Size(bodyWidth, volumeHeight))
+        Canvas(Modifier.weight(1f).fillMaxWidth()
+            .pointerInput(candles.size) {
+                detectTapGestures { point ->
+                    if (candles.isNotEmpty() && size.width > 0) {
+                        selectedIndex = (point.x / size.width * candles.size).toInt()
+                            .coerceIn(0, candles.lastIndex)
+                    }
+                }
+            }.background(Bg)) {
+            if (candles.isEmpty()) return@Canvas
+            val low = candles.minOf { it.low }
+            val high = candles.maxOf { it.high }
+            val range = max(high - low, high * 0.0001)
+            val priceHeight = size.height * .77f
+            val volumeTop = size.height * .83f
+            val maxVolume = max(candles.maxOf { it.volume }, 1e-12)
+            val slot = size.width / candles.size
+            val bodyWidth = max(1.5f, slot * .58f)
+            repeat(4) { i ->
+                val y = priceHeight * i / 3f
+                drawLine(Stroke, Offset(0f, y), Offset(size.width, y), 1f)
+            }
+            candles.forEachIndexed { index, candle ->
+                val x = slot * (index + .5f)
+                fun y(price: Double) = priceHeight - ((price - low) / range * priceHeight).toFloat()
+                val color = if (candle.close >= candle.open) Up else Down
+                if (index == selectedIndex) drawLine(Gold, Offset(x, 0f), Offset(x, size.height), 1f)
+                drawLine(color, Offset(x, y(candle.high)), Offset(x, y(candle.low)), 1.2f, StrokeCap.Round)
+                val top = min(y(candle.open), y(candle.close))
+                val bottom = max(y(candle.open), y(candle.close))
+                drawRect(color, Offset(x - bodyWidth / 2f, top),
+                    androidx.compose.ui.geometry.Size(bodyWidth, max(1.5f, bottom - top)))
+                val volumeHeight = (candle.volume / maxVolume * (size.height - volumeTop)).toFloat()
+                drawRect(color.copy(alpha = .45f), Offset(x - bodyWidth / 2f, size.height - volumeHeight),
+                    androidx.compose.ui.geometry.Size(bodyWidth, volumeHeight))
+            }
         }
     }
 }
 
+private fun formatPrice(value: Double): String =
+    NumberFormat.getNumberInstance(Locale.US).apply { maximumFractionDigits = 4 }.format(value)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
