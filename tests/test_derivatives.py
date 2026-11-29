@@ -20,8 +20,8 @@ def test_derivative_join_never_uses_future_observations():
         "sumOpenInterest": [10.0], "sumOpenInterestValue": [1000.0],
     })
     merged = merge_derivatives_features(candles, funding, oi)
-    assert pd.isna(merged.loc[0, "funding_rate"])
-    assert pd.isna(merged.loc[1, "funding_rate"])
+    assert merged.loc[0, "funding_rate"] == 0.0
+    assert merged.loc[1, "funding_rate"] == 0.0
     assert merged.loc[2, "funding_rate"] == 0.001
     assert pd.isna(merged.loc[1, "sumOpenInterest"])
     assert merged.loc[2, "sumOpenInterest"] == 10.0
