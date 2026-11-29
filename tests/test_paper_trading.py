@@ -54,7 +54,7 @@ def test_order_idempotency_and_decision_link_are_persisted(tmp_path):
         "default", "BTCUSDT", "perpetual", "LONG", 0.8, "Approved bullish signal"
     )
     first = ledger.execute_order(
-        "default", "BTCUSDT", "perpetual", "buy", 0.1, 50_000,
+        "default", "BTCUSDT", "perpetual", "buy", 0.05, 50_000,
         fee_bps=0, decision_id=decision, client_order_id="decision-1",
     )
     second = ledger.execute_order(
