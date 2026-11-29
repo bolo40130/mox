@@ -171,6 +171,9 @@ private fun MoxApp() {
                         ticker = current?.copy(
                             lastPrice = update.lastPrice ?: current.lastPrice,
                             priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
+                            highPrice = update.highPrice ?: current.highPrice,
+                            lowPrice = update.lowPrice ?: current.lowPrice,
+                            quoteVolume = update.quoteVolume ?: current.quoteVolume,
                             markPrice = update.markPrice ?: current.markPrice,
                             indexPrice = update.indexPrice ?: current.indexPrice,
                             fundingRate = update.fundingRate ?: current.fundingRate
