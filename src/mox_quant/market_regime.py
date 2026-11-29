@@ -147,6 +147,8 @@ def apply_market_context_gate(candidate_signal: str, report: dict) -> dict:
         raise ValueError("candidate_signal must be UP, DOWN or NO_EDGE")
     reasons = []
     if candidate_signal != "NO_EDGE":
+        if report.get("available") is not True:
+            reasons.append("market_regime_unavailable")
         if report.get("risk_level") == "HIGH":
             reasons.append("high_volatility")
         consensus = report.get("higher_timeframe_consensus")
