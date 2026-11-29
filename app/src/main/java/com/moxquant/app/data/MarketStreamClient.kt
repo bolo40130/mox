@@ -66,9 +66,7 @@ class MarketStreamClient {
             .url("wss://fstream.binance.com/stream?streams=" + streams)
             .build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                retryDelay = 2_000L
-            }
+            override fun onOpen(webSocket: WebSocket, response: Response) = Unit
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (socket !== webSocket) return
@@ -107,6 +105,7 @@ class MarketStreamClient {
                         else -> null
                     }
                 }.getOrNull()?.takeIf(::hasValues)?.let { update ->
+                    retryDelay = 2_000L
                     main.post { if (active) callback?.invoke(update) }
                 }
             }
