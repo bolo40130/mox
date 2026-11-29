@@ -104,3 +104,32 @@ def evaluate_walk_forward(
         ),
         "walk_forward_fold_results": fold_results,
     }
+
+
+
+def expected_calibration_error(
+    actual: np.ndarray | pd.Series,
+    probabilities: np.ndarray | pd.Series,
+    bins: int = 10,
+) -> float:
+    """Return weighted absolute confidence/accuracy gap across equal-width bins."""
+    y = np.asarray(actual, dtype=float).reshape(-1)
+    p = np.asarray(probabilities, dtype=float).reshape(-1)
+    if bins < 1:
+        raise ValueError("bins must be >= 1")
+    if len(y) == 0 or len(y) != len(p):
+        raise ValueError("actual and probabilities must have equal non-zero length")
+    if not np.isfinite(y).all() or not np.isfinite(p).all():
+        raise ValueError("actual and probabilities must be finite")
+    if not np.isin(y, [0.0, 1.0]).all() or ((p < 0.0) | (p > 1.0)).any():
+        raise ValueError("actual labels must be binary and probabilities in [0, 1]")
+
+    total = len(y)
+    error = 0.0
+    boundaries = np.linspace(0.0, 1.0, bins + 1)
+    for index in range(bins):
+        lower, upper = boundaries[index], boundaries[index + 1]
+        mask = (p >= lower) & ((p <= upper) if index == bins - 1 else (p < upper))
+        if mask.any():
+            error += mask.sum() / total * abs(float(y[mask].mean()) - float(p[mask].mean()))
+    return float(error)
