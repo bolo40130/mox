@@ -182,7 +182,8 @@ private fun MoxApp() {
                 }
                 val spreads = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
                     localStore.loadTicker(marketSymbol)?.spreadBps
-                        ?.takeIf { it.isFinite() && it in 0.0..19_999.0 }
+                        ?.takeIf { it.isFinite() && it >= 0.0 }
+                        ?.coerceAtMost(19_999.0)
                         ?.let { marketSymbol to it }
                 }.toMap()
                 paperStore.liquidateBreachedPositions(prices, spreadBpsBySymbol = spreads)
