@@ -592,7 +592,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
                 val nextFunding = adjustment.accumulatedFunding
                 val nextCash = cash + realized - fee
-                val nextUnrealized = nextQuantity * (price - nextEntry)
+                val currentSymbolUnrealized = current * (price - existing.second)
+                val nextUnrealized = portfolioUnrealized - currentSymbolUnrealized +
+                    nextQuantity * (price - nextEntry)
                 val nextEquity = nextCash + nextUnrealized
                 val otherRisk = db.rawQuery(
                     "SELECT symbol,quantity,average_entry,leverage FROM paper_positions WHERE symbol<>?",
@@ -638,11 +640,6 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             }
             val afterCash = db.rawQuery("SELECT cash FROM paper_account WHERE id=1", null).use {
                 if (it.moveToFirst()) it.getDouble(0) else cash
-            }
-            val afterPosition = db.rawQuery(
-                "SELECT quantity,average_entry FROM paper_positions WHERE symbol=?", arrayOf(symbol)
-            ).use { cursor ->
-                if (!cursor.moveToFirst()) 0.0 to 0.0 else cursor.getDouble(0) to cursor.getDouble(1)
             }
             var finalUnrealized = 0.0
             var exposure = 0.0

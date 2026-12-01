@@ -544,12 +544,15 @@ private fun MoxApp() {
                             runCatching {
                                 val execution = withContext(Dispatchers.IO) {
                                     paperStore.applyFunding(symbol, localStore.loadFunding(symbol), price)
-                                    val currentMarks = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
-                                        localStore.loadTicker(marketSymbol)?.markPrice
-                                            ?.takeIf { it.isFinite() && it > 0.0 }
-                                            ?.let { marketSymbol to it }
+                                    val now = System.currentTimeMillis()
+                                    val currentTickers = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
+                                        localStore.loadTicker(marketSymbol)?.takeIf { ticker ->
+                                            ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
+                                                now - ticker.updatedAt in 0L..10_800_000L
+                                        }?.let { marketSymbol to it }
                                     }.toMap()
-                                    val currentSpread = localStore.loadTicker(symbol)?.spreadBps
+                                    val currentMarks = currentTickers.mapValues { it.value.markPrice }
+                                    val currentSpread = currentTickers[symbol]?.spreadBps
                                         ?.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(19_999.0) ?: 0.0
                                     paperStore.executeForecast(
                                         symbol, prediction.signal, prediction.probabilityUp, price,
