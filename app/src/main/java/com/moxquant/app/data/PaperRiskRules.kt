@@ -42,7 +42,7 @@ data class PaperRiskConfig(
         }
         require(openFeeRate.isFinite() && openFeeRate in 0.0..0.10)
         require(closeFeeRate.isFinite() && closeFeeRate in 0.0..0.10)
-        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
         maintenanceMarginTiers.forEach { it.validate() }
         require(maintenanceMarginTiers.zipWithNext().all { (a, b) ->
             a.maxNotional < b.maxNotional

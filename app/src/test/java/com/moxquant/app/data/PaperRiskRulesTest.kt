@@ -272,4 +272,14 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun liquidationCheckAcceptsHigherConfiguredTierMaintenanceRate() {
+        assertEquals(true, PaperRiskRules.isLiquidationBreached(
+            quantity = 1.0, entryPrice = 100.0, markPrice = 95.0,
+            leverage = 10.0, maintenanceMarginRate = 0.15,
+            isolatedMargin = 10.0
+        ))
+    }
+
+
 }
