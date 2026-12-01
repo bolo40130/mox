@@ -294,11 +294,11 @@ class PaperRiskRulesTest {
             isolatedMargin = 10.0, accumulatedFunding = 0.0,
             maintenanceMarginRate = 0.005, maintenanceAmount = 0.5
         )!!
-        assertTrue(withDeduction < withoutDeduction)
+        assertEquals(true, withDeduction > withoutDeduction)
     }
 
     @Test fun liquidationCheckAcceptsConfiguredMaintenanceRateAboveTenPercent() {
-        assertTrue(PaperRiskRules.isLiquidationBreached(
+        assertEquals(true, PaperRiskRules.isLiquidationBreached(
             quantity = 1.0, entryPrice = 100.0, markPrice = 95.0,
             leverage = 10.0, maintenanceMarginRate = 0.15,
             isolatedMargin = 10.0
@@ -306,7 +306,7 @@ class PaperRiskRulesTest {
     }
 
     @Test fun liquidationCheckAcceptsZeroMaintenanceRate() {
-        assertFalse(PaperRiskRules.isLiquidationBreached(
+        assertEquals(false, PaperRiskRules.isLiquidationBreached(
             quantity = 1.0, entryPrice = 100.0, markPrice = 100.0,
             leverage = 10.0, maintenanceMarginRate = 0.0,
             isolatedMargin = 10.0

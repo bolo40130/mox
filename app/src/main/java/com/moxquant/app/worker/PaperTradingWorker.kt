@@ -35,9 +35,10 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val history = store.loadAllCandles(symbol, interval)
             val otherHistory = store.loadAllCandles(otherSymbol, interval)
             val markPrices = monitoredTickers.mapValues { it.value.markPrice }
+            val fundingRowsBySymbol = monitoredTickers.keys.associateWith { store.loadFunding(it) }
             monitoredTickers.forEach { (marketSymbol, marketTicker) ->
                 paper.applyFunding(
-                    marketSymbol, store.loadFunding(marketSymbol), marketTicker.markPrice
+                    marketSymbol, fundingRowsBySymbol[marketSymbol].orEmpty(), marketTicker.markPrice
                 )
             }
             val spreads = monitoredTickers.mapNotNull { (marketSymbol, marketTicker) ->
@@ -62,7 +63,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val forecast = withContext(Dispatchers.Default) {
                 MobileQuantModel.predict(
                     history, horizon, modelFile, asset,
-                    fundingRows, store.loadOpenInterest(symbol, "5m"),
+                    fundingRowsBySymbol[symbol].orEmpty(), store.loadOpenInterest(symbol, "5m"),
                     store.loadNews(), otherHistory
                 )
             } ?: return@withContext Result.success()
