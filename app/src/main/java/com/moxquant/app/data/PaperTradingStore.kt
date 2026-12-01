@@ -361,6 +361,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             // receive/pay funding for events that predate its latest position update.
             var latest = max(cursorTime ?: 0L, position?.updatedAt ?: 0L)
             var total = 0.0
+            val baseIsolatedMargin = position?.let {
+                it.isolatedMargin.takeIf { margin -> margin > 0.0 }
+                    ?: abs(it.quantity * it.averageEntry) / it.leverage.coerceIn(1.0, 200.0)
+            } ?: 0.0
+            var fundingBalance = position?.accumulatedFunding ?: 0.0
             rows.sortedBy { it.fundingTime }.forEach { event ->
                 require(event.fundingTime > 0L && event.fundingRate.isFinite())
                 if (event.fundingTime <= latest) return@forEach
@@ -368,11 +373,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val requestedPayment = if (position == null) 0.0 else -quantity * mark * event.fundingRate
                 val unrealizedAtFunding = if (position == null) 0.0
                     else position.quantity * (mark - position.averageEntry)
-                val isolatedWallet = if (position == null) 0.0 else (
-                    position.isolatedMargin.takeIf { it > 0.0 }
-                        ?: abs(position.quantity * position.averageEntry) /
-                            position.leverage.coerceIn(1.0, 200.0)
-                    ) + position.accumulatedFunding + unrealizedAtFunding
+                val isolatedWallet = if (position == null) 0.0
+                    else baseIsolatedMargin + fundingBalance + unrealizedAtFunding
                 val payment = PaperRiskRules.settleFundingPayment(
                     requestedPayment, isolatedWallet.coerceAtLeast(0.0)
                 )
@@ -389,6 +391,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                         arrayOf(payment, symbol)
                     )
                     total += payment
+                    fundingBalance += payment
                 }
                 latest = event.fundingTime
             }
