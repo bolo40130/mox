@@ -155,6 +155,25 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         createSettingsTable(db)
     }
 
+
+    private fun createFundingTables(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS paper_funding_cursors (
+            symbol TEXT PRIMARY KEY,
+            last_funding_time INTEGER NOT NULL
+        )""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS paper_funding_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            funding_time INTEGER NOT NULL,
+            position_quantity REAL NOT NULL,
+            mark_price REAL NOT NULL,
+            funding_rate REAL NOT NULL,
+            payment REAL NOT NULL,
+            requested_payment REAL NOT NULL DEFAULT 0.0,
+            UNIQUE(symbol,funding_time)
+        )""")
+    }
+
     private fun createSettingsTable(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE IF NOT EXISTS paper_settings (
             id INTEGER PRIMARY KEY CHECK(id=1),
@@ -198,6 +217,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             db.execSQL("UPDATE paper_positions SET isolated_margin=ABS(quantity*average_entry)/MAX(leverage,1.0) WHERE isolated_margin<=0")
         }
         if (oldVersion < 4) {
+            // Older installs may not have had the funding audit tables created yet.
+            createFundingTables(db)
             ensureColumn(db, "paper_funding_payments", "requested_payment", "REAL NOT NULL DEFAULT 0.0")
             db.execSQL("UPDATE paper_funding_payments SET requested_payment=payment")
         }
