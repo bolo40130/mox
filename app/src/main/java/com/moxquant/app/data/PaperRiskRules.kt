@@ -45,8 +45,10 @@ data class PaperRiskConfig(
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
         maintenanceMarginTiers.forEach { it.validate() }
         require(maintenanceMarginTiers.zipWithNext().all { (a, b) ->
-            a.maxNotional < b.maxNotional
-        }) { "Maintenance-margin tiers must be strictly ordered by maximum notional." }
+            a.maxNotional < b.maxNotional &&
+                b.maintenanceMarginRate >= a.maintenanceMarginRate &&
+                b.maintenanceAmount >= a.maintenanceAmount
+        }) { "Maintenance-margin tiers must be ordered with non-decreasing rates and deductions." }
     }
 }
 
@@ -81,7 +83,7 @@ object PaperRiskRules {
         fallbackRate: Double = 0.005
     ): MaintenanceMarginTier {
         require(notional.isFinite() && notional >= 0.0)
-        require(fallbackRate.isFinite() && fallbackRate in 0.001..0.10)
+        require(fallbackRate.isFinite() && fallbackRate in 0.0..0.25)
         tiers.forEach { it.validate() }
         require(tiers.zipWithNext().all { (a, b) ->
             a.maxNotional < b.maxNotional &&
@@ -196,7 +198,7 @@ object PaperRiskRules {
         require(entryPrice.isFinite() && entryPrice > 0.0)
         require(markPrice.isFinite() && markPrice > 0.0)
         require(leverage.isFinite() && leverage in 1.0..200.0)
-        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
         require(isolatedMargin == null || (isolatedMargin.isFinite() && isolatedMargin > 0.0))
         require(accumulatedFunding.isFinite())
         require(maintenanceAmount.isFinite() && maintenanceAmount >= 0.0)
@@ -222,11 +224,11 @@ object PaperRiskRules {
         require(entryPrice.isFinite() && entryPrice > 0.0)
         require(isolatedMargin.isFinite() && isolatedMargin > 0.0)
         require(accumulatedFunding.isFinite())
-        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
         require(maintenanceAmount.isFinite() && maintenanceAmount >= 0.0)
         val side = if (quantity > 0.0) 1.0 else -1.0
         val denominator = quantity * (1.0 - side * maintenanceMarginRate)
-        val price = (quantity * entryPrice - isolatedMargin - accumulatedFunding - side * maintenanceAmount) / denominator
+        val price = (quantity * entryPrice - isolatedMargin - accumulatedFunding - maintenanceAmount) / denominator
         return price.takeIf { it.isFinite() && it > 0.0 }
     }
 

@@ -22,25 +22,33 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val horizon = 4
             val otherSymbol = if (symbol == "BTCUSDT") "ETHUSDT" else "BTCUSDT"
             val store = LocalMarketStore(applicationContext)
-            val ticker = store.loadTicker(symbol) ?: return@withContext Result.retry()
             val intervalMillis = 3_600_000L
-            val tickerAge = System.currentTimeMillis() - ticker.updatedAt
-            if (ticker.markPrice <= 0.0 || tickerAge !in 0L..(intervalMillis * 3)) {
-                return@withContext Result.retry()
-            }
+            val now = System.currentTimeMillis()
+            val monitoredTickers = listOf("BTCUSDT", "ETHUSDT", symbol).distinct().mapNotNull { marketSymbol ->
+                store.loadTicker(marketSymbol)?.takeIf { ticker ->
+                    ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
+                        now - ticker.updatedAt in 0L..(intervalMillis * 3)
+                }?.let { marketSymbol to it }
+            }.toMap()
+            val ticker = monitoredTickers[symbol] ?: return@withContext Result.retry()
 
             val history = store.loadAllCandles(symbol, interval)
             val otherHistory = store.loadAllCandles(otherSymbol, interval)
-            val fundingRows = store.loadFunding(symbol)
-            paper.applyFunding(symbol, fundingRows, ticker.markPrice)
+            val markPrices = monitoredTickers.mapValues { it.value.markPrice }
+            monitoredTickers.forEach { (marketSymbol, marketTicker) ->
+                paper.applyFunding(
+                    marketSymbol, store.loadFunding(marketSymbol), marketTicker.markPrice
+                )
+            }
+            val spreads = monitoredTickers.mapNotNull { (marketSymbol, marketTicker) ->
+                marketTicker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
+                    ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
+            }.toMap()
             val liquidated = paper.liquidateBreachedPositions(
-                markPrices = mapOf(symbol to ticker.markPrice),
-                spreadBpsBySymbol = ticker.spreadBps
-                    ?.takeIf { it.isFinite() && it >= 0.0 }
-                    ?.coerceAtMost(19_999.0)
-                    ?.let { mapOf(symbol to it) } ?: emptyMap()
+                markPrices = markPrices,
+                spreadBpsBySymbol = spreads
             )
-            paper.recordMarkToMarketSnapshot(mapOf(symbol to ticker.markPrice))
+            paper.recordMarkToMarketSnapshot(markPrices)
             // Never reopen a position in the same worker cycle immediately after forced liquidation.
             if (symbol in liquidated) return@withContext Result.success()
             val modelFile = File(

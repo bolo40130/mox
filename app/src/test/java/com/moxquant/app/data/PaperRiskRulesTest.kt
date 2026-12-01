@@ -282,4 +282,47 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun shortLiquidationPriceIncludesMaintenanceDeductionInCorrectDirection() {
+        val withoutDeduction = PaperRiskRules.estimateLiquidationPrice(
+            quantity = -1.0, entryPrice = 100.0,
+            isolatedMargin = 10.0, accumulatedFunding = 0.0,
+            maintenanceMarginRate = 0.005, maintenanceAmount = 0.0
+        )!!
+        val withDeduction = PaperRiskRules.estimateLiquidationPrice(
+            quantity = -1.0, entryPrice = 100.0,
+            isolatedMargin = 10.0, accumulatedFunding = 0.0,
+            maintenanceMarginRate = 0.005, maintenanceAmount = 0.5
+        )!!
+        assertTrue(withDeduction < withoutDeduction)
+    }
+
+    @Test fun liquidationCheckAcceptsConfiguredMaintenanceRateAboveTenPercent() {
+        assertTrue(PaperRiskRules.isLiquidationBreached(
+            quantity = 1.0, entryPrice = 100.0, markPrice = 95.0,
+            leverage = 10.0, maintenanceMarginRate = 0.15,
+            isolatedMargin = 10.0
+        ))
+    }
+
+    @Test fun liquidationCheckAcceptsZeroMaintenanceRate() {
+        assertFalse(PaperRiskRules.isLiquidationBreached(
+            quantity = 1.0, entryPrice = 100.0, markPrice = 100.0,
+            leverage = 10.0, maintenanceMarginRate = 0.0,
+            isolatedMargin = 10.0
+        ))
+    }
+
+    @Test fun riskConfigRejectsNonMonotonicMaintenanceDeductions() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskConfig(
+                maintenanceMarginTiers = listOf(
+                    MaintenanceMarginTier(10_000.0, 0.005, 20.0),
+                    MaintenanceMarginTier(20_000.0, 0.01, 10.0)
+                )
+            ).validate()
+        }
+    }
+
+
 }

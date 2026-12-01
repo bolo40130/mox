@@ -712,7 +712,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         spreadBpsBySymbol: Map<String, Double> = emptyMap(),
         maintenanceTiers: List<MaintenanceMarginTier> = emptyList()
     ): List<String> {
-        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
         require(liquidationFeeRate.isFinite() && liquidationFeeRate in 0.0..0.05)
         val db = writableDatabase
         val liquidated = mutableListOf<String>()
