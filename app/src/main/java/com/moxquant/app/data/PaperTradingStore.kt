@@ -441,9 +441,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         feesEnabled: Boolean? = null,
         openFeeRate: Double? = null,
         closeFeeRate: Double? = null,
+        spreadBps: Double = 0.0,
+        markPrices: Map<String, Double> = emptyMap(),
         requireAutoEnabled: Boolean = false
     ): PaperExecution {
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
+        require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
         require(confidenceThreshold in 0.5..0.99)
         require(feeBps == null || (feeBps.isFinite() && feeBps >= 0.0))
         val saved = settings()
@@ -499,8 +502,21 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 ?: if (current == 0.0) 0.0 else abs(current * existing.second) /
                     existing.third.coerceIn(1.0, 200.0)
             val existingFunding = existingLedger.second
-            val unrealized = current * (price - existing.second)
-            val equity = cash + unrealized
+            val portfolioMarks = markPrices + (symbol to price)
+            val portfolioUnrealized = db.rawQuery(
+                "SELECT symbol,quantity,average_entry FROM paper_positions", null
+            ).use { cursor ->
+                var total = 0.0
+                while (cursor.moveToNext()) {
+                    val positionSymbol = cursor.getString(0)
+                    val mark = portfolioMarks[positionSymbol]
+                        ?: throw IllegalStateException("Fresh mark price unavailable for open position $positionSymbol.")
+                    require(mark.isFinite() && mark > 0.0)
+                    total += cursor.getDouble(1) * (mark - cursor.getDouble(2))
+                }
+                total
+            }
+            val equity = cash + portfolioUnrealized
             if (equity <= 0.0) throw IllegalStateException("Virtual equity is depleted; trading stopped.")
 
             val highWatermark = db.rawQuery(
@@ -549,7 +565,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             var orderId: Long? = null
             if (action != "HOLD") {
                 val quantity = abs(delta)
-                val notional = quantity * price
+                val executionPrice = PaperRiskRules.estimatedFillPrice(price, action, spreadBps)
+                val notional = quantity * executionPrice
                 val signedDelta = if (action == "BUY") quantity else -quantity
                 val adjustment = PaperRiskRules.adjustPosition(
                     currentQuantity = current,
@@ -558,7 +575,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     isolatedMargin = existingMargin,
                     accumulatedFunding = existingFunding,
                     signedDelta = signedDelta,
-                    executionPrice = price,
+                    executionPrice = executionPrice,
                     requestedLeverage = effectiveLeverage,
                     feesEnabled = effectiveFeesEnabled,
                     openFeeRate = effectiveOpenFeeRate,
@@ -578,14 +595,18 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val nextUnrealized = nextQuantity * (price - nextEntry)
                 val nextEquity = nextCash + nextUnrealized
                 val otherRisk = db.rawQuery(
-                    "SELECT quantity,average_entry,leverage FROM paper_positions WHERE symbol<>?",
+                    "SELECT symbol,quantity,average_entry,leverage FROM paper_positions WHERE symbol<>?",
                     arrayOf(symbol)
                 ).use { cursor ->
                     var grossTotal = 0.0
                     var marginTotal = 0.0
                     while (cursor.moveToNext()) {
-                        val exposure = abs(cursor.getDouble(0) * cursor.getDouble(1))
-                        val positionLeverage = cursor.getDouble(2).coerceIn(1.0, 200.0)
+                        val otherSymbol = cursor.getString(0)
+                        val otherMark = portfolioMarks[otherSymbol]
+                            ?: throw IllegalStateException("Fresh mark price unavailable for open position $otherSymbol.")
+                        require(otherMark.isFinite() && otherMark > 0.0)
+                        val exposure = abs(cursor.getDouble(1) * otherMark)
+                        val positionLeverage = cursor.getDouble(3).coerceIn(1.0, 200.0)
                         grossTotal += exposure
                         marginTotal += exposure / positionLeverage
                     }
@@ -609,7 +630,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
                 orderId = db.insertOrThrow("paper_trades", null, ContentValues().apply {
-                    put("symbol", symbol); put("side", action); put("quantity", quantity); put("price", price)
+                    put("symbol", symbol); put("side", action); put("quantity", quantity); put("price", executionPrice)
                     put("notional", notional); put("fee", fee); put("realized_pnl", realized)
                     put("signal", normalizedSignal); put("decision_id", decisionId)
                     put("created_at", System.currentTimeMillis())
@@ -623,16 +644,20 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             ).use { cursor ->
                 if (!cursor.moveToFirst()) 0.0 to 0.0 else cursor.getDouble(0) to cursor.getDouble(1)
             }
-            val finalEquity = afterCash + afterPosition.first * (price - afterPosition.second)
-            val otherExposure = db.rawQuery(
-                "SELECT quantity,average_entry FROM paper_positions WHERE symbol<>?",
-                arrayOf(symbol)
-            ).use { cursor ->
-                var total = 0.0
-                while (cursor.moveToNext()) total += abs(cursor.getDouble(0) * cursor.getDouble(1))
-                total
+            var finalUnrealized = 0.0
+            var exposure = 0.0
+            db.rawQuery("SELECT symbol,quantity,average_entry FROM paper_positions", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val positionSymbol = cursor.getString(0)
+                    val mark = portfolioMarks[positionSymbol]
+                        ?: throw IllegalStateException("Fresh mark price unavailable for open position $positionSymbol.")
+                    require(mark.isFinite() && mark > 0.0)
+                    val positionQuantity = cursor.getDouble(1)
+                    finalUnrealized += positionQuantity * (mark - cursor.getDouble(2))
+                    exposure += abs(positionQuantity * mark)
+                }
             }
-            val exposure = abs(afterPosition.first * price) + otherExposure
+            val finalEquity = afterCash + finalUnrealized
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                 put("timestamp", System.currentTimeMillis()); put("equity", finalEquity)
                 put("roi", finalEquity / initialCash - 1.0); put("gross_exposure", exposure)

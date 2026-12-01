@@ -76,6 +76,8 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 probabilityUp = forecast.probabilityUp, price = ticker.markPrice,
                 sourceOpenTime = forecast.sourceOpenTime,
                 confidenceThreshold = 0.62,
+                spreadBps = ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(19_999.0) ?: 0.0,
+                markPrices = markPrices,
                 requireAutoEnabled = true
             )
             Result.success()
