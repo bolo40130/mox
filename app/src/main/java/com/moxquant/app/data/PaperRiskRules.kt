@@ -89,8 +89,9 @@ object PaperRiskRules {
                 b.maintenanceAmount >= a.maintenanceAmount
         }) { "Maintenance tiers must be ordered and non-decreasing." }
         if (tiers.isEmpty()) return MaintenanceMarginTier(Double.MAX_VALUE, fallbackRate, 0.0)
-        return tiers.firstOrNull { notional <= it.maxNotional }
-            ?: throw IllegalArgumentException("Position exceeds the configured maintenance-margin brackets.")
+        // Existing positions can grow beyond their entry bracket as mark price moves.
+        // Use the highest configured tier for liquidation rather than skipping the check.
+        return tiers.firstOrNull { notional <= it.maxNotional } ?: tiers.last()
     }
 
     /** Conservative half-spread market-fill estimate for a forced close. */

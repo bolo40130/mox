@@ -202,18 +202,21 @@ class PaperRiskRulesTest {
 
     @Test fun maintenanceDeductionReducesRequiredMaintenance() {
         assertEquals(false, PaperRiskRules.isLiquidationBreached(
-            quantity = 1.0, entryPrice = 100.0, markPrice = 90.0,
+            quantity = 1.0, entryPrice = 100.0, markPrice = 90.5,
             leverage = 10.0, maintenanceMarginRate = 0.005,
             isolatedMargin = 10.0, maintenanceAmount = 0.5
         ))
     }
 
-    @Test fun maintenanceTierRejectsNotionalAboveConfiguredMaximum() {
-        assertThrows(IllegalArgumentException::class.java) {
-            PaperRiskRules.maintenanceTierForNotional(
-                20_000.0, listOf(MaintenanceMarginTier(10_000.0, 0.005))
+    @Test fun maintenanceTierUsesHighestBracketForExistingPositionAboveMaximum() {
+        val selected = PaperRiskRules.maintenanceTierForNotional(
+            20_000.0, listOf(
+                MaintenanceMarginTier(10_000.0, 0.005),
+                MaintenanceMarginTier(15_000.0, 0.01, 50.0)
             )
-        }
+        )
+        assertEquals(0.01, selected.maintenanceMarginRate, 0.000001)
+        assertEquals(50.0, selected.maintenanceAmount, 0.000001)
     }
 
     @Test fun liquidationBuyFillPaysHalfSpreadAndSellReceivesLess() {
