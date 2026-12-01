@@ -398,4 +398,33 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun openingFeeReducesNewIsolatedWalletAndClosingFeeIsSeparate() {
+        val result = PaperRiskRules.adjustPosition(
+            currentQuantity = 0.0, averageEntry = 0.0, currentLeverage = 10.0,
+            isolatedMargin = 0.0, accumulatedFunding = 0.0,
+            signedDelta = 2.0, executionPrice = 100.0, requestedLeverage = 10.0,
+            feesEnabled = true, openFeeRate = 0.01, closeFeeRate = 0.02
+        )
+        assertEquals(20.0, result.openingFee, 0.000001)
+        assertEquals(0.0, result.closingFee, 0.000001)
+        assertEquals(0.0, result.isolatedMargin, 0.000001)
+        assertEquals(20.0, result.totalFee, 0.000001)
+    }
+
+    @Test fun fullyClosedPositionReleasesMarginAndFundingLedger() {
+        val result = PaperRiskRules.adjustPosition(
+            currentQuantity = -1.0, averageEntry = 100.0, currentLeverage = 5.0,
+            isolatedMargin = 20.0, accumulatedFunding = -2.0,
+            signedDelta = 1.0, executionPrice = 90.0, requestedLeverage = 10.0,
+            feesEnabled = false, openFeeRate = 0.001, closeFeeRate = 0.001
+        )
+        assertEquals(0.0, result.quantity, 0.000001)
+        assertEquals(0.0, result.averageEntry, 0.000001)
+        assertEquals(0.0, result.isolatedMargin, 0.000001)
+        assertEquals(0.0, result.accumulatedFunding, 0.000001)
+        assertEquals(10.0, result.realizedPnl, 0.000001)
+    }
+
+
 }
