@@ -33,11 +33,15 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val otherHistory = store.loadAllCandles(otherSymbol, interval)
             val fundingRows = store.loadFunding(symbol)
             paper.applyFunding(symbol, fundingRows, ticker.markPrice)
-            paper.liquidateBreachedPositions(
+            val liquidated = paper.liquidateBreachedPositions(
                 markPrices = mapOf(symbol to ticker.markPrice),
-                spreadBpsBySymbol = ticker.spreadBps?.let { mapOf(symbol to it) } ?: emptyMap()
+                spreadBpsBySymbol = ticker.spreadBps
+                    ?.takeIf { it.isFinite() && it in 0.0..2_000.0 }
+                    ?.let { mapOf(symbol to it) } ?: emptyMap()
             )
             paper.recordMarkToMarketSnapshot(mapOf(symbol to ticker.markPrice))
+            // Never reopen a position in the same worker cycle immediately after forced liquidation.
+            if (symbol in liquidated) return@withContext Result.success()
             val modelFile = File(
                 applicationContext.filesDir,
                 "models/" + symbol + "_" + interval + "_" + horizon + ".json"

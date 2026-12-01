@@ -243,4 +243,25 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun liquidationPriceAccountsForMaintenanceDeduction() {
+        val withoutDeduction = PaperRiskRules.estimateLiquidationPrice(
+            quantity = 1.0, entryPrice = 100.0,
+            isolatedMargin = 10.0, accumulatedFunding = 0.0
+        )!!
+        val withDeduction = PaperRiskRules.estimateLiquidationPrice(
+            quantity = 1.0, entryPrice = 100.0,
+            isolatedMargin = 10.0, accumulatedFunding = 0.0,
+            maintenanceAmount = 0.5
+        )!!
+        assertEquals(true, withDeduction < withoutDeduction)
+    }
+
+    @Test fun invalidSpreadIsRejectedByFillEstimator() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.estimatedFillPrice(100.0, "BUY", Double.NaN)
+        }
+    }
+
+
 }
