@@ -551,7 +551,6 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val quantity = abs(delta)
                 val notional = quantity * price
                 val signedDelta = if (action == "BUY") quantity else -quantity
-                val nextQuantity = current + signedDelta
                 val adjustment = PaperRiskRules.adjustPosition(
                     currentQuantity = current,
                     averageEntry = existing.second,
@@ -566,10 +565,6 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     closeFeeRate = effectiveCloseFeeRate
                 )
                 val nextQuantity = adjustment.quantity
-                val closing = adjustment.closingQuantity
-                val opening = adjustment.openingQuantity
-                val closingFee = adjustment.closingFee
-                val openingFee = adjustment.openingFee
                 val fee = adjustment.totalFee
                 val realized = adjustment.realizedPnl
                 val nextEntry = adjustment.averageEntry
