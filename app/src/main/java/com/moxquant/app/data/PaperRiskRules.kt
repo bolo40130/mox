@@ -96,6 +96,15 @@ object PaperRiskRules {
         return tiers.firstOrNull { notional <= it.maxNotional } ?: tiers.last()
     }
 
+
+    /** Funding debits may consume, but never overdraw, an isolated position wallet. */
+    fun settleFundingPayment(requestedPayment: Double, isolatedWalletBalance: Double): Double {
+        require(requestedPayment.isFinite())
+        require(isolatedWalletBalance.isFinite() && isolatedWalletBalance >= 0.0)
+        return if (requestedPayment < 0.0) maxOf(requestedPayment, -isolatedWalletBalance)
+        else requestedPayment
+    }
+
     /** Conservative half-spread market-fill estimate for a forced close. */
     fun estimatedFillPrice(markPrice: Double, orderSide: String, spreadBps: Double): Double {
         require(markPrice.isFinite() && markPrice > 0.0)

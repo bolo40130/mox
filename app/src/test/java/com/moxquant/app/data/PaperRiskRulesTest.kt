@@ -325,4 +325,18 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun negativeFundingPaymentCannotOverdrawIsolatedWallet() {
+        assertEquals(-25.0, PaperRiskRules.settleFundingPayment(-80.0, 25.0), 0.000001)
+    }
+
+    @Test fun positiveFundingPaymentIsCreditedInFull() {
+        assertEquals(12.5, PaperRiskRules.settleFundingPayment(12.5, 0.0), 0.000001)
+    }
+
+    @Test fun negativeFundingPaymentIsZeroWhenIsolatedWalletIsEmpty() {
+        assertEquals(0.0, PaperRiskRules.settleFundingPayment(-12.5, 0.0), 0.000001)
+    }
+
+
 }

@@ -85,7 +85,7 @@ data class PaperExecution(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 3
+    context.applicationContext, "mox-paper.db", null, 4
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -149,6 +149,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             mark_price REAL NOT NULL,
             funding_rate REAL NOT NULL,
             payment REAL NOT NULL,
+            requested_payment REAL NOT NULL DEFAULT 0.0,
             UNIQUE(symbol,funding_time)
         )""")
         createSettingsTable(db)
@@ -195,6 +196,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             ensureColumn(db, "paper_positions", "isolated_margin", "REAL NOT NULL DEFAULT 0.0")
             ensureColumn(db, "paper_positions", "accumulated_funding", "REAL NOT NULL DEFAULT 0.0")
             db.execSQL("UPDATE paper_positions SET isolated_margin=ABS(quantity*average_entry)/MAX(leverage,1.0) WHERE isolated_margin<=0")
+        }
+        if (oldVersion < 4) {
+            ensureColumn(db, "paper_funding_payments", "requested_payment", "REAL NOT NULL DEFAULT 0.0")
+            db.execSQL("UPDATE paper_funding_payments SET requested_payment=payment")
         }
     }
 
@@ -327,28 +332,55 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         db.beginTransaction()
         try {
+            data class FundingPosition(
+                val quantity: Double,
+                val updatedAt: Long,
+                val averageEntry: Double,
+                val leverage: Double,
+                val isolatedMargin: Double,
+                val accumulatedFunding: Double
+            )
             val position = db.rawQuery(
-                "SELECT quantity,updated_at FROM paper_positions WHERE symbol=?", arrayOf(symbol)
+                "SELECT quantity,updated_at,average_entry,leverage,isolated_margin,accumulated_funding FROM paper_positions WHERE symbol=?",
+                arrayOf(symbol)
             ).use { cursor ->
-                if (!cursor.moveToFirst()) null else cursor.getDouble(0) to cursor.getLong(1)
+                if (!cursor.moveToFirst()) null else FundingPosition(
+                    quantity = cursor.getDouble(0),
+                    updatedAt = cursor.getLong(1),
+                    averageEntry = cursor.getDouble(2),
+                    leverage = cursor.getDouble(3),
+                    isolatedMargin = cursor.getDouble(4),
+                    accumulatedFunding = cursor.getDouble(5)
+                )
             }
             val cursorTime = db.rawQuery(
                 "SELECT last_funding_time FROM paper_funding_cursors WHERE symbol=?", arrayOf(symbol)
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
-            val quantity = position?.first ?: 0.0
+            val quantity = position?.quantity ?: 0.0
             // A position opened or resized after the previous funding cursor must not
             // receive/pay funding for events that predate its latest position update.
-            var latest = max(cursorTime ?: 0L, position?.second ?: 0L)
+            var latest = max(cursorTime ?: 0L, position?.updatedAt ?: 0L)
             var total = 0.0
             rows.sortedBy { it.fundingTime }.forEach { event ->
                 require(event.fundingTime > 0L && event.fundingRate.isFinite())
                 if (event.fundingTime <= latest) return@forEach
                 val mark = event.markPrice.takeIf { it.isFinite() && it > 0.0 } ?: fallbackMark
-                val payment = if (position == null) 0.0 else -quantity * mark * event.fundingRate
+                val requestedPayment = if (position == null) 0.0 else -quantity * mark * event.fundingRate
+                val unrealizedAtFunding = if (position == null) 0.0
+                    else position.quantity * (mark - position.averageEntry)
+                val isolatedWallet = if (position == null) 0.0 else (
+                    position.isolatedMargin.takeIf { it > 0.0 }
+                        ?: abs(position.quantity * position.averageEntry) /
+                            position.leverage.coerceIn(1.0, 200.0)
+                    ) + position.accumulatedFunding + unrealizedAtFunding
+                val payment = PaperRiskRules.settleFundingPayment(
+                    requestedPayment, isolatedWallet.coerceAtLeast(0.0)
+                )
                 val inserted = db.insertWithOnConflict("paper_funding_payments", null, ContentValues().apply {
                     put("symbol", symbol); put("funding_time", event.fundingTime)
                     put("position_quantity", quantity); put("mark_price", mark)
                     put("funding_rate", event.fundingRate); put("payment", payment)
+                    put("requested_payment", requestedPayment)
                 }, SQLiteDatabase.CONFLICT_IGNORE)
                 if (inserted != -1L && payment != 0.0) {
                     db.execSQL("UPDATE paper_account SET cash=cash+? WHERE id=1", arrayOf(payment))
