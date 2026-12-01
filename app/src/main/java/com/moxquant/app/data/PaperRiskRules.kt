@@ -98,7 +98,7 @@ object PaperRiskRules {
     fun estimatedFillPrice(markPrice: Double, orderSide: String, spreadBps: Double): Double {
         require(markPrice.isFinite() && markPrice > 0.0)
         require(orderSide == "BUY" || orderSide == "SELL")
-        require(spreadBps.isFinite() && spreadBps in 0.0..2_000.0)
+        require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
         val halfSpread = spreadBps / 20_000.0
         val fill = markPrice * if (orderSide == "BUY") 1.0 + halfSpread else 1.0 - halfSpread
         require(fill.isFinite() && fill > 0.0)

@@ -701,9 +701,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     }
 
     /**
-     * Checks isolated-position maintenance margin using the latest mark prices.
-     * Educational approximation only: it uses a default maintenance rate and a
-     * separate simulated liquidation fee, not a complete exchange liquidation engine.
+     * Checks isolated-position maintenance margin using mark prices and optional
+     * contract-specific tiers. Forced fills use the observed half-spread estimate.
+     * This remains an educational approximation, not an exchange liquidation engine.
      */
     fun liquidateBreachedPositions(
         markPrices: Map<String, Double>,

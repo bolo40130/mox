@@ -36,7 +36,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val liquidated = paper.liquidateBreachedPositions(
                 markPrices = mapOf(symbol to ticker.markPrice),
                 spreadBpsBySymbol = ticker.spreadBps
-                    ?.takeIf { it.isFinite() && it in 0.0..2_000.0 }
+                    ?.takeIf { it.isFinite() && it in 0.0..19_999.0 }
                     ?.let { mapOf(symbol to it) } ?: emptyMap()
             )
             paper.recordMarkToMarketSnapshot(mapOf(symbol to ticker.markPrice))

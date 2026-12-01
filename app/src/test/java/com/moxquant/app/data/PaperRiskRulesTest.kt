@@ -264,4 +264,12 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun halfSpreadEstimatorRejectsSpreadThatWouldCreateNonPositiveSellFill() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.estimatedFillPrice(100.0, "SELL", 20_000.0)
+        }
+    }
+
+
 }
