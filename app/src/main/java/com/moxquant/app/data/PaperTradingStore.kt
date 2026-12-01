@@ -755,17 +755,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     }
 
     fun summary(markPrices: Map<String, Double>): PaperSummary? {
-        val account = account() ?: return null
-        val positions = positions()
-        var unrealized = 0.0
-        var gross = 0.0
-        positions.forEach { position ->
-            val mark = markPrices[position.symbol] ?: return null
-            if (!mark.isFinite() || mark <= 0.0) return null
-            unrealized += position.quantity * (mark - position.averageEntry)
-            gross += abs(position.quantity * mark)
-        }
-        val equity = account.cash + unrealized
+        val currentAccount = account() ?: return null
+        val currentPositions = positions()
         val totals = readableDatabase.rawQuery(
             "SELECT COALESCE(SUM(realized_pnl),0),COALESCE(SUM(fee),0) FROM paper_trades", null
         ).use { cursor ->
@@ -774,21 +765,24 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         val fundingPnl = readableDatabase.rawQuery(
             "SELECT COALESCE(SUM(payment),0) FROM paper_funding_payments", null
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getDouble(0) else 0.0 }
-        val snapshots = readableDatabase.rawQuery("SELECT equity FROM paper_snapshots ORDER BY id", null).use { cursor ->
-            var peak = 0.0
-            var drawdown = 0.0
-            while (cursor.moveToNext()) {
-                val value = cursor.getDouble(0)
-                peak = max(peak, value)
-                if (peak > 0) drawdown = minOf(drawdown, value / peak - 1.0)
+        val snapshotEquities = readableDatabase.rawQuery(
+            "SELECT equity FROM paper_snapshots ORDER BY id", null
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getDouble(0))
             }
-            drawdown
         }
-        return PaperSummary(
-            account.initialCash, account.cash, equity, unrealized, totals.first - totals.second, totals.second,
-            fundingPnl, equity / account.initialCash - 1.0, snapshots, gross
+        return PaperSummaryCalculator.calculate(
+            account = currentAccount,
+            positions = currentPositions,
+            markPrices = markPrices,
+            grossRealizedPnl = totals.first,
+            fees = totals.second,
+            fundingPnl = fundingPnl,
+            snapshotEquities = snapshotEquities
         )
     }
+
 
     /**
      * Checks isolated-position maintenance margin using mark prices and optional
