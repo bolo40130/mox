@@ -23,7 +23,6 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val horizon = 4
             val otherSymbol = if (symbol == "BTCUSDT") "ETHUSDT" else "BTCUSDT"
             val store = LocalMarketStore(applicationContext)
-            val intervalMillis = 3_600_000L
             val now = System.currentTimeMillis()
             val monitoredTickers = listOf("BTCUSDT", "ETHUSDT", symbol).distinct().mapNotNull { marketSymbol ->
                 store.loadTicker(marketSymbol)?.takeIf { ticker ->

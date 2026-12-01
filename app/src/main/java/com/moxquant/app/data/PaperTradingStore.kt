@@ -1,7 +1,5 @@
 package com.moxquant.app.data
 
-const val PAPER_MARK_PRICE_MAX_AGE_MILLIS = 10_800_000L
-
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
@@ -9,6 +7,8 @@ import android.database.sqlite.SQLiteOpenHelper
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
+
+const val PAPER_MARK_PRICE_MAX_AGE_MILLIS = 10_800_000L
 
 data class PaperAccount(
     val initialCash: Double,
