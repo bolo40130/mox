@@ -35,6 +35,9 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val history = store.loadAllCandles(symbol, interval)
             val otherHistory = store.loadAllCandles(otherSymbol, interval)
             val markPrices = monitoredTickers.mapValues { it.value.markPrice }
+            // Do not continue automatic execution while any existing position lacks a fresh mark.
+            val openPositionSymbols = paper.positions().map { it.symbol }
+            if (openPositionSymbols.any { it !in markPrices }) return@withContext Result.retry()
             val fundingRowsBySymbol = monitoredTickers.keys.associateWith { store.loadFunding(it) }
             monitoredTickers.forEach { (marketSymbol, marketTicker) ->
                 paper.applyFunding(
