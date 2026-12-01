@@ -181,7 +181,9 @@ private fun MoxApp() {
                     }
                 }
                 val spreads = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
-                    localStore.loadTicker(marketSymbol)?.spreadBps
+                    localStore.loadTicker(marketSymbol)?.takeIf {
+                        now - it.updatedAt in 0L..maxMarkAgeMillis
+                    }?.spreadBps
                         ?.takeIf { it.isFinite() && it >= 0.0 }
                         ?.coerceAtMost(19_999.0)
                         ?.let { marketSymbol to it }
@@ -537,7 +539,10 @@ private fun MoxApp() {
                     },
                     onRunDecision = {
                         val prediction = mobileForecast
-                        val price = state.ticker?.markPrice?.takeIf { it > 0.0 } ?: state.candles.lastOrNull()?.close
+                        val now = System.currentTimeMillis()
+                        val price = state.ticker?.markPrice?.takeIf {
+                            it.isFinite() && it > 0.0 && now - state.lastUpdated in 0L..10_800_000L
+                        }
                         if (!paperBusy && prediction != null && price != null) scope.launch {
                             paperBusy = true
                             paperMessage = "AI 正在评估信号并计算模拟仓位..."
