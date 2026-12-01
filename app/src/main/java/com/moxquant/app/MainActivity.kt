@@ -156,41 +156,34 @@ private fun MoxApp() {
         backtestMessage = null
     }
     suspend fun refreshPaperState() {
-        val now = System.currentTimeMillis()
-        val maxMarkAgeMillis = 3L * 60L * 60L * 1000L
-        val cachedMarks = withContext(Dispatchers.IO) {
-            listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
-                localStore.loadTicker(marketSymbol)?.takeIf {
-                    it.markPrice.isFinite() && it.markPrice > 0.0 &&
-                        now - it.updatedAt in 0L..maxMarkAgeMillis
-                }?.let { marketSymbol to it.markPrice }
+        val prices = withContext(Dispatchers.IO) {
+            val marketNow = System.currentTimeMillis()
+            val currentTickers = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
+                localStore.loadTicker(marketSymbol)?.takeIf { ticker ->
+                    ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
+                        marketNow - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                }?.let { marketSymbol to it }
             }.toMap()
-        }
-        val activeMark = state.ticker?.markPrice?.takeIf {
-            it.isFinite() && it > 0.0 && now - state.lastUpdated in 0L..maxMarkAgeMillis
-        }
-        val prices = if (activeMark != null) cachedMarks + (symbol to activeMark) else cachedMarks
-        if (prices.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                listOf("BTCUSDT", "ETHUSDT").forEach { marketSymbol ->
-                    val markPrice = prices[marketSymbol]
-                    if (markPrice != null) {
-                        paperStore.applyFunding(
-                            marketSymbol, localStore.loadFunding(marketSymbol), markPrice
-                        )
+            val marks = currentTickers.mapValues { it.value.markPrice }
+            if (marks.isNotEmpty()) {
+                val openSymbols = paperStore.positions().map { it.symbol }
+                // A dashboard refresh must not settle only part of a multi-position portfolio.
+                if (openSymbols.all { it in marks }) {
+                    val fundingRowsBySymbol = currentTickers.keys.associateWith {
+                        localStore.loadFunding(it)
                     }
+                    val spreads = currentTickers.mapNotNull { (marketSymbol, ticker) ->
+                        ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
+                            ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
+                    }.toMap()
+                    paperStore.settleMarketCycle(
+                        markPrices = marks,
+                        fundingRowsBySymbol = fundingRowsBySymbol,
+                        spreadBpsBySymbol = spreads
+                    )
                 }
-                val spreads = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
-                    localStore.loadTicker(marketSymbol)?.takeIf {
-                        now - it.updatedAt in 0L..maxMarkAgeMillis
-                    }?.spreadBps
-                        ?.takeIf { it.isFinite() && it >= 0.0 }
-                        ?.coerceAtMost(19_999.0)
-                        ?.let { marketSymbol to it }
-                }.toMap()
-                paperStore.liquidateBreachedPositions(prices, spreadBpsBySymbol = spreads)
-                paperStore.recordMarkToMarketSnapshot(prices)
             }
+            marks
         }
         val snapshot = withContext(Dispatchers.IO) {
             Triple(paperStore.account(), paperStore.positions(), paperStore.trades(100))
@@ -208,7 +201,6 @@ private fun MoxApp() {
         paperSummary = withContext(Dispatchers.IO) { paperStore.summary(prices) }
         paperSettings = withContext(Dispatchers.IO) { paperStore.settings() }
     }
-
     LaunchedEffect(page, symbol, interval) {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
         if (page == 4) runCatching { refreshPaperState() }
