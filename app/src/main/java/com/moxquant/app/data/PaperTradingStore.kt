@@ -1,5 +1,7 @@
 package com.moxquant.app.data
 
+const val PAPER_MARK_PRICE_MAX_AGE_MILLIS = 10_800_000L
+
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
@@ -428,6 +430,36 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Shared pre-trade settlement for manual and automatic execution.
+     * Funding, liquidation and snapshots use the same fresh mark-price set.
+     */
+    fun settleMarketCycle(
+        markPrices: Map<String, Double>,
+        fundingRowsBySymbol: Map<String, List<FundingObservation>>,
+        spreadBpsBySymbol: Map<String, Double> = emptyMap()
+    ): List<String> {
+        require(markPrices.isNotEmpty()) { "Fresh mark prices are required for risk settlement." }
+        markPrices.forEach { (symbol, mark) ->
+            require(symbol.isNotBlank() && mark.isFinite() && mark > 0.0)
+        }
+        val missingMarks = positions().map { it.symbol }.filterNot { it in markPrices }
+        if (missingMarks.isNotEmpty()) {
+            throw IllegalStateException(
+                "Fresh mark price unavailable for open positions: ${missingMarks.joinToString()}."
+            )
+        }
+        markPrices.forEach { (symbol, mark) ->
+            applyFunding(symbol, fundingRowsBySymbol[symbol].orEmpty(), mark)
+        }
+        val liquidated = liquidateBreachedPositions(
+            markPrices = markPrices,
+            spreadBpsBySymbol = spreadBpsBySymbol
+        )
+        recordMarkToMarketSnapshot(markPrices)
+        return liquidated
+    }
+
     fun executeForecast(
         symbol: String,
         signal: String,
@@ -728,7 +760,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         var unrealized = 0.0
         var gross = 0.0
         positions.forEach { position ->
-            val mark = markPrices[position.symbol] ?: position.averageEntry
+            val mark = markPrices[position.symbol] ?: return null
             if (!mark.isFinite() || mark <= 0.0) return null
             unrealized += position.quantity * (mark - position.averageEntry)
             gross += abs(position.quantity * mark)

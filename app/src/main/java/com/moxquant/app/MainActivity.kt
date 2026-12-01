@@ -539,32 +539,52 @@ private fun MoxApp() {
                     },
                     onRunDecision = {
                         val prediction = mobileForecast
-                        val now = System.currentTimeMillis()
-                        val price = state.ticker?.markPrice?.takeIf {
-                            it.isFinite() && it > 0.0 && now - state.lastUpdated in 0L..10_800_000L
+                        val executionNow = System.currentTimeMillis()
+                        val displayedPrice = state.ticker?.markPrice?.takeIf {
+                            it.isFinite() && it > 0.0 &&
+                                executionNow - state.lastUpdated in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
                         }
-                        if (!paperBusy && prediction != null && price != null) scope.launch {
+                        if (!paperBusy && prediction != null && displayedPrice != null) scope.launch {
                             paperBusy = true
                             paperMessage = "AI 正在评估信号并计算模拟仓位..."
                             runCatching {
                                 val execution = withContext(Dispatchers.IO) {
-                                    paperStore.applyFunding(symbol, localStore.loadFunding(symbol), price)
-                                    val now = System.currentTimeMillis()
+                                    val marketNow = System.currentTimeMillis()
                                     val currentTickers = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
                                         localStore.loadTicker(marketSymbol)?.takeIf { ticker ->
                                             ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
-                                                now - ticker.updatedAt in 0L..10_800_000L
+                                                marketNow - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
                                         }?.let { marketSymbol to it }
                                     }.toMap()
+                                    val currentTicker = currentTickers[symbol]
+                                        ?: throw IllegalStateException("当前交易币种缺少新鲜 Mark Price，已停止手动交易。")
                                     val currentMarks = currentTickers.mapValues { it.value.markPrice }
-                                    val currentSpread = currentTickers[symbol]?.spreadBps
-                                        ?.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(19_999.0) ?: 0.0
-                                    paperStore.executeForecast(
-                                        symbol, prediction.signal, prediction.probabilityUp, price,
-                                        sourceOpenTime = prediction.sourceOpenTime,
-                                        spreadBps = currentSpread,
-                                        markPrices = currentMarks
+                                    val spreads = currentTickers.mapNotNull { (marketSymbol, ticker) ->
+                                        ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
+                                            ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
+                                    }.toMap()
+                                    val fundingRowsBySymbol = currentTickers.keys.associateWith {
+                                        localStore.loadFunding(it)
+                                    }
+                                    val liquidated = paperStore.settleMarketCycle(
+                                        markPrices = currentMarks,
+                                        fundingRowsBySymbol = fundingRowsBySymbol,
+                                        spreadBpsBySymbol = spreads
                                     )
+                                    if (symbol in liquidated) {
+                                        PaperExecution(
+                                            "LIQUIDATION", false, null,
+                                            "该币种仓位已触发模拟强平，本轮不再重新开仓。"
+                                        )
+                                    } else {
+                                        paperStore.executeForecast(
+                                            symbol, prediction.signal, prediction.probabilityUp,
+                                            currentTicker.markPrice,
+                                            sourceOpenTime = prediction.sourceOpenTime,
+                                            spreadBps = spreads[symbol] ?: 0.0,
+                                            markPrices = currentMarks
+                                        )
+                                    }
                                 }
                                 refreshPaperState()
                                 execution

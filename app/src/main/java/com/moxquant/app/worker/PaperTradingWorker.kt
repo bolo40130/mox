@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.moxquant.app.data.LocalMarketStore
 import com.moxquant.app.data.PaperTradingStore
+import com.moxquant.app.data.PAPER_MARK_PRICE_MAX_AGE_MILLIS
 import com.moxquant.app.model.MobileQuantModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,7 +28,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val monitoredTickers = listOf("BTCUSDT", "ETHUSDT", symbol).distinct().mapNotNull { marketSymbol ->
                 store.loadTicker(marketSymbol)?.takeIf { ticker ->
                     ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
-                        now - ticker.updatedAt in 0L..(intervalMillis * 3)
+                        now - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
                 }?.let { marketSymbol to it }
             }.toMap()
             val ticker = monitoredTickers[symbol] ?: return@withContext Result.retry()
@@ -39,20 +40,15 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val openPositionSymbols = paper.positions().map { it.symbol }
             if (openPositionSymbols.any { it !in markPrices }) return@withContext Result.retry()
             val fundingRowsBySymbol = monitoredTickers.keys.associateWith { store.loadFunding(it) }
-            monitoredTickers.forEach { (marketSymbol, marketTicker) ->
-                paper.applyFunding(
-                    marketSymbol, fundingRowsBySymbol[marketSymbol].orEmpty(), marketTicker.markPrice
-                )
-            }
             val spreads = monitoredTickers.mapNotNull { (marketSymbol, marketTicker) ->
                 marketTicker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
                     ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
             }.toMap()
-            val liquidated = paper.liquidateBreachedPositions(
+            val liquidated = paper.settleMarketCycle(
                 markPrices = markPrices,
+                fundingRowsBySymbol = fundingRowsBySymbol,
                 spreadBpsBySymbol = spreads
             )
-            paper.recordMarkToMarketSnapshot(markPrices)
             // Never reopen a position in the same worker cycle immediately after forced liquidation.
             if (symbol in liquidated) return@withContext Result.success()
             val modelFile = File(
