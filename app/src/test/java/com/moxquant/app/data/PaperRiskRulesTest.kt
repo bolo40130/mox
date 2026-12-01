@@ -339,4 +339,17 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun consecutiveNegativeFundingPaymentsCannotOverdrawWallet() {
+        var wallet = 25.0
+        val first = PaperRiskRules.settleFundingPayment(-20.0, wallet)
+        wallet += first
+        val second = PaperRiskRules.settleFundingPayment(-20.0, wallet)
+        wallet += second
+        assertEquals(-20.0, first, 0.000001)
+        assertEquals(-5.0, second, 0.000001)
+        assertEquals(0.0, wallet, 0.000001)
+    }
+
+
 }
