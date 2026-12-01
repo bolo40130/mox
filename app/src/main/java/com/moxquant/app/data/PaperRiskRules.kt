@@ -74,6 +74,53 @@ object PaperRiskRules {
             ?: throw IllegalArgumentException("Position exceeds the configured maintenance-margin brackets.")
     }
 
+
+    fun maintenanceTierForNotional(
+        notional: Double,
+        tiers: List<MaintenanceMarginTier>,
+        fallbackRate: Double = 0.005
+    ): MaintenanceMarginTier {
+        require(notional.isFinite() && notional >= 0.0)
+        require(fallbackRate.isFinite() && fallbackRate in 0.001..0.10)
+        tiers.forEach { it.validate() }
+        require(tiers.zipWithNext().all { (a, b) ->
+            a.maxNotional < b.maxNotional &&
+                b.maintenanceMarginRate >= a.maintenanceMarginRate &&
+                b.maintenanceAmount >= a.maintenanceAmount
+        }) { "Maintenance tiers must be ordered and non-decreasing." }
+        if (tiers.isEmpty()) return MaintenanceMarginTier(Double.MAX_VALUE, fallbackRate, 0.0)
+        return tiers.firstOrNull { notional <= it.maxNotional }
+            ?: throw IllegalArgumentException("Position exceeds the configured maintenance-margin brackets.")
+    }
+
+    /** Conservative half-spread market-fill estimate for a forced close. */
+    fun estimatedFillPrice(markPrice: Double, orderSide: String, spreadBps: Double): Double {
+        require(markPrice.isFinite() && markPrice > 0.0)
+        require(orderSide == "BUY" || orderSide == "SELL")
+        require(spreadBps.isFinite() && spreadBps in 0.0..2_000.0)
+        val halfSpread = spreadBps / 20_000.0
+        val fill = markPrice * if (orderSide == "BUY") 1.0 + halfSpread else 1.0 - halfSpread
+        require(fill.isFinite() && fill > 0.0)
+        return fill
+    }
+
+    /** Net liquidation loss cannot exceed the remaining isolated wallet balance. */
+    fun settleIsolatedLiquidation(
+        grossRealizedPnl: Double,
+        closingFee: Double,
+        liquidationFee: Double,
+        isolatedWalletBalance: Double
+    ): Pair<Double, Double> {
+        require(grossRealizedPnl.isFinite())
+        require(closingFee.isFinite() && closingFee >= 0.0)
+        require(liquidationFee.isFinite() && liquidationFee >= 0.0)
+        require(isolatedWalletBalance.isFinite() && isolatedWalletBalance >= 0.0)
+        val requestedFees = closingFee + liquidationFee
+        val netPnl = maxOf(grossRealizedPnl - requestedFees, -isolatedWalletBalance)
+        val chargedFees = (grossRealizedPnl - netPnl).coerceAtLeast(0.0)
+        return netPnl to chargedFees
+    }
+
     /**
      * Isolated-position estimate. Long and short formulas include the opening fee
      * and tier cumulative maintenance amount. The closing fee is shown separately
@@ -141,7 +188,8 @@ object PaperRiskRules {
         leverage: Double,
         maintenanceMarginRate: Double,
         isolatedMargin: Double? = null,
-        accumulatedFunding: Double = 0.0
+        accumulatedFunding: Double = 0.0,
+        maintenanceAmount: Double = 0.0
     ): Boolean {
         require(quantity.isFinite() && quantity != 0.0)
         require(entryPrice.isFinite() && entryPrice > 0.0)
@@ -150,10 +198,11 @@ object PaperRiskRules {
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
         require(isolatedMargin == null || (isolatedMargin.isFinite() && isolatedMargin > 0.0))
         require(accumulatedFunding.isFinite())
+        require(maintenanceAmount.isFinite() && maintenanceAmount >= 0.0)
         val marginBalance = isolatedMargin ?: abs(quantity * entryPrice) / leverage
         val unrealized = quantity * (markPrice - entryPrice)
         val isolatedEquity = marginBalance + accumulatedFunding + unrealized
-        val maintenance = abs(quantity * markPrice) * maintenanceMarginRate
+        val maintenance = (abs(quantity * markPrice) * maintenanceMarginRate - maintenanceAmount).coerceAtLeast(0.0)
         return isolatedEquity <= maintenance
     }
 
@@ -165,16 +214,18 @@ object PaperRiskRules {
         entryPrice: Double,
         isolatedMargin: Double,
         accumulatedFunding: Double,
-        maintenanceMarginRate: Double = 0.005
+        maintenanceMarginRate: Double = 0.005,
+        maintenanceAmount: Double = 0.0
     ): Double? {
         require(quantity.isFinite() && quantity != 0.0)
         require(entryPrice.isFinite() && entryPrice > 0.0)
         require(isolatedMargin.isFinite() && isolatedMargin > 0.0)
         require(accumulatedFunding.isFinite())
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
+        require(maintenanceAmount.isFinite() && maintenanceAmount >= 0.0)
         val side = if (quantity > 0.0) 1.0 else -1.0
         val denominator = quantity * (1.0 - side * maintenanceMarginRate)
-        val price = (quantity * entryPrice - isolatedMargin - accumulatedFunding) / denominator
+        val price = (quantity * entryPrice - isolatedMargin - accumulatedFunding - side * maintenanceAmount) / denominator
         return price.takeIf { it.isFinite() && it > 0.0 }
     }
 

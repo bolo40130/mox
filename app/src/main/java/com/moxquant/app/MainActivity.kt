@@ -180,7 +180,10 @@ private fun MoxApp() {
                         )
                     }
                 }
-                paperStore.liquidateBreachedPositions(prices)
+                val spreads = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
+                    localStore.loadTicker(marketSymbol)?.spreadBps?.let { marketSymbol to it }
+                }.toMap()
+                paperStore.liquidateBreachedPositions(prices, spreadBpsBySymbol = spreads)
                 paperStore.recordMarkToMarketSnapshot(prices)
             }
         }

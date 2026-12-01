@@ -199,4 +199,45 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun maintenanceDeductionReducesRequiredMaintenance() {
+        assertEquals(false, PaperRiskRules.isLiquidationBreached(
+            quantity = 1.0, entryPrice = 100.0, markPrice = 90.0,
+            leverage = 10.0, maintenanceMarginRate = 0.005,
+            isolatedMargin = 10.0, maintenanceAmount = 0.5
+        ))
+    }
+
+    @Test fun maintenanceTierRejectsNotionalAboveConfiguredMaximum() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.maintenanceTierForNotional(
+                20_000.0, listOf(MaintenanceMarginTier(10_000.0, 0.005))
+            )
+        }
+    }
+
+    @Test fun liquidationBuyFillPaysHalfSpreadAndSellReceivesLess() {
+        assertEquals(100.05, PaperRiskRules.estimatedFillPrice(100.0, "BUY", 10.0), 0.000001)
+        assertEquals(99.95, PaperRiskRules.estimatedFillPrice(100.0, "SELL", 10.0), 0.000001)
+    }
+
+    @Test fun liquidationLossIsCappedAtRemainingIsolatedWallet() {
+        val settlement = PaperRiskRules.settleIsolatedLiquidation(
+            grossRealizedPnl = -150.0, closingFee = 2.0,
+            liquidationFee = 3.0, isolatedWalletBalance = 100.0
+        )
+        assertEquals(-100.0, settlement.first, 0.000001)
+        assertEquals(0.0, settlement.second, 0.000001)
+    }
+
+    @Test fun liquidationFeesAreFullyChargedWhenWalletCanCoverThem() {
+        val settlement = PaperRiskRules.settleIsolatedLiquidation(
+            grossRealizedPnl = -20.0, closingFee = 2.0,
+            liquidationFee = 3.0, isolatedWalletBalance = 100.0
+        )
+        assertEquals(-25.0, settlement.first, 0.000001)
+        assertEquals(5.0, settlement.second, 0.000001)
+    }
+
+
 }

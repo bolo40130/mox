@@ -708,7 +708,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     fun liquidateBreachedPositions(
         markPrices: Map<String, Double>,
         maintenanceMarginRate: Double = 0.005,
-        liquidationFeeRate: Double = 0.005
+        liquidationFeeRate: Double = 0.005,
+        spreadBpsBySymbol: Map<String, Double> = emptyMap(),
+        maintenanceTiers: List<MaintenanceMarginTier> = emptyList()
     ): List<String> {
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.001..0.10)
         require(liquidationFeeRate.isFinite() && liquidationFeeRate in 0.0..0.05)
@@ -742,33 +744,46 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     ?: abs(quantity * position.averageEntry) / position.leverage.coerceIn(1.0, 200.0)
                 val unrealized = quantity * (mark - position.averageEntry)
                 val isolatedEquity = isolatedMargin + position.accumulatedFunding + unrealized
-                val maintenance = notional * maintenanceMarginRate
+                val tier = PaperRiskRules.maintenanceTierForNotional(
+                    notional, maintenanceTiers, maintenanceMarginRate
+                )
+                val maintenance = (notional * tier.maintenanceMarginRate - tier.maintenanceAmount).coerceAtLeast(0.0)
                 if (!PaperRiskRules.isLiquidationBreached(
                     quantity, position.averageEntry, mark,
-                    position.leverage.coerceIn(1.0, 200.0), maintenanceMarginRate,
+                    position.leverage.coerceIn(1.0, 200.0), tier.maintenanceMarginRate,
                     isolatedMargin = isolatedMargin,
-                    accumulatedFunding = position.accumulatedFunding
+                    accumulatedFunding = position.accumulatedFunding,
+                    maintenanceAmount = tier.maintenanceAmount
                 )) return@forEach
 
-                val realized = unrealized
-                val closeFee = if (feeSettings.feesEnabled) notional * feeSettings.closeFeeRate else 0.0
+                val closeSide = if (quantity > 0.0) "SELL" else "BUY"
+                val spreadBps = spreadBpsBySymbol[position.symbol] ?: 0.0
+                val executionPrice = PaperRiskRules.estimatedFillPrice(mark, closeSide, spreadBps)
+                val executionNotional = abs(quantity * executionPrice)
+                val realized = quantity * (executionPrice - position.averageEntry)
+                val closeFee = if (feeSettings.feesEnabled) executionNotional * feeSettings.closeFeeRate else 0.0
                 val liquidationFee = notional * liquidationFeeRate
-                val totalFees = closeFee + liquidationFee
-                cash += realized - totalFees
+                val settlement = PaperRiskRules.settleIsolatedLiquidation(
+                    realized, closeFee, liquidationFee,
+                    (isolatedMargin + position.accumulatedFunding).coerceAtLeast(0.0)
+                )
+                val netRealized = settlement.first
+                val chargedFees = settlement.second
+                cash += netRealized
                 val decisionId = UUID.randomUUID().toString()
                 val now = System.currentTimeMillis()
-                val side = if (quantity > 0.0) "SELL" else "BUY"
+                val side = closeSide
                 db.insertOrThrow("paper_decisions", null, ContentValues().apply {
                     put("id", decisionId); put("symbol", position.symbol)
                     put("signal", "LIQUIDATION"); put("probability_up", 0.5)
                     put("action", "LIQUIDATION")
-                    put("rationale", "Mark-price isolated margin breach: isolatedEquity=$isolatedEquity; maintenance=$maintenance; mark=$mark; simulatedLiquidationFee=$liquidationFee")
+                    put("rationale", "Mark-price isolated margin breach: isolatedEquity=$isolatedEquity; maintenance=$maintenance; mark=$mark; estimatedFill=$executionPrice; spreadBps=$spreadBps; simulatedLiquidationFee=$liquidationFee; chargedFees=$chargedFees")
                     put("source_open_time", now); put("created_at", now)
                 })
                 db.insertOrThrow("paper_trades", null, ContentValues().apply {
                     put("symbol", position.symbol); put("side", "LIQUIDATION_$side")
-                    put("quantity", abs(quantity)); put("price", mark)
-                    put("notional", notional); put("fee", totalFees)
+                    put("quantity", abs(quantity)); put("price", executionPrice)
+                    put("notional", executionNotional); put("fee", chargedFees)
                     put("realized_pnl", realized); put("signal", "LIQUIDATION")
                     put("decision_id", decisionId); put("created_at", now)
                 })
@@ -780,11 +795,35 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val initial = db.rawQuery(
                     "SELECT initial_cash FROM paper_account WHERE id=1", null
                 ).use { cursor -> if (cursor.moveToFirst()) cursor.getDouble(0) else 0.0 }
-                db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
-                    put("timestamp", System.currentTimeMillis()); put("equity", cash)
-                    put("roi", if (initial > 0.0) cash / initial - 1.0 else 0.0)
-                    put("gross_exposure", 0.0)
-                })
+                val remaining = db.rawQuery(
+                    "SELECT symbol,quantity,average_entry FROM paper_positions", null
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(
+                            Triple(cursor.getString(0), cursor.getDouble(1), cursor.getDouble(2))
+                        )
+                    }
+                }
+                var remainingUnrealized = 0.0
+                var remainingGross = 0.0
+                val hasAllRemainingMarks = remaining.all { position ->
+                    val remainingMark = markPrices[position.first]
+                    if (remainingMark == null || !remainingMark.isFinite() || remainingMark <= 0.0) {
+                        false
+                    } else {
+                        remainingUnrealized += position.second * (remainingMark - position.third)
+                        remainingGross += abs(position.second * remainingMark)
+                        true
+                    }
+                }
+                if (hasAllRemainingMarks) {
+                    val snapshotEquity = cash + remainingUnrealized
+                    db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
+                        put("timestamp", System.currentTimeMillis()); put("equity", snapshotEquity)
+                        put("roi", if (initial > 0.0) snapshotEquity / initial - 1.0 else 0.0)
+                        put("gross_exposure", remainingGross)
+                    })
+                }
             }
             db.setTransactionSuccessful()
             return liquidated

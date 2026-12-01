@@ -33,7 +33,10 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val otherHistory = store.loadAllCandles(otherSymbol, interval)
             val fundingRows = store.loadFunding(symbol)
             paper.applyFunding(symbol, fundingRows, ticker.markPrice)
-            paper.liquidateBreachedPositions(mapOf(symbol to ticker.markPrice))
+            paper.liquidateBreachedPositions(
+                markPrices = mapOf(symbol to ticker.markPrice),
+                spreadBpsBySymbol = ticker.spreadBps?.let { mapOf(symbol to it) } ?: emptyMap()
+            )
             paper.recordMarkToMarketSnapshot(mapOf(symbol to ticker.markPrice))
             val modelFile = File(
                 applicationContext.filesDir,
