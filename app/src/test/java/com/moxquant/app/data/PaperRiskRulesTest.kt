@@ -406,10 +406,10 @@ class PaperRiskRulesTest {
             signedDelta = 2.0, executionPrice = 100.0, requestedLeverage = 10.0,
             feesEnabled = true, openFeeRate = 0.01, closeFeeRate = 0.02
         )
-        assertEquals(20.0, result.openingFee, 0.000001)
+        assertEquals(2.0, result.openingFee, 0.000001)
         assertEquals(0.0, result.closingFee, 0.000001)
-        assertEquals(0.0, result.isolatedMargin, 0.000001)
-        assertEquals(20.0, result.totalFee, 0.000001)
+        assertEquals(18.0, result.isolatedMargin, 0.000001)
+        assertEquals(2.0, result.totalFee, 0.000001)
     }
 
     @Test fun fullyClosedPositionReleasesMarginAndFundingLedger() {
