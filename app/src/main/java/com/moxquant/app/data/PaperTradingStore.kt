@@ -552,48 +552,33 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val notional = quantity * price
                 val signedDelta = if (action == "BUY") quantity else -quantity
                 val nextQuantity = current + signedDelta
-                val closing = if (current * signedDelta < 0) minOf(abs(current), quantity) else 0.0
-                val opening = (quantity - closing).coerceAtLeast(0.0)
-                val closingFee = if (effectiveFeesEnabled) closing * price * effectiveCloseFeeRate else 0.0
-                val openingFee = if (effectiveFeesEnabled) opening * price * effectiveOpenFeeRate else 0.0
-                val fee = closingFee + openingFee
-                val realized = closing * (price - existing.second) * if (current >= 0) 1.0 else -1.0
-                val nextEntry = when {
-                    abs(nextQuantity) < 1e-12 -> 0.0
-                    current == 0.0 || current * signedDelta >= 0 ->
-                        (abs(current) * existing.second + quantity * price) / abs(nextQuantity)
-                    current * nextQuantity < 0 -> price
-                    else -> existing.second
-                }
-                // Preserve the existing position's margin rate when reducing it.
-                // When adding in the same direction, derive the blended effective leverage
-                // from old and new initial margin rather than relabeling the whole position.
-                val nextLeverage = when {
-                    abs(nextQuantity) < 1e-12 -> effectiveLeverage
-                    current == 0.0 || current * nextQuantity < 0 -> effectiveLeverage
-                    current * signedDelta >= 0 -> {
-                        val oldMargin = existingMargin
-                        val addedMargin = opening * price / effectiveLeverage
-                        (abs(nextQuantity * price) / (oldMargin + addedMargin)).coerceIn(1.0, 200.0)
-                    }
-                    else -> existing.third.coerceIn(1.0, 200.0)
-                }
-                val nextMarginBeforeFee = when {
-                    abs(nextQuantity) < 1e-12 -> 0.0
-                    current == 0.0 || current * nextQuantity < 0 -> abs(nextQuantity * price) / effectiveLeverage
-                    current * signedDelta >= 0 -> existingMargin + opening * price / effectiveLeverage
-                    else -> existingMargin * (abs(nextQuantity) / abs(current))
-                }
-                val nextMargin = (nextMarginBeforeFee - openingFee).coerceAtLeast(0.0)
+                val adjustment = PaperRiskRules.adjustPosition(
+                    currentQuantity = current,
+                    averageEntry = existing.second,
+                    currentLeverage = existing.third.coerceIn(1.0, 200.0),
+                    isolatedMargin = existingMargin,
+                    accumulatedFunding = existingFunding,
+                    signedDelta = signedDelta,
+                    executionPrice = price,
+                    requestedLeverage = effectiveLeverage,
+                    feesEnabled = effectiveFeesEnabled,
+                    openFeeRate = effectiveOpenFeeRate,
+                    closeFeeRate = effectiveCloseFeeRate
+                )
+                val nextQuantity = adjustment.quantity
+                val closing = adjustment.closingQuantity
+                val opening = adjustment.openingQuantity
+                val closingFee = adjustment.closingFee
+                val openingFee = adjustment.openingFee
+                val fee = adjustment.totalFee
+                val realized = adjustment.realizedPnl
+                val nextEntry = adjustment.averageEntry
+                val nextLeverage = adjustment.leverage
+                val nextMargin = adjustment.isolatedMargin
                 if (abs(nextQuantity) >= 1e-12 && nextMargin <= 0.0) {
                     throw IllegalArgumentException("Opening fees consume the isolated margin budget.")
                 }
-                val nextFunding = when {
-                    abs(nextQuantity) < 1e-12 || current * nextQuantity < 0 -> 0.0
-                    current == 0.0 -> 0.0
-                    abs(nextQuantity) < abs(current) -> existingFunding * (abs(nextQuantity) / abs(current))
-                    else -> existingFunding
-                }
+                val nextFunding = adjustment.accumulatedFunding
                 val nextCash = cash + realized - fee
                 val nextUnrealized = nextQuantity * (price - nextEntry)
                 val nextEquity = nextCash + nextUnrealized

@@ -352,4 +352,50 @@ class PaperRiskRulesTest {
     }
 
 
+
+    @Test fun sameSideAddBlendsEntryAndAddsIsolatedMargin() {
+        val result = PaperRiskRules.adjustPosition(
+            currentQuantity = 1.0, averageEntry = 100.0, currentLeverage = 10.0,
+            isolatedMargin = 10.0, accumulatedFunding = 2.0,
+            signedDelta = 1.0, executionPrice = 120.0, requestedLeverage = 20.0,
+            feesEnabled = false, openFeeRate = 0.001, closeFeeRate = 0.001
+        )
+        assertEquals(2.0, result.quantity, 0.000001)
+        assertEquals(110.0, result.averageEntry, 0.000001)
+        assertEquals(16.0, result.isolatedMargin, 0.000001)
+        assertEquals(2.0, result.accumulatedFunding, 0.000001)
+        assertEquals(13.75, result.leverage, 0.000001)
+    }
+
+    @Test fun partialCloseReleasesMarginAndFundingProRata() {
+        val result = PaperRiskRules.adjustPosition(
+            currentQuantity = 2.0, averageEntry = 100.0, currentLeverage = 10.0,
+            isolatedMargin = 20.0, accumulatedFunding = 4.0,
+            signedDelta = -0.5, executionPrice = 110.0, requestedLeverage = 5.0,
+            feesEnabled = false, openFeeRate = 0.001, closeFeeRate = 0.001
+        )
+        assertEquals(1.5, result.quantity, 0.000001)
+        assertEquals(100.0, result.averageEntry, 0.000001)
+        assertEquals(15.0, result.isolatedMargin, 0.000001)
+        assertEquals(3.0, result.accumulatedFunding, 0.000001)
+        assertEquals(5.0, result.realizedPnl, 0.000001)
+        assertEquals(10.0, result.leverage, 0.000001)
+    }
+
+    @Test fun reversePositionClosesOldSideAndStartsFreshMarginLedger() {
+        val result = PaperRiskRules.adjustPosition(
+            currentQuantity = 2.0, averageEntry = 100.0, currentLeverage = 10.0,
+            isolatedMargin = 20.0, accumulatedFunding = 3.0,
+            signedDelta = -3.0, executionPrice = 90.0, requestedLeverage = 15.0,
+            feesEnabled = false, openFeeRate = 0.001, closeFeeRate = 0.001
+        )
+        assertEquals(-1.0, result.quantity, 0.000001)
+        assertEquals(90.0, result.averageEntry, 0.000001)
+        assertEquals(6.0, result.isolatedMargin, 0.000001)
+        assertEquals(0.0, result.accumulatedFunding, 0.000001)
+        assertEquals(-20.0, result.realizedPnl, 0.000001)
+        assertEquals(15.0, result.leverage, 0.000001)
+    }
+
+
 }

@@ -63,6 +63,22 @@ data class PaperOrderEstimate(
     val maintenanceAmount: Double = 0.0
 )
 
+
+data class PaperPositionAdjustment(
+    val quantity: Double,
+    val averageEntry: Double,
+    val leverage: Double,
+    val isolatedMargin: Double,
+    val accumulatedFunding: Double,
+    val closingQuantity: Double,
+    val openingQuantity: Double,
+    val realizedPnl: Double,
+    val closingFee: Double,
+    val openingFee: Double
+) {
+    val totalFee: Double get() = closingFee + openingFee
+}
+
 object PaperRiskRules {
     private fun tierFor(notional: Double, config: PaperRiskConfig): MaintenanceMarginTier {
         if (config.maintenanceMarginTiers.isEmpty()) {
@@ -96,6 +112,91 @@ object PaperRiskRules {
         return tiers.firstOrNull { notional <= it.maxNotional } ?: tiers.last()
     }
 
+
+
+    /**
+     * Applies one signed fill to an isolated position. Margin and funding are allocated
+     * proportionally on reductions, retained on same-side adds, and reset on a flip.
+     */
+    fun adjustPosition(
+        currentQuantity: Double,
+        averageEntry: Double,
+        currentLeverage: Double,
+        isolatedMargin: Double,
+        accumulatedFunding: Double,
+        signedDelta: Double,
+        executionPrice: Double,
+        requestedLeverage: Double,
+        feesEnabled: Boolean,
+        openFeeRate: Double,
+        closeFeeRate: Double
+    ): PaperPositionAdjustment {
+        require(currentQuantity.isFinite() && averageEntry.isFinite())
+        require(currentLeverage.isFinite() && currentLeverage in 1.0..200.0)
+        require(isolatedMargin.isFinite() && isolatedMargin >= 0.0)
+        require(accumulatedFunding.isFinite())
+        require(signedDelta.isFinite() && signedDelta != 0.0)
+        require(executionPrice.isFinite() && executionPrice > 0.0)
+        require(requestedLeverage.isFinite() && requestedLeverage in 1.0..200.0)
+        require(openFeeRate.isFinite() && openFeeRate in 0.0..0.10)
+        require(closeFeeRate.isFinite() && closeFeeRate in 0.0..0.10)
+
+        val fillQuantity = abs(signedDelta)
+        val nextQuantity = currentQuantity + signedDelta
+        val closing = if (currentQuantity * signedDelta < 0.0) {
+            minOf(abs(currentQuantity), fillQuantity)
+        } else 0.0
+        val opening = (fillQuantity - closing).coerceAtLeast(0.0)
+        val closeFee = if (feesEnabled) closing * executionPrice * closeFeeRate else 0.0
+        val openFee = if (feesEnabled) opening * executionPrice * openFeeRate else 0.0
+        val realized = if (closing > 0.0) {
+            closing * (executionPrice - averageEntry) * if (currentQuantity >= 0.0) 1.0 else -1.0
+        } else 0.0
+
+        val nextEntry = when {
+            abs(nextQuantity) < 1e-12 -> 0.0
+            currentQuantity == 0.0 || currentQuantity * nextQuantity < 0.0 -> executionPrice
+            currentQuantity * signedDelta >= 0.0 ->
+                (abs(currentQuantity) * averageEntry + fillQuantity * executionPrice) / abs(nextQuantity)
+            else -> averageEntry
+        }
+        val nextMarginBeforeFee = when {
+            abs(nextQuantity) < 1e-12 -> 0.0
+            currentQuantity == 0.0 || currentQuantity * nextQuantity < 0.0 ->
+                abs(nextQuantity * executionPrice) / requestedLeverage
+            currentQuantity * signedDelta >= 0.0 ->
+                isolatedMargin + opening * executionPrice / requestedLeverage
+            else -> isolatedMargin * (abs(nextQuantity) / abs(currentQuantity))
+        }
+        val nextLeverage = when {
+            abs(nextQuantity) < 1e-12 -> requestedLeverage
+            currentQuantity == 0.0 || currentQuantity * nextQuantity < 0.0 -> requestedLeverage
+            currentQuantity * signedDelta >= 0.0 -> {
+                val marginBeforeFee = isolatedMargin + opening * executionPrice / requestedLeverage
+                (abs(nextQuantity * executionPrice) / marginBeforeFee).coerceIn(1.0, 200.0)
+            }
+            else -> currentLeverage
+        }
+        val nextFunding = when {
+            abs(nextQuantity) < 1e-12 || currentQuantity * nextQuantity < 0.0 -> 0.0
+            currentQuantity == 0.0 -> 0.0
+            abs(nextQuantity) < abs(currentQuantity) ->
+                accumulatedFunding * (abs(nextQuantity) / abs(currentQuantity))
+            else -> accumulatedFunding
+        }
+        return PaperPositionAdjustment(
+            quantity = nextQuantity,
+            averageEntry = nextEntry,
+            leverage = nextLeverage,
+            isolatedMargin = (nextMarginBeforeFee - openFee).coerceAtLeast(0.0),
+            accumulatedFunding = nextFunding,
+            closingQuantity = closing,
+            openingQuantity = opening,
+            realizedPnl = realized,
+            closingFee = closeFee,
+            openingFee = openFee
+        )
+    }
 
     /** Funding debits may consume, but never overdraw, an isolated position wallet. */
     fun settleFundingPayment(requestedPayment: Double, isolatedWalletBalance: Double): Double {
