@@ -263,7 +263,7 @@ object OfflineReplayPlanner {
         var expectedOpen = Math.multiplyExact(checkpointTime / intervalMillis + 1L, intervalMillis)
         val tradeBySymbol = symbols.associateWith { ArrayList<Candle>(frames.size) }
         val markBySymbol = symbols.associateWith { ArrayList<Candle>(frames.size) }
-        frames.forEach { frame ->
+        frames.forEachIndexed { index, frame ->
             require(frame.openTime == expectedOpen &&
                 frame.closeTime == Math.addExact(expectedOpen, intervalMillis - 1L) &&
                 frame.closeTime < endTime
@@ -271,6 +271,23 @@ object OfflineReplayPlanner {
             require(frame.tradeCandles.keys == symbols.toSet() &&
                 frame.markCandles.keys == symbols.toSet()
             ) { "Every frame must contain trade and mark candles for every symbol." }
+            require(frame.fundingEventsBySymbol.isEmpty() ||
+                frame.fundingEventsBySymbol.keys == symbols.toSet()
+            ) { "Funding events must cover exactly the synchronized replay symbols." }
+            val previousClose = if (index == 0) checkpointTime else frames[index - 1].closeTime
+            frame.fundingEventsBySymbol.forEach { (symbol, events) ->
+                require(events.map { it.fundingTime }.distinct().size == events.size) {
+                    "Duplicate funding events for $symbol in one replay frame."
+                }
+                require(events.zipWithNext().all { (a, b) -> a.fundingTime < b.fundingTime }) {
+                    "Funding events must be in strict chronological order."
+                }
+                events.forEach { event ->
+                    require(event.fundingTime > previousClose && event.fundingTime <= frame.closeTime &&
+                        event.fundingRate.isFinite() && event.markPrice.isFinite() && event.markPrice >= 0.0
+                    ) { "Funding event for $symbol is outside its replay frame or invalid." }
+                }
+            }
             symbols.forEach { symbol ->
                 val trade = frame.tradeCandles.getValue(symbol)
                 val mark = frame.markCandles.getValue(symbol)
