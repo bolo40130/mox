@@ -14,6 +14,33 @@ class MarketRepository(
         return history
     }
 
+    /**
+     * Downloads and persists historical mark-price OHLC for offline risk replay.
+     * This data is intentionally stored separately from trade-price candles.
+     */
+    suspend fun syncMarkPriceHistory(
+        symbol: String,
+        interval: String,
+        startTimeMillis: Long,
+        endTimeMillis: Long = System.currentTimeMillis()
+    ): List<Candle> {
+        val history = api.fetchHistoricalMarkCandles(
+            symbol, interval, startTimeMillis, endTimeMillis
+        )
+        require(history.isNotEmpty()) { "The exchange returned no mark-price history for the requested interval." }
+        local.saveMarkPriceCandles(symbol, interval, history)
+        return history
+    }
+
+    suspend fun loadCachedMarkPriceHistory(
+        symbol: String,
+        interval: String,
+        startTimeMillis: Long,
+        endTimeMillis: Long
+    ): List<Candle> = local.loadMarkPriceCandles(
+        symbol, interval, startTimeMillis, endTimeMillis
+    )
+
     suspend fun syncDerivatives(symbol: String, days: Int = 365): Pair<Int, Int> {
         val funding = api.fetchFundingHistory(symbol, days)
         val openInterest = api.fetchOpenInterestHistory(symbol, "5m", minOf(days, 30))
