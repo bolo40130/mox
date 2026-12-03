@@ -170,7 +170,9 @@ private fun MoxApp() {
             currentTickers.mapValues { it.value.markPrice }
         }
         val snapshot = withContext(Dispatchers.IO) {
-            Triple(paperStore.account(), paperStore.positions(), paperStore.trades(100))
+            val account = paperStore.account()
+            if (account != null) paperStore.initializeReplayCheckpointIfMissing()
+            Triple(account, paperStore.positions(), paperStore.trades(100))
         }
         paperAccount = snapshot.first
         snapshot.first?.let { loadedAccount ->
