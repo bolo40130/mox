@@ -278,11 +278,16 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         writableDatabase.beginTransaction()
         try {
             writableDatabase.insertOrThrow("paper_account", null, values)
+            val now = System.currentTimeMillis()
             writableDatabase.insertOrThrow("paper_snapshots", null, ContentValues().apply {
-                put("timestamp", System.currentTimeMillis())
+                put("timestamp", now)
                 put("equity", initialCash)
                 put("roi", 0.0)
                 put("gross_exposure", 0.0)
+            })
+            writableDatabase.insertOrThrow("offline_replay_checkpoint", null, ContentValues().apply {
+                put("id", 1); put("last_processed_market_time", now)
+                put("updated_at", now); put("status", "READY")
             })
             writableDatabase.setTransactionSuccessful()
         } finally {
