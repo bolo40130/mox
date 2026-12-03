@@ -1,0 +1,80 @@
+package com.moxquant.app.data
+
+data class OfflineReplayWindow(
+    val fromOpenTime: Long,
+    val throughCloseTime: Long,
+    val candles: List<Candle>
+)
+
+/**
+ * Builds a deterministic, gap-free replay window from fully closed mark-price bars.
+ * The checkpoint is a wall-clock watermark; the first bar begins at the next
+ * interval boundary after it. Incomplete trailing bars are deliberately ignored.
+ */
+object OfflineReplayPlanner {
+    fun plan(
+        checkpointTime: Long,
+        endTime: Long,
+        intervalMillis: Long,
+        markCandles: List<Candle>
+    ): OfflineReplayWindow {
+        require(checkpointTime > 0L)
+        require(endTime > checkpointTime)
+        require(intervalMillis > 0L)
+        val firstOpen = (checkpointTime / intervalMillis + 1L) * intervalMillis
+        val lastOpen = ((endTime - 1L) / intervalMillis) * intervalMillis
+        if (firstOpen > lastOpen) {
+            return OfflineReplayWindow(firstOpen, firstOpen - 1L, emptyList())
+        }
+
+        val byOpen = markCandles
+            .filter { it.openTime in firstOpen..lastOpen && it.closeTime < endTime }
+            .associateBy { it.openTime }
+        val expectedCount = ((lastOpen - firstOpen) / intervalMillis + 1L)
+        require(expectedCount <= 250_000L) { "Replay window is too large; split it into smaller batches." }
+
+        val ordered = ArrayList<Candle>(expectedCount.toInt())
+        var openTime = firstOpen
+        while (openTime <= lastOpen) {
+            val candle = byOpen[openTime]
+                ?: throw IllegalStateException("Historical mark-price gap at $openTime; replay is blocked.")
+            require(
+                candle.closeTime == openTime + intervalMillis - 1L &&
+                    candle.open.isFinite() && candle.high.isFinite() &&
+                    candle.low.isFinite() && candle.close.isFinite() &&
+                    candle.open > 0.0 && candle.high > 0.0 &&
+                    candle.low > 0.0 && candle.close > 0.0 &&
+                    candle.high >= maxOf(candle.open, candle.close, candle.low) &&
+                    candle.low <= minOf(candle.open, candle.close, candle.high)
+            ) { "Invalid historical mark-price candle at $openTime; replay is blocked." }
+            ordered.add(candle)
+            openTime += intervalMillis
+        }
+        return OfflineReplayWindow(
+            fromOpenTime = firstOpen,
+            throughCloseTime = ordered.last().closeTime,
+            candles = ordered
+        )
+    }
+
+    /**
+     * OHLC alone cannot reveal whether a bar touched its high or low first.
+     * If both liquidation and stop thresholds were crossed in one bar, choose
+     * liquidation first so the replay never assumes the more favorable outcome.
+     */
+    fun conservativeExit(
+        candle: Candle,
+        liquidationPrice: Double?,
+        stopPrice: Double?
+    ): String? {
+        fun crossed(level: Double?): Boolean =
+            level != null && level.isFinite() && level > 0.0 &&
+                candle.low <= level && candle.high >= level
+
+        return when {
+            crossed(liquidationPrice) -> "LIQUIDATION"
+            crossed(stopPrice) -> "STOP_LOSS"
+            else -> null
+        }
+    }
+}
