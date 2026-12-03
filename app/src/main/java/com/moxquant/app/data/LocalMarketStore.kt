@@ -77,6 +77,9 @@ interface MarketDao {
     @Query("SELECT * FROM funding_observations WHERE symbol = :symbol ORDER BY fundingTime ASC")
     suspend fun funding(symbol: String): List<FundingEntity>
 
+    @Query("SELECT MAX(fundingTime) FROM funding_observations WHERE symbol = :symbol")
+    suspend fun latestFundingTime(symbol: String): Long?
+
     @Query("DELETE FROM funding_observations WHERE fundingTime < :cutoff")
     suspend fun pruneFunding(cutoff: Long)
 
@@ -263,7 +266,7 @@ class LocalMarketStore(context: Context) {
     }
 
     suspend fun latestFundingTime(symbol: String): Long? =
-        dao.funding(symbol).maxOfOrNull { it.fundingTime }
+        dao.latestFundingTime(symbol)
 
     suspend fun saveOpenInterest(symbol: String, period: String, rows: List<OpenInterestObservation>) {
         dao.putOpenInterest(rows.map {
