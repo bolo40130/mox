@@ -91,7 +91,7 @@ class MarketRepository(
         endTimeMillis: Long
     ): List<FundingObservation> {
         val rows = api.fetchFundingHistoryBetween(symbol, checkpointTime, endTimeMillis)
-        local.saveFunding(symbol, rows)
+        local.saveReplayFunding(symbol, rows)
         return rows
     }
 

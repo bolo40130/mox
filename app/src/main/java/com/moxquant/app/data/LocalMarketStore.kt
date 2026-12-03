@@ -300,6 +300,18 @@ class LocalMarketStore(context: Context) {
         dao.pruneFunding(System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
     }
 
+    /**
+     * Replay backfills must not be pruned by the rolling 400-day live-cache
+     * policy before the offline ledger has consumed the requested interval.
+     */
+    suspend fun saveReplayFunding(symbol: String, rows: List<FundingObservation>) {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(rows.all { it.fundingTime > 0L && it.fundingRate.isFinite() &&
+            it.markPrice.isFinite() && it.markPrice >= 0.0
+        }) { "Invalid replay funding history." }
+        dao.putFunding(rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
+    }
+
     suspend fun loadFunding(symbol: String): List<FundingObservation> = dao.funding(symbol).map {
         FundingObservation(it.fundingTime, it.fundingRate, it.markPrice)
     }

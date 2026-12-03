@@ -17,6 +17,58 @@ class OfflineReplayPlannerTest {
         )
 
     @Test
+    fun fundingEventsAreAttachedToTheFrameCoveringTheirExchangeTimestamp() {
+        val window = OfflineReplayPlanner.planSynchronized(
+            checkpointTime = 59_999L,
+            endTime = 240_000L,
+            intervalMillis = 60_000L,
+            tradeCandlesBySymbol = mapOf("BTCUSDT" to listOf(candle(60_000L), candle(120_000L), candle(180_000L))),
+            markCandlesBySymbol = mapOf("BTCUSDT" to listOf(candle(60_000L), candle(120_000L), candle(180_000L)))
+        )
+        val events = listOf(
+            FundingObservation(60_000L, 0.001, 101.0),
+            FundingObservation(150_000L, -0.0005, 102.0),
+            FundingObservation(240_000L, 0.0001, 0.0)
+        )
+        val result = OfflineReplayPlanner.attachFundingEvents(
+            window, 59_999L, mapOf("BTCUSDT" to events)
+        )
+        assertEquals(listOf(60_000L), result.frames[0].fundingEventsBySymbol["BTCUSDT"]!!.map { it.fundingTime })
+        assertEquals(listOf(150_000L), result.frames[1].fundingEventsBySymbol["BTCUSDT"]!!.map { it.fundingTime })
+        assertEquals(emptyList<FundingObservation>(), result.frames[2].fundingEventsBySymbol["BTCUSDT"])
+    }
+
+    @Test
+    fun fundingTimelineRejectsDuplicatesInvalidRowsAndSymbolGaps() {
+        val window = OfflineReplayPlanner.planSynchronized(
+            59_999L, 120_000L, 60_000L,
+            mapOf("BTCUSDT" to listOf(candle(60_000L))),
+            mapOf("BTCUSDT" to listOf(candle(60_000L)))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.attachFundingEvents(
+                window, 59_999L,
+                mapOf("BTCUSDT" to listOf(
+                    FundingObservation(90_000L, 0.001, 100.0),
+                    FundingObservation(90_000L, 0.001, 100.0)
+                ))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.attachFundingEvents(
+                window, 59_999L,
+                mapOf("ETHUSDT" to emptyList())
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.attachFundingEvents(
+                window, 59_999L,
+                mapOf("BTCUSDT" to listOf(FundingObservation(90_000L, Double.NaN, 100.0)))
+            )
+        }
+    }
+
+    @Test
     fun planReturnsChronologicalFullyClosedBarsAfterCheckpoint() {
         val bars = listOf(candle(60_000L), candle(120_000L), candle(180_000L))
         val result = OfflineReplayPlanner.plan(

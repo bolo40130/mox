@@ -10,7 +10,9 @@ data class SynchronizedReplayFrame(
     val openTime: Long,
     val closeTime: Long,
     val tradeCandles: Map<String, Candle>,
-    val markCandles: Map<String, Candle>
+    val markCandles: Map<String, Candle>,
+    /** Funding events retain their exchange timestamps and historical mark prices. */
+    val fundingEventsBySymbol: Map<String, List<FundingObservation>> = emptyMap()
 )
 
 data class SynchronizedReplayWindow(
@@ -198,6 +200,48 @@ object OfflineReplayPlanner {
         candle.close > 0.0 && candle.volume >= 0.0 &&
         candle.high >= maxOf(candle.open, candle.close, candle.low) &&
         candle.low <= minOf(candle.open, candle.close, candle.high)
+
+    /**
+     * Attaches exact funding events to the first replay frame whose close covers
+     * the event timestamp. Events are never shifted to the current price/time.
+     * A zero historical mark is retained as "missing"; the ledger must reject
+     * it if a position is open at that funding event.
+     */
+    fun attachFundingEvents(
+        window: SynchronizedReplayWindow,
+        checkpointTime: Long,
+        fundingBySymbol: Map<String, List<FundingObservation>>
+    ): SynchronizedReplayWindow {
+        require(checkpointTime > 0L)
+        require(fundingBySymbol.keys == window.symbols.toSet()) {
+            "Funding history must cover exactly the synchronized replay symbols."
+        }
+        if (window.frames.isEmpty()) return window
+        val eventsBySymbol = window.symbols.associateWith { symbol ->
+            val rows = fundingBySymbol.getValue(symbol)
+            require(rows.map { it.fundingTime }.distinct().size == rows.size) {
+                "Duplicate funding events for $symbol; replay is blocked."
+            }
+            rows.sortedBy { it.fundingTime }.filter { event ->
+                require(event.fundingTime > 0L && event.fundingRate.isFinite() &&
+                    event.markPrice.isFinite() && event.markPrice >= 0.0
+                ) { "Invalid historical funding event for $symbol." }
+                event.fundingTime > checkpointTime &&
+                    event.fundingTime <= window.throughCloseTime
+            }
+        }
+        val frames = window.frames.map { frame ->
+            val events = window.symbols.associateWith { symbol ->
+                eventsBySymbol.getValue(symbol).filter {
+                    it.fundingTime > checkpointTime && it.fundingTime <= frame.closeTime &&
+                        (frame.openTime == window.fromOpenTime ||
+                            it.fundingTime > window.frames.first { f -> f.openTime == frame.openTime }.let { f -> f.openTime - 1L })
+                }
+            }
+            frame.copy(fundingEventsBySymbol = events)
+        }
+        return window.copy(frames = frames)
+    }
 
     /**
      * Validates a complete synchronized batch before any account mutation.
