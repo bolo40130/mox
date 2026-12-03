@@ -80,6 +80,28 @@ data class PaperPositionAdjustment(
 }
 
 object PaperRiskRules {
+    /**
+     * Historical funding must use the mark price captured with that funding event.
+     * A current ticker is only a harmless storage fallback when no position exists;
+     * using it for an open position would rewrite historical funding economics.
+     */
+    fun resolveFundingMarkPrice(
+        observedMarkPrice: Double,
+        fallbackMarkPrice: Double,
+        hasOpenPosition: Boolean
+    ): Double {
+        require(fallbackMarkPrice.isFinite() && fallbackMarkPrice > 0.0)
+        if (observedMarkPrice.isFinite() && observedMarkPrice > 0.0) {
+            return observedMarkPrice
+        }
+        if (hasOpenPosition) {
+            throw IllegalStateException(
+                "Historical funding mark price is unavailable for an open position; settlement was not applied."
+            )
+        }
+        return fallbackMarkPrice
+    }
+
     private fun tierFor(notional: Double, config: PaperRiskConfig): MaintenanceMarginTier {
         if (config.maintenanceMarginTiers.isEmpty()) {
             return MaintenanceMarginTier(

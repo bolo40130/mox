@@ -7,6 +7,40 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PaperRiskRulesTest {
+    @Test fun historicalFundingUsesItsObservedMarkPriceInsteadOfCurrentTicker() {
+        assertEquals(
+            98.5,
+            PaperRiskRules.resolveFundingMarkPrice(
+                observedMarkPrice = 98.5,
+                fallbackMarkPrice = 105.0,
+                hasOpenPosition = true
+            ),
+            0.000001
+        )
+    }
+
+    @Test fun missingHistoricalFundingMarkRejectsSettlementForOpenPosition() {
+        assertThrows(IllegalStateException::class.java) {
+            PaperRiskRules.resolveFundingMarkPrice(
+                observedMarkPrice = 0.0,
+                fallbackMarkPrice = 105.0,
+                hasOpenPosition = true
+            )
+        }
+    }
+
+    @Test fun missingHistoricalFundingMarkMayUseFallbackWhenNoPositionExists() {
+        assertEquals(
+            105.0,
+            PaperRiskRules.resolveFundingMarkPrice(
+                observedMarkPrice = 0.0,
+                fallbackMarkPrice = 105.0,
+                hasOpenPosition = false
+            ),
+            0.000001
+        )
+    }
+
     @Test fun supportsMaximumTwoHundredXAndCalculatesMargin() {
         val result = PaperRiskRules.estimate(
             10_000.0, 50_000.0, 1, PaperRiskConfig(positionFraction = 0.20, leverage = 200.0)

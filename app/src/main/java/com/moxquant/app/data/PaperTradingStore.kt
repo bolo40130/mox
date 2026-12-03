@@ -392,7 +392,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             rows.sortedBy { it.fundingTime }.forEach { event ->
                 require(event.fundingTime > 0L && event.fundingRate.isFinite())
                 if (event.fundingTime <= latest) return@forEach
-                val mark = event.markPrice.takeIf { it.isFinite() && it > 0.0 } ?: fallbackMark
+                val mark = PaperRiskRules.resolveFundingMarkPrice(
+                    observedMarkPrice = event.markPrice,
+                    fallbackMarkPrice = fallbackMark,
+                    hasOpenPosition = position != null
+                )
                 val requestedPayment = if (position == null) 0.0 else -quantity * mark * event.fundingRate
                 val unrealizedAtFunding = if (position == null) 0.0
                     else position.quantity * (mark - position.averageEntry)
