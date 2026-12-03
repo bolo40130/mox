@@ -230,12 +230,11 @@ object OfflineReplayPlanner {
                     event.fundingTime <= window.throughCloseTime
             }
         }
-        val frames = window.frames.map { frame ->
+        val frames = window.frames.mapIndexed { index, frame ->
+            val previousClose = if (index == 0) checkpointTime else window.frames[index - 1].closeTime
             val events = window.symbols.associateWith { symbol ->
                 eventsBySymbol.getValue(symbol).filter {
-                    it.fundingTime > checkpointTime && it.fundingTime <= frame.closeTime &&
-                        (frame.openTime == window.fromOpenTime ||
-                            it.fundingTime > window.frames.first { f -> f.openTime == frame.openTime }.let { f -> f.openTime - 1L })
+                    it.fundingTime > previousClose && it.fundingTime <= frame.closeTime
                 }
             }
             frame.copy(fundingEventsBySymbol = events)
