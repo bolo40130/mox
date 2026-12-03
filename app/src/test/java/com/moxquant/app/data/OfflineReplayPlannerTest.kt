@@ -61,6 +61,40 @@ class OfflineReplayPlannerTest {
         assertEquals(null, OfflineReplayPlanner.conservativeExit(bar, 80.0, 120.0))
     }
     @Test
+    fun replayBatchRequiresContiguousClosedBarsAndReturnsLastCloseTime() {
+        val candles = listOf(
+            Candle(60_000L, 10.0, 12.0, 9.0, 11.0, 0.0, 119_999L),
+            Candle(120_000L, 11.0, 13.0, 10.0, 12.0, 0.0, 179_999L)
+        )
+        assertEquals(179_999L, OfflineReplayPlanner.validateBatch(
+            1L, 200_000L, 60_000L, candles
+        ))
+    }
+
+    @Test
+    fun replayBatchRejectsGapsAndOutOfOrderBars() {
+        val first = Candle(60_000L, 10.0, 12.0, 9.0, 11.0, 0.0, 119_999L)
+        val third = Candle(180_000L, 11.0, 13.0, 10.0, 12.0, 0.0, 239_999L)
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateBatch(1L, 250_000L, 60_000L, listOf(first, third))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateBatch(1L, 250_000L, 60_000L, listOf(third, first))
+        }
+    }
+
+    @Test
+    fun replayBatchRejectsIncompleteFutureBarsAndOversizedTransactions() {
+        val candle = Candle(60_000L, 10.0, 12.0, 9.0, 11.0, 0.0, 119_999L)
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateBatch(1L, 119_999L, 60_000L, listOf(candle))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateBatch(1L, 200_000L, 60_000L, listOf(candle), maxCandles = 0)
+        }
+    }
+
+    @Test
     fun legacyCheckpointUsesLatestSnapshotInsteadOfCurrentLaunchTime() {
         assertEquals(900_000L, OfflineReplayPlanner.legacyCheckpointTime(900_000L, 100_000L))
     }

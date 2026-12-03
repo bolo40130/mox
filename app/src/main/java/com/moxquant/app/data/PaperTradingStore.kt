@@ -379,6 +379,58 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
      * Advances only after a replay batch has been fully applied. Compare-and-set
      * prevents two workers from advancing the same offline interval concurrently.
      */
+    /**
+     * Applies one bounded offline replay batch and advances its checkpoint in the
+     * same SQLite transaction. If any candle handler fails, every ledger mutation
+     * performed by the batch and the checkpoint update are rolled back together.
+     *
+     * The handler must process each candle in chronological order and must not
+     * perform network I/O. It may call this store's transactional settlement APIs;
+     * SQLite's nested transaction stack keeps those writes inside this outer unit.
+     */
+    fun applyReplayBatch(
+        expectedCheckpointTime: Long,
+        endTime: Long,
+        intervalMillis: Long,
+        candles: List<Candle>,
+        processCandle: (Candle) -> Unit
+    ): Long {
+        val throughTime = OfflineReplayPlanner.validateBatch(
+            expectedCheckpointTime, endTime, intervalMillis, candles
+        )
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val current = db.rawQuery(
+                "SELECT last_processed_market_time,status FROM offline_replay_checkpoint WHERE id=1",
+                null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getLong(0) to cursor.getString(1)
+            } ?: throw IllegalStateException("Offline replay checkpoint is missing.")
+            check(current.first == expectedCheckpointTime && current.second == "READY") {
+                "Offline replay checkpoint changed or is blocked; reload before replay."
+            }
+
+            candles.forEach(processCandle)
+
+            val updated = db.update(
+                "offline_replay_checkpoint",
+                ContentValues().apply {
+                    put("last_processed_market_time", throughTime)
+                    put("updated_at", System.currentTimeMillis())
+                    put("status", "READY")
+                },
+                "id=1 AND last_processed_market_time=? AND status='READY'",
+                arrayOf(expectedCheckpointTime.toString())
+            )
+            check(updated == 1) { "Offline replay checkpoint compare-and-set failed." }
+            db.setTransactionSuccessful()
+            return throughTime
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun advanceReplayCheckpoint(expectedTime: Long, newTime: Long): Boolean {
         require(expectedTime > 0L && newTime > expectedTime)
         val values = ContentValues().apply {

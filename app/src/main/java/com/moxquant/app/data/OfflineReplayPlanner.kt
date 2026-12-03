@@ -58,6 +58,39 @@ object OfflineReplayPlanner {
     }
 
     /**
+     * Validates a single bounded batch before any ledger writes begin.
+     * Returns the final fully-closed candle timestamp used as the new watermark.
+     */
+    fun validateBatch(
+        checkpointTime: Long,
+        endTime: Long,
+        intervalMillis: Long,
+        candles: List<Candle>,
+        maxCandles: Int = 1_000
+    ): Long {
+        require(checkpointTime > 0L && endTime > checkpointTime && intervalMillis > 0L)
+        require(maxCandles in 1..10_000)
+        require(candles.isNotEmpty()) { "An empty replay batch cannot advance the checkpoint." }
+        require(candles.size <= maxCandles) { "Replay batch exceeds the safe transaction size." }
+        var expectedOpen = Math.multiplyExact(checkpointTime / intervalMillis + 1L, intervalMillis)
+        candles.forEach { candle ->
+            require(
+                candle.openTime == expectedOpen &&
+                    candle.closeTime == expectedOpen + intervalMillis - 1L &&
+                    candle.closeTime < endTime &&
+                    candle.open.isFinite() && candle.high.isFinite() &&
+                    candle.low.isFinite() && candle.close.isFinite() &&
+                    candle.open > 0.0 && candle.high > 0.0 &&
+                    candle.low > 0.0 && candle.close > 0.0 &&
+                    candle.high >= maxOf(candle.open, candle.close, candle.low) &&
+                    candle.low <= minOf(candle.open, candle.close, candle.high)
+            ) { "Replay batch is incomplete, out of order, or contains an invalid candle at ${candle.openTime}." }
+            expectedOpen = Math.addExact(expectedOpen, intervalMillis)
+        }
+        return candles.last().closeTime
+    }
+
+    /**
      * OHLC alone cannot reveal whether a bar touched its high or low first.
      * If both liquidation and stop thresholds were crossed in one bar, choose
      * liquidation first so the replay never assumes the more favorable outcome.
