@@ -114,4 +114,65 @@ class OfflineReplayPlannerTest {
         }
     }
 
+
+    @Test
+    fun synchronizedReplayAlignsTradeAndMarkBarsAcrossSymbols() {
+        val btcTrade = candle(60_000L)
+        val ethTrade = candle(60_000L).copy(open = 200.0, high = 220.0, low = 180.0, close = 205.0)
+        val btcMark = candle(60_000L).copy(open = 101.0, high = 111.0, low = 91.0, close = 106.0)
+        val ethMark = candle(60_000L).copy(open = 201.0, high = 221.0, low = 181.0, close = 206.0)
+
+        val result = OfflineReplayPlanner.planSynchronized(
+            checkpointTime = 59_999L,
+            endTime = 120_000L,
+            intervalMillis = 60_000L,
+            tradeCandlesBySymbol = mapOf("BTCUSDT" to listOf(btcTrade), "ETHUSDT" to listOf(ethTrade)),
+            markCandlesBySymbol = mapOf("BTCUSDT" to listOf(btcMark), "ETHUSDT" to listOf(ethMark))
+        )
+
+        assertEquals(listOf("BTCUSDT", "ETHUSDT"), result.symbols)
+        assertEquals(1, result.frames.size)
+        assertEquals(60_000L, result.frames.single().openTime)
+        assertEquals(119_999L, result.frames.single().closeTime)
+        assertEquals(btcTrade, result.frames.single().tradeCandles["BTCUSDT"])
+        assertEquals(ethMark, result.frames.single().markCandles["ETHUSDT"])
+    }
+
+    @Test
+    fun synchronizedReplayBlocksWhenAnySymbolTradeHistoryHasGap() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.planSynchronized(
+                checkpointTime = 59_999L,
+                endTime = 120_000L,
+                intervalMillis = 60_000L,
+                tradeCandlesBySymbol = mapOf(
+                    "BTCUSDT" to listOf(candle(60_000L)),
+                    "ETHUSDT" to emptyList()
+                ),
+                markCandlesBySymbol = mapOf(
+                    "BTCUSDT" to listOf(candle(60_000L)),
+                    "ETHUSDT" to listOf(candle(60_000L))
+                )
+            )
+        }
+    }
+
+    @Test
+    fun synchronizedReplayRejectsMismatchedSymbolSetsAndDuplicateBars() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.planSynchronized(
+                59_999L, 120_000L, 60_000L,
+                mapOf("BTCUSDT" to listOf(candle(60_000L))),
+                mapOf("ETHUSDT" to listOf(candle(60_000L)))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.planSynchronized(
+                59_999L, 120_000L, 60_000L,
+                mapOf("BTCUSDT" to listOf(candle(60_000L), candle(60_000L))),
+                mapOf("BTCUSDT" to listOf(candle(60_000L)))
+            )
+        }
+    }
+
 }

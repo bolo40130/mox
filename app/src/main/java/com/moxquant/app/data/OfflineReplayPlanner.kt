@@ -6,6 +6,20 @@ data class OfflineReplayWindow(
     val candles: List<Candle>
 )
 
+data class SynchronizedReplayFrame(
+    val openTime: Long,
+    val closeTime: Long,
+    val tradeCandles: Map<String, Candle>,
+    val markCandles: Map<String, Candle>
+)
+
+data class SynchronizedReplayWindow(
+    val symbols: List<String>,
+    val fromOpenTime: Long,
+    val throughCloseTime: Long,
+    val frames: List<SynchronizedReplayFrame>
+)
+
 /**
  * Builds a deterministic, gap-free replay window from fully closed mark-price bars.
  * The checkpoint is a wall-clock watermark; the first bar begins at the next
@@ -89,6 +103,96 @@ object OfflineReplayPlanner {
         }
         return candles.last().closeTime
     }
+
+    /**
+     * Builds time-aligned frames for every symbol with an open position or an
+     * enabled strategy. Both trade-price and mark-price OHLC are mandatory:
+     * trade bars drive simulated decision/fill prices, while mark bars drive
+     * funding and liquidation risk. A gap in either series blocks the entire
+     * synchronized window instead of allowing symbols to drift out of time.
+     */
+    fun planSynchronized(
+        checkpointTime: Long,
+        endTime: Long,
+        intervalMillis: Long,
+        tradeCandlesBySymbol: Map<String, List<Candle>>,
+        markCandlesBySymbol: Map<String, List<Candle>>
+    ): SynchronizedReplayWindow {
+        require(tradeCandlesBySymbol.isNotEmpty()) {
+            "At least one symbol is required for synchronized replay."
+        }
+        val symbols = tradeCandlesBySymbol.keys.sorted()
+        require(symbols.all { it.matches(Regex("[A-Z0-9]{3,20}")) }) {
+            "Replay contains an invalid market symbol."
+        }
+        require(markCandlesBySymbol.keys == tradeCandlesBySymbol.keys) {
+            "Trade-price and mark-price histories must cover exactly the same symbols."
+        }
+
+        val perSymbol = symbols.associateWith { symbol ->
+            val marks = plan(
+                checkpointTime, endTime, intervalMillis,
+                markCandlesBySymbol.getValue(symbol)
+            )
+            val tradeRows = tradeCandlesBySymbol.getValue(symbol)
+            val tradeByOpen = tradeRows
+                .filter { it.openTime in marks.fromOpenTime..marks.throughCloseTime }
+                .groupBy { it.openTime }
+            val tradeBars = marks.candles.map { mark ->
+                val matches = tradeByOpen[mark.openTime]
+                require(matches?.size == 1) {
+                    "Historical trade-price gap or duplicate for $symbol at ${mark.openTime}; replay is blocked."
+                }
+                val trade = matches.single()
+                require(isValidClosedCandle(trade, mark.openTime, intervalMillis)) {
+                    "Invalid historical trade-price candle for $symbol at ${mark.openTime}; replay is blocked."
+                }
+                trade
+            }
+            marks to tradeBars
+        }
+
+        val reference = perSymbol.values.first().first
+        if (reference.candles.isEmpty()) {
+            return SynchronizedReplayWindow(
+                symbols, reference.fromOpenTime, reference.throughCloseTime, emptyList()
+            )
+        }
+        perSymbol.forEach { (symbol, pair) ->
+            require(
+                pair.first.candles.map { it.openTime } == reference.candles.map { it.openTime } &&
+                    pair.first.throughCloseTime == reference.throughCloseTime
+            ) { "Historical mark-price series for $symbol is not aligned with the replay window." }
+        }
+
+        val frames = reference.candles.indices.map { index ->
+            val markMap = symbols.associateWith { perSymbol.getValue(it).first.candles[index] }
+            val tradeMap = symbols.associateWith { perSymbol.getValue(it).second[index] }
+            SynchronizedReplayFrame(
+                openTime = reference.candles[index].openTime,
+                closeTime = reference.candles[index].closeTime,
+                tradeCandles = tradeMap,
+                markCandles = markMap
+            )
+        }
+        return SynchronizedReplayWindow(
+            symbols, reference.fromOpenTime, reference.throughCloseTime, frames
+        )
+    }
+
+    private fun isValidClosedCandle(
+        candle: Candle,
+        expectedOpenTime: Long,
+        intervalMillis: Long
+    ): Boolean = candle.openTime == expectedOpenTime &&
+        candle.closeTime == expectedOpenTime + intervalMillis - 1L &&
+        candle.open.isFinite() && candle.high.isFinite() &&
+        candle.low.isFinite() && candle.close.isFinite() &&
+        candle.volume.isFinite() && candle.open > 0.0 &&
+        candle.high > 0.0 && candle.low > 0.0 &&
+        candle.close > 0.0 && candle.volume >= 0.0 &&
+        candle.high >= maxOf(candle.open, candle.close, candle.low) &&
+        candle.low <= minOf(candle.open, candle.close, candle.high)
 
     /**
      * OHLC alone cannot reveal whether a bar touched its high or low first.
