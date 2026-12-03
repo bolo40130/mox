@@ -8,7 +8,7 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
 
-const val PAPER_MARK_PRICE_MAX_AGE_MILLIS = 10_800_000L
+const val PAPER_MARK_PRICE_MAX_AGE_MILLIS = 1_800_000L
 
 data class PaperAccount(
     val initialCash: Double,
