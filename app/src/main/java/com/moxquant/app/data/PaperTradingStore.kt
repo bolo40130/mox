@@ -10,6 +10,12 @@ import kotlin.math.max
 
 const val PAPER_MARK_PRICE_MAX_AGE_MILLIS = 1_800_000L
 
+data class OfflineReplayCheckpoint(
+    val lastProcessedMarketTime: Long,
+    val updatedAt: Long,
+    val status: String
+)
+
 data class PaperAccount(
     val initialCash: Double,
     val cash: Double,
@@ -87,7 +93,7 @@ data class PaperExecution(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 4
+    context.applicationContext, "mox-paper.db", null, 5
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -153,6 +159,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             payment REAL NOT NULL,
             requested_payment REAL NOT NULL DEFAULT 0.0,
             UNIQUE(symbol,funding_time)
+        )""")
+        db.execSQL("""CREATE TABLE offline_replay_checkpoint (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            last_processed_market_time INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            status TEXT NOT NULL
         )""")
         createSettingsTable(db)
     }
@@ -224,6 +236,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             ensureColumn(db, "paper_funding_payments", "requested_payment", "REAL NOT NULL DEFAULT 0.0")
             db.execSQL("UPDATE paper_funding_payments SET requested_payment=payment")
         }
+        if (oldVersion < 5) {
+            db.execSQL("""CREATE TABLE IF NOT EXISTS offline_replay_checkpoint (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                last_processed_market_time INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                status TEXT NOT NULL
+            )""")
+        }
     }
 
     fun settings(): PaperTradingSettings = readableDatabase.rawQuery(
@@ -284,6 +304,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "UPDATE paper_account SET initial_cash=?,cash=?,quote_currency=?,created_at=?,auto_enabled=0,auto_symbol=NULL WHERE id=1",
                 arrayOf(initialCash, initialCash, currency.uppercase(), now)
             )
+            db.delete("offline_replay_checkpoint", null, null)
             listOf(
                 "paper_positions", "paper_trades", "paper_decisions",
                 "paper_snapshots", "paper_funding_cursors", "paper_funding_payments"
@@ -292,10 +313,72 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 put("timestamp", now); put("equity", initialCash)
                 put("roi", 0.0); put("gross_exposure", 0.0)
             })
+            db.insertOrThrow("offline_replay_checkpoint", null, ContentValues().apply {
+                put("id", 1); put("last_processed_market_time", now)
+                put("updated_at", now); put("status", "READY")
+            })
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+    }
+
+    /**
+     * Initializes a replay checkpoint only once. Existing checkpoints are never
+     * overwritten by a later app launch, otherwise offline time would be lost.
+     */
+    fun initializeReplayCheckpointIfMissing(marketTime: Long = System.currentTimeMillis()) {
+        require(marketTime > 0L)
+        val now = System.currentTimeMillis()
+        writableDatabase.insertWithOnConflict(
+            "offline_replay_checkpoint", null, ContentValues().apply {
+                put("id", 1)
+                put("last_processed_market_time", marketTime)
+                put("updated_at", now)
+                put("status", "READY")
+            }, SQLiteDatabase.CONFLICT_IGNORE
+        )
+    }
+
+    fun replayCheckpoint(): OfflineReplayCheckpoint? =
+        readableDatabase.rawQuery(
+            "SELECT last_processed_market_time,updated_at,status FROM offline_replay_checkpoint WHERE id=1",
+            null
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null else OfflineReplayCheckpoint(
+                cursor.getLong(0), cursor.getLong(1), cursor.getString(2)
+            )
+        }
+
+    /**
+     * Advances only after a replay batch has been fully applied. Compare-and-set
+     * prevents two workers from advancing the same offline interval concurrently.
+     */
+    fun advanceReplayCheckpoint(expectedTime: Long, newTime: Long): Boolean {
+        require(expectedTime > 0L && newTime > expectedTime)
+        val values = ContentValues().apply {
+            put("last_processed_market_time", newTime)
+            put("updated_at", System.currentTimeMillis())
+            put("status", "READY")
+        }
+        return writableDatabase.update(
+            "offline_replay_checkpoint", values,
+            "id=1 AND last_processed_market_time=?",
+            arrayOf(expectedTime.toString())
+        ) == 1
+    }
+
+    fun markReplayBlocked(expectedTime: Long): Boolean {
+        require(expectedTime > 0L)
+        val values = ContentValues().apply {
+            put("updated_at", System.currentTimeMillis())
+            put("status", "BLOCKED")
+        }
+        return writableDatabase.update(
+            "offline_replay_checkpoint", values,
+            "id=1 AND last_processed_market_time=?",
+            arrayOf(expectedTime.toString())
+        ) == 1
     }
 
     fun account(): PaperAccount? = readableDatabase.rawQuery(
