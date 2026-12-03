@@ -26,6 +26,18 @@ data class CandleEntity(
     val closeTime: Long
 )
 
+@Entity(tableName = "mark_price_candles", primaryKeys = ["symbol", "interval", "openTime"])
+data class MarkPriceCandleEntity(
+    val symbol: String,
+    val interval: String,
+    val openTime: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
+    val closeTime: Long
+)
+
 @Entity(tableName = "ticker_snapshots")
 data class TickerEntity(
     @PrimaryKey val symbol: String,
@@ -52,6 +64,12 @@ interface MarketDao {
 
     @Query("SELECT * FROM candles WHERE symbol = :symbol AND interval = :interval ORDER BY openTime ASC")
     suspend fun allCandles(symbol: String, interval: String): List<CandleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putMarkCandles(rows: List<MarkPriceCandleEntity>)
+
+    @Query("SELECT * FROM mark_price_candles WHERE symbol = :symbol AND interval = :interval AND openTime >= :fromTime AND closeTime <= :toTime ORDER BY openTime ASC")
+    suspend fun markCandles(symbol: String, interval: String, fromTime: Long, toTime: Long): List<MarkPriceCandleEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putTicker(ticker: TickerEntity)
@@ -197,6 +215,16 @@ abstract class MoxDatabase : RoomDatabase() {
                 )""")
             }
         }
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""CREATE TABLE IF NOT EXISTS mark_price_candles (
+                    symbol TEXT NOT NULL, interval TEXT NOT NULL, openTime INTEGER NOT NULL,
+                    open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+                    closeTime INTEGER NOT NULL, PRIMARY KEY(symbol, interval, openTime)
+                )""")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_mark_price_candles_symbol_interval_openTime ON mark_price_candles(symbol, interval, openTime)")
+            }
+        }
         @Volatile private var INSTANCE: MoxDatabase? = null
 
         fun get(context: Context): MoxDatabase = INSTANCE ?: synchronized(this) {
@@ -204,13 +232,25 @@ abstract class MoxDatabase : RoomDatabase() {
                 context.applicationContext,
                 MoxDatabase::class.java,
                 "mox-market.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
         }
     }
 }
 
 class LocalMarketStore(context: Context) {
     private val dao = MoxDatabase.get(context).marketDao()
+
+    suspend fun saveMarkPriceCandles(symbol: String, interval: String, rows: List<Candle>) {
+        dao.putMarkCandles(rows.map {
+            MarkPriceCandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.closeTime)
+        })
+    }
+
+    suspend fun loadMarkPriceCandles(
+        symbol: String, interval: String, fromTime: Long, toTime: Long
+    ): List<Candle> = dao.markCandles(symbol, interval, fromTime, toTime).map {
+        Candle(it.openTime, it.open, it.high, it.low, it.close, 0.0, it.closeTime)
+    }
 
     suspend fun saveTicker(value: MarketTicker) = dao.putTicker(
         TickerEntity(
