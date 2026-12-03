@@ -233,6 +233,69 @@ class MarketApi {
     }
 
     /**
+     * Fetches an exact historical trade-price window for deterministic replay.
+     * Only fully closed candles are returned; callers must still validate gaps.
+     */
+    suspend fun fetchHistoricalCandlesBetween(
+        symbol: String,
+        interval: String,
+        startTimeMillis: Long,
+        endTimeMillis: Long
+    ): List<Candle> = withContext(Dispatchers.IO) {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(startTimeMillis > 0L && endTimeMillis > startTimeMillis)
+        val intervalMillis = when (interval) {
+            "1m" -> 60_000L
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "1h" -> 3_600_000L
+            "4h" -> 14_400_000L
+            "1d" -> 86_400_000L
+            else -> throw IllegalArgumentException("Unsupported replay interval: $interval")
+        }
+        val result = ArrayList<Candle>()
+        var cursor = startTimeMillis
+        var pages = 0
+        while (cursor < endTimeMillis) {
+            val url = "/fapi/v1/klines?symbol=" + symbol +
+                "&interval=" + interval + "&startTime=" + cursor +
+                "&endTime=" + endTimeMillis + "&limit=1500"
+            val array = JSONArray(get(url))
+            if (array.length() == 0) break
+            for (i in 0 until array.length()) {
+                val row = array.getJSONArray(i)
+                val candle = Candle(
+                    openTime = row.getLong(0),
+                    open = row.getString(1).toDouble(),
+                    high = row.getString(2).toDouble(),
+                    low = row.getString(3).toDouble(),
+                    close = row.getString(4).toDouble(),
+                    volume = row.getString(5).toDouble(),
+                    closeTime = row.getLong(6)
+                )
+                require(candle.openTime >= 0L && candle.closeTime >= candle.openTime &&
+                    candle.open.isFinite() && candle.high.isFinite() &&
+                    candle.low.isFinite() && candle.close.isFinite() &&
+                    candle.volume.isFinite() && candle.open > 0.0 &&
+                    candle.high >= maxOf(candle.open, candle.close, candle.low) &&
+                    candle.low <= minOf(candle.open, candle.close, candle.high) &&
+                    candle.volume >= 0.0
+                ) { "Binance returned an invalid historical trade candle." }
+                if (candle.closeTime < endTimeMillis && candle.openTime >= startTimeMillis) {
+                    result.add(candle)
+                }
+            }
+            val nextCursor = array.getJSONArray(array.length() - 1).getLong(6) + 1L
+            if (nextCursor <= cursor) throw IllegalStateException("Trade history pagination did not advance")
+            cursor = nextCursor
+            pages++
+            if (array.length() < 1500) break
+            kotlinx.coroutines.delay(120)
+            if (pages > 400) throw IllegalStateException("Trade history pagination safety limit reached")
+        }
+        result.distinctBy { it.openTime }.sortedBy { it.openTime }
+    }
+    /**
      * Historical mark-price candles are separate from trade-price candles because
      * liquidation replay must use mark prices, not last-trade OHLC values.
      */

@@ -41,6 +41,41 @@ class MarketRepository(
         symbol, interval, startTimeMillis, endTimeMillis
     )
 
+    /**
+     * Downloads both price domains for the exact replay interval. The pair is
+     * persisted only after synchronized gap/duplicate validation succeeds.
+     */
+    suspend fun syncReplayHistory(
+        symbol: String,
+        interval: String,
+        checkpointTime: Long,
+        endTimeMillis: Long
+    ): Pair<List<Candle>, List<Candle>> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        val intervalMillis = when (interval) {
+            "1m" -> 60_000L
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "1h" -> 3_600_000L
+            "4h" -> 14_400_000L
+            "1d" -> 86_400_000L
+            else -> throw IllegalArgumentException("Unsupported replay interval: $interval")
+        }
+        require(checkpointTime > 0L && endTimeMillis > checkpointTime)
+        val trade = api.fetchHistoricalCandlesBetween(
+            symbol, interval, checkpointTime, endTimeMillis
+        ).filter { isValidCandle(it, interval) }
+        val mark = api.fetchHistoricalMarkCandles(
+            symbol, interval, checkpointTime, endTimeMillis
+        )
+        OfflineReplayPlanner.planSynchronized(
+            checkpointTime, endTimeMillis, intervalMillis,
+            mapOf(symbol to trade), mapOf(symbol to mark)
+        )
+        local.saveCandles(symbol, interval, trade)
+        local.saveMarkPriceCandles(symbol, interval, mark)
+        return trade to mark
+    }
     suspend fun syncDerivatives(symbol: String, days: Int = 365): Pair<Int, Int> {
         val funding = api.fetchFundingHistory(symbol, days)
         val openInterest = api.fetchOpenInterestHistory(symbol, "5m", minOf(days, 30))
@@ -79,6 +114,7 @@ class MarketRepository(
     companion object {
         fun isValidCandle(candle: Candle, interval: String): Boolean {
             val intervalMillis = when (interval) {
+                "1m" -> 60_000L
                 "5m" -> 300_000L
                 "15m" -> 900_000L
                 "1h" -> 3_600_000L
