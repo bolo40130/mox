@@ -332,17 +332,37 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
      * Initializes a replay checkpoint only once. Existing checkpoints are never
      * overwritten by a later app launch, otherwise offline time would be lost.
      */
-    fun initializeReplayCheckpointIfMissing(marketTime: Long = System.currentTimeMillis()) {
-        require(marketTime > 0L)
-        val now = System.currentTimeMillis()
-        writableDatabase.insertWithOnConflict(
-            "offline_replay_checkpoint", null, ContentValues().apply {
-                put("id", 1)
-                put("last_processed_market_time", marketTime)
-                put("updated_at", now)
-                put("status", "READY")
-            }, SQLiteDatabase.CONFLICT_IGNORE
-        )
+    fun initializeReplayCheckpointIfMissing(marketTime: Long? = null) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            // For an upgraded legacy account, never default the watermark to "now":
+            // that would silently discard every market bar since the last snapshot.
+            val initialTime = marketTime ?: run {
+                val latestSnapshot = db.rawQuery(
+                    "SELECT MAX(timestamp) FROM paper_snapshots", null
+                ).use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+                }
+                val accountCreatedAt = db.rawQuery(
+                    "SELECT created_at FROM paper_account WHERE id=1", null
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+                OfflineReplayPlanner.legacyCheckpointTime(latestSnapshot, accountCreatedAt)
+            }
+            require(initialTime > 0L) { "A valid legacy replay starting point is required." }
+            val now = System.currentTimeMillis()
+            db.insertWithOnConflict(
+                "offline_replay_checkpoint", null, ContentValues().apply {
+                    put("id", 1)
+                    put("last_processed_market_time", initialTime)
+                    put("updated_at", now)
+                    put("status", "READY")
+                }, SQLiteDatabase.CONFLICT_IGNORE
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun replayCheckpoint(): OfflineReplayCheckpoint? =
