@@ -60,4 +60,24 @@ class OfflineReplayPlannerTest {
         assertEquals("STOP_LOSS", OfflineReplayPlanner.conservativeExit(bar, 80.0, 95.0))
         assertEquals(null, OfflineReplayPlanner.conservativeExit(bar, 80.0, 120.0))
     }
+    @Test
+    fun legacyCheckpointUsesLatestSnapshotInsteadOfCurrentLaunchTime() {
+        assertEquals(900_000L, OfflineReplayPlanner.legacyCheckpointTime(900_000L, 100_000L))
+    }
+
+    @Test
+    fun legacyCheckpointFallsBackToAccountCreationWhenSnapshotsAreAbsent() {
+        assertEquals(100_000L, OfflineReplayPlanner.legacyCheckpointTime(null, 100_000L))
+    }
+
+    @Test
+    fun legacyCheckpointRejectsMissingOrInvalidTimestamps() {
+        assertThrows(IllegalStateException::class.java) {
+            OfflineReplayPlanner.legacyCheckpointTime(null, null)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            OfflineReplayPlanner.legacyCheckpointTime(0L, -1L)
+        }
+    }
+
 }
