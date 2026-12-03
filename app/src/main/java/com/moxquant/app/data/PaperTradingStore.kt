@@ -753,6 +753,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             ).use { cursor ->
                 if (!cursor.moveToFirst()) null else cursor.getDouble(0) to cursor.getDouble(1)
             } ?: return false
+            require(account.first.isFinite() && account.first > 0.0 && account.second.isFinite()) {
+                "Stored account values are invalid; snapshot was not recorded."
+            }
             val positions = db.rawQuery(
                 "SELECT symbol,quantity,average_entry FROM paper_positions", null
             ).use { cursor ->
@@ -766,10 +769,13 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             var grossExposure = 0.0
             positions.forEach { position ->
                 val mark = markPrices[position.first] ?: return false
-                if (!mark.isFinite() || mark <= 0.0) return false
+                if (!mark.isFinite() || mark <= 0.0 ||
+                    !position.second.isFinite() || !position.third.isFinite()
+                ) return false
                 unrealized += position.second * (mark - position.third)
                 grossExposure += abs(position.second * mark)
             }
+            if (!unrealized.isFinite() || !grossExposure.isFinite()) return false
             val now = System.currentTimeMillis()
             val lastTimestamp = db.rawQuery(
                 "SELECT timestamp FROM paper_snapshots ORDER BY id DESC LIMIT 1", null
@@ -779,6 +785,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 return false
             }
             val equity = account.second + unrealized
+            if (!equity.isFinite()) return false
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                 put("timestamp", now); put("equity", equity)
                 put("roi", equity / account.first - 1.0)
@@ -843,6 +850,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "SELECT cash FROM paper_account WHERE id=1", null
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getDouble(0) else null }
                 ?: return emptyList()
+            require(cashAtStart.isFinite()) { "Stored account cash is invalid; liquidation stopped." }
             var cash = cashAtStart
             val feeSettings = settings()
             val openPositions = db.rawQuery(
@@ -859,12 +867,22 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             openPositions.forEach { position ->
                 val mark = markPrices[position.symbol] ?: return@forEach
                 if (!mark.isFinite() || mark <= 0.0) return@forEach
+                require(
+                    position.quantity.isFinite() && position.quantity != 0.0 &&
+                        position.averageEntry.isFinite() && position.averageEntry > 0.0 &&
+                        position.leverage.isFinite() && position.leverage in 1.0..200.0 &&
+                        position.isolatedMargin.isFinite() && position.isolatedMargin >= 0.0 &&
+                        position.accumulatedFunding.isFinite()
+                ) { "Stored position values are invalid; liquidation stopped." }
                 val quantity = position.quantity
                 val notional = abs(quantity * mark)
                 val isolatedMargin = position.isolatedMargin.takeIf { it > 0.0 }
                     ?: abs(quantity * position.averageEntry) / position.leverage.coerceIn(1.0, 200.0)
                 val unrealized = quantity * (mark - position.averageEntry)
                 val isolatedEquity = isolatedMargin + position.accumulatedFunding + unrealized
+                require(
+                    notional.isFinite() && unrealized.isFinite() && isolatedEquity.isFinite()
+                ) { "Isolated-wallet calculation is invalid; liquidation stopped." }
                 val tier = PaperRiskRules.maintenanceTierForNotional(
                     notional, maintenanceTiers, maintenanceMarginRate
                 )
@@ -884,13 +902,21 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val realized = quantity * (executionPrice - position.averageEntry)
                 val closeFee = if (feeSettings.feesEnabled) executionNotional * feeSettings.closeFeeRate else 0.0
                 val liquidationFee = notional * liquidationFeeRate
+                require(
+                    executionNotional.isFinite() && realized.isFinite() &&
+                        closeFee.isFinite() && liquidationFee.isFinite()
+                ) { "Liquidation fill calculation is invalid; liquidation stopped." }
                 val settlement = PaperRiskRules.settleIsolatedLiquidation(
                     realized, closeFee, liquidationFee,
                     (isolatedMargin + position.accumulatedFunding).coerceAtLeast(0.0)
                 )
                 val netRealized = settlement.first
                 val chargedFees = settlement.second
+                require(netRealized.isFinite() && chargedFees.isFinite() && chargedFees >= 0.0) {
+                    "Liquidation settlement is invalid; liquidation stopped."
+                }
                 cash += netRealized
+                require(cash.isFinite()) { "Post-liquidation account cash is invalid." }
                 val decisionId = UUID.randomUUID().toString()
                 val now = System.currentTimeMillis()
                 val side = closeSide
@@ -939,6 +965,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
                 if (hasAllRemainingMarks) {
                     val snapshotEquity = cash + remainingUnrealized
+                    require(
+                        remainingUnrealized.isFinite() && remainingGross.isFinite() &&
+                            snapshotEquity.isFinite()
+                    ) { "Post-liquidation snapshot is invalid; liquidation stopped." }
                     db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                         put("timestamp", System.currentTimeMillis()); put("equity", snapshotEquity)
                         put("roi", if (initial > 0.0) snapshotEquity / initial - 1.0 else 0.0)
