@@ -222,7 +222,6 @@ abstract class MoxDatabase : RoomDatabase() {
                     open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
                     closeTime INTEGER NOT NULL, PRIMARY KEY(symbol, interval, openTime)
                 )""")
-                database.execSQL("CREATE INDEX IF NOT EXISTS index_mark_price_candles_symbol_interval_openTime ON mark_price_candles(symbol, interval, openTime)")
             }
         }
         @Volatile private var INSTANCE: MoxDatabase? = null
