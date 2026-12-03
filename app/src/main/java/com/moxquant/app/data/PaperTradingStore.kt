@@ -376,10 +376,6 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
 
     /**
-     * Advances only after a replay batch has been fully applied. Compare-and-set
-     * prevents two workers from advancing the same offline interval concurrently.
-     */
-    /**
      * Applies one bounded offline replay batch and advances its checkpoint in the
      * same SQLite transaction. If any candle handler fails, every ledger mutation
      * performed by the batch and the checkpoint update are rolled back together.
