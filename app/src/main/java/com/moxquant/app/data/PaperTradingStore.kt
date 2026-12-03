@@ -798,33 +798,64 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Reads every summary input in one SQLite read transaction. Without this snapshot,
+     * a concurrent worker commit could mix pre-trade cash with post-trade positions.
+     */
     fun summary(markPrices: Map<String, Double>): PaperSummary? {
-        val currentAccount = account() ?: return null
-        val currentPositions = positions()
-        val totals = readableDatabase.rawQuery(
-            "SELECT COALESCE(SUM(realized_pnl),0),COALESCE(SUM(fee),0) FROM paper_trades", null
-        ).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getDouble(0) to cursor.getDouble(1) else 0.0 to 0.0
-        }
-        val fundingPnl = readableDatabase.rawQuery(
-            "SELECT COALESCE(SUM(payment),0) FROM paper_funding_payments", null
-        ).use { cursor -> if (cursor.moveToFirst()) cursor.getDouble(0) else 0.0 }
-        val snapshotEquities = readableDatabase.rawQuery(
-            "SELECT equity FROM paper_snapshots ORDER BY id", null
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) add(cursor.getDouble(0))
+        val db = readableDatabase
+        db.beginTransaction()
+        try {
+            val currentAccount = db.rawQuery(
+                "SELECT initial_cash,cash,quote_currency,auto_enabled,auto_symbol FROM paper_account WHERE id=1",
+                null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else PaperAccount(
+                    cursor.getDouble(0), cursor.getDouble(1), cursor.getString(2),
+                    cursor.getInt(3) == 1, if (cursor.isNull(4)) null else cursor.getString(4)
+                )
+            } ?: return null
+            val currentPositions = db.rawQuery(
+                "SELECT symbol,quantity,average_entry,leverage,isolated_margin,accumulated_funding FROM paper_positions ORDER BY symbol",
+                null
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(PaperPosition(
+                        cursor.getString(0), cursor.getDouble(1), cursor.getDouble(2),
+                        cursor.getDouble(3), cursor.getDouble(4), cursor.getDouble(5)
+                    ))
+                }
             }
+            val totals = db.rawQuery(
+                "SELECT COALESCE(SUM(realized_pnl),0),COALESCE(SUM(fee),0) FROM paper_trades", null
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getDouble(0) to cursor.getDouble(1)
+                else 0.0 to 0.0
+            }
+            val fundingPnl = db.rawQuery(
+                "SELECT COALESCE(SUM(payment),0) FROM paper_funding_payments", null
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getDouble(0) else 0.0 }
+            val snapshotEquities = db.rawQuery(
+                "SELECT equity FROM paper_snapshots ORDER BY id", null
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(cursor.getDouble(0))
+                }
+            }
+            val result = PaperSummaryCalculator.calculate(
+                account = currentAccount,
+                positions = currentPositions,
+                markPrices = markPrices,
+                grossRealizedPnl = totals.first,
+                fees = totals.second,
+                fundingPnl = fundingPnl,
+                snapshotEquities = snapshotEquities
+            )
+            db.setTransactionSuccessful()
+            return result
+        } finally {
+            db.endTransaction()
         }
-        return PaperSummaryCalculator.calculate(
-            account = currentAccount,
-            positions = currentPositions,
-            markPrices = markPrices,
-            grossRealizedPnl = totals.first,
-            fees = totals.second,
-            fundingPnl = fundingPnl,
-            snapshotEquities = snapshotEquities
-        )
     }
 
 

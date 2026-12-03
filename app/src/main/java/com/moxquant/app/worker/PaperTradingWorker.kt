@@ -7,6 +7,7 @@ import com.moxquant.app.data.LocalMarketStore
 import com.moxquant.app.data.PaperTradingStore
 import com.moxquant.app.data.PAPER_MARK_PRICE_MAX_AGE_MILLIS
 import com.moxquant.app.model.MobileQuantModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -76,6 +77,8 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 requireAutoEnabled = true
             )
             Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: IllegalArgumentException) {
             Result.success()
         } catch (_: Exception) {
