@@ -164,26 +164,10 @@ private fun MoxApp() {
                         marketNow - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
                 }?.let { marketSymbol to it }
             }.toMap()
-            val marks = currentTickers.mapValues { it.value.markPrice }
-            if (marks.isNotEmpty()) {
-                val openSymbols = paperStore.positions().map { it.symbol }
-                // A dashboard refresh must not settle only part of a multi-position portfolio.
-                if (openSymbols.all { it in marks }) {
-                    val fundingRowsBySymbol = currentTickers.keys.associateWith {
-                        localStore.loadFunding(it)
-                    }
-                    val spreads = currentTickers.mapNotNull { (marketSymbol, ticker) ->
-                        ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
-                            ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
-                    }.toMap()
-                    paperStore.settleMarketCycle(
-                        markPrices = marks,
-                        fundingRowsBySymbol = fundingRowsBySymbol,
-                        spreadBpsBySymbol = spreads
-                    )
-                }
-            }
-            marks
+            // Dashboard refresh is intentionally read-only: funding, liquidation and
+            // equity snapshots are advanced only by an explicit market settlement cycle.
+            // Merely opening or refreshing this screen must never mutate the paper ledger.
+            currentTickers.mapValues { it.value.markPrice }
         }
         val snapshot = withContext(Dispatchers.IO) {
             Triple(paperStore.account(), paperStore.positions(), paperStore.trades(100))
