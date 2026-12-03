@@ -69,6 +69,33 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun synchronizedBatchRejectsFundingOutsideItsFrameAndDuplicateFundingTimes() {
+        val trade = candle(60_000L)
+        val mark = trade.copy(open = 101.0, high = 111.0, low = 91.0, close = 106.0)
+        val outside = SynchronizedReplayFrame(
+            60_000L, 119_999L,
+            mapOf("BTCUSDT" to trade), mapOf("BTCUSDT" to mark),
+            mapOf("BTCUSDT" to listOf(FundingObservation(120_000L, 0.001, 100.0)))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateSynchronizedBatch(
+                59_999L, 120_000L, 60_000L, listOf("BTCUSDT"), listOf(outside)
+            )
+        }
+        val duplicate = outside.copy(fundingEventsBySymbol = mapOf(
+            "BTCUSDT" to listOf(
+                FundingObservation(90_000L, 0.001, 100.0),
+                FundingObservation(90_000L, 0.001, 100.0)
+            )
+        ))
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateSynchronizedBatch(
+                59_999L, 120_000L, 60_000L, listOf("BTCUSDT"), listOf(duplicate)
+            )
+        }
+    }
+
+    @Test
     fun planReturnsChronologicalFullyClosedBarsAfterCheckpoint() {
         val bars = listOf(candle(60_000L), candle(120_000L), candle(180_000L))
         val result = OfflineReplayPlanner.plan(
