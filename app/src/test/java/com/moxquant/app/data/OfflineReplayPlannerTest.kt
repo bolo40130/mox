@@ -188,4 +188,48 @@ class OfflineReplayPlannerTest {
         }
     }
 
+    @Test
+    fun synchronizedBatchValidatesEverySymbolAndReturnsSharedWatermark() {
+        val firstTrade = candle(60_000L)
+        val secondTrade = candle(120_000L)
+        val firstMark = firstTrade.copy(open = 101.0, high = 111.0, low = 91.0, close = 106.0)
+        val secondMark = secondTrade.copy(open = 102.0, high = 112.0, low = 92.0, close = 107.0)
+        val frames = listOf(
+            SynchronizedReplayFrame(60_000L, 119_999L, mapOf("BTCUSDT" to firstTrade), mapOf("BTCUSDT" to firstMark)),
+            SynchronizedReplayFrame(120_000L, 179_999L, mapOf("BTCUSDT" to secondTrade), mapOf("BTCUSDT" to secondMark))
+        )
+        assertEquals(179_999L, OfflineReplayPlanner.validateSynchronizedBatch(
+            59_999L, 200_000L, 60_000L, listOf("BTCUSDT"), frames
+        ))
+    }
+
+    @Test
+    fun synchronizedBatchRejectsMissingSymbolCandleAndMisalignedFrame() {
+        val trade = candle(60_000L)
+        val mark = trade.copy(open = 101.0, high = 111.0, low = 91.0, close = 106.0)
+        val missing = SynchronizedReplayFrame(
+            60_000L, 119_999L, mapOf("BTCUSDT" to trade), mapOf("BTCUSDT" to mark)
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateSynchronizedBatch(
+                59_999L, 120_000L, 60_000L, listOf("BTCUSDT", "ETHUSDT"), listOf(missing)
+            )
+        }
+        val misaligned = missing.copy(openTime = 61_000L)
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateSynchronizedBatch(
+                59_999L, 120_000L, 60_000L, listOf("BTCUSDT"), listOf(misaligned)
+            )
+        }
+    }
+
+    @Test
+    fun synchronizedBatchRejectsEmptyOrOversizedBatch() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateSynchronizedBatch(
+                59_999L, 120_000L, 60_000L, listOf("BTCUSDT"), emptyList()
+            )
+        }
+    }
+
 }

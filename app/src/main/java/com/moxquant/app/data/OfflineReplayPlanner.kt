@@ -35,7 +35,7 @@ object OfflineReplayPlanner {
         require(checkpointTime > 0L)
         require(endTime > checkpointTime)
         require(intervalMillis > 0L)
-        val firstOpen = (checkpointTime / intervalMillis + 1L) * intervalMillis
+        val firstOpen = Math.multiplyExact(checkpointTime / intervalMillis + 1L, intervalMillis)
         val lastOpen = ((endTime - 1L) / intervalMillis) * intervalMillis
         if (firstOpen > lastOpen) {
             return OfflineReplayWindow(firstOpen, firstOpen - 1L, emptyList())
@@ -65,7 +65,7 @@ object OfflineReplayPlanner {
                     candle.low <= minOf(candle.open, candle.close, candle.high)
             ) { "Invalid historical mark-price candle at $openTime; replay is blocked." }
             ordered.add(candle)
-            openTime += intervalMillis
+            openTime = Math.addExact(openTime, intervalMillis)
         }
         return OfflineReplayWindow(
             fromOpenTime = firstOpen,
@@ -196,6 +196,63 @@ object OfflineReplayPlanner {
         candle.close > 0.0 && candle.volume >= 0.0 &&
         candle.high >= maxOf(candle.open, candle.close, candle.low) &&
         candle.low <= minOf(candle.open, candle.close, candle.high)
+
+    /**
+     * Validates a complete synchronized batch before any account mutation.
+     * Every frame must contain exactly the requested symbols in both price
+     * domains, with identical contiguous open/close timestamps.
+     */
+    fun validateSynchronizedBatch(
+        checkpointTime: Long,
+        endTime: Long,
+        intervalMillis: Long,
+        symbols: List<String>,
+        frames: List<SynchronizedReplayFrame>,
+        maxFrames: Int = 1_000
+    ): Long {
+        require(checkpointTime > 0L && endTime > checkpointTime && intervalMillis > 0L)
+        require(symbols.isNotEmpty() && symbols == symbols.distinct().sorted())
+        require(symbols.all { it.matches(Regex("[A-Z0-9]{3,20}")) })
+        require(maxFrames in 1..10_000)
+        require(frames.isNotEmpty() && frames.size <= maxFrames)
+        var expectedOpen = Math.multiplyExact(checkpointTime / intervalMillis + 1L, intervalMillis)
+        val tradeBySymbol = symbols.associateWith { ArrayList<Candle>(frames.size) }
+        val markBySymbol = symbols.associateWith { ArrayList<Candle>(frames.size) }
+        frames.forEach { frame ->
+            require(frame.openTime == expectedOpen &&
+                frame.closeTime == Math.addExact(expectedOpen, intervalMillis - 1L) &&
+                frame.closeTime < endTime
+            ) { "Synchronized replay frames are incomplete or out of order." }
+            require(frame.tradeCandles.keys == symbols.toSet() &&
+                frame.markCandles.keys == symbols.toSet()
+            ) { "Every frame must contain trade and mark candles for every symbol." }
+            symbols.forEach { symbol ->
+                val trade = frame.tradeCandles.getValue(symbol)
+                val mark = frame.markCandles.getValue(symbol)
+                require(isValidClosedCandle(trade, expectedOpen, intervalMillis)) {
+                    "Invalid trade-price candle for $symbol at $expectedOpen."
+                }
+                require(isValidClosedCandle(mark, expectedOpen, intervalMillis)) {
+                    "Invalid mark-price candle for $symbol at $expectedOpen."
+                }
+                tradeBySymbol.getValue(symbol).add(trade)
+                markBySymbol.getValue(symbol).add(mark)
+            }
+            expectedOpen = Math.addExact(expectedOpen, intervalMillis)
+        }
+        var lastClose = 0L
+        symbols.forEach { symbol ->
+            val tradeClose = validateBatch(
+                checkpointTime, endTime, intervalMillis, tradeBySymbol.getValue(symbol), maxFrames
+            )
+            val markClose = validateBatch(
+                checkpointTime, endTime, intervalMillis, markBySymbol.getValue(symbol), maxFrames
+            )
+            require(tradeClose == markClose)
+            lastClose = tradeClose
+        }
+        return lastClose
+    }
 
     /**
      * OHLC alone cannot reveal whether a bar touched its high or low first.
