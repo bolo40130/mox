@@ -432,6 +432,55 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Atomically processes time-aligned multi-symbol frames and advances the
+     * replay watermark only after every frame has settled successfully.
+     * The callback must process each frame synchronously on this transaction.
+     */
+    fun applySynchronizedReplayBatch(
+        expectedCheckpointTime: Long,
+        endTime: Long,
+        intervalMillis: Long,
+        symbols: List<String>,
+        frames: List<SynchronizedReplayFrame>,
+        processFrame: (SynchronizedReplayFrame) -> Unit
+    ): Long {
+        val throughTime = OfflineReplayPlanner.validateSynchronizedBatch(
+            expectedCheckpointTime, endTime, intervalMillis, symbols, frames
+        )
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val current = db.rawQuery(
+                "SELECT last_processed_market_time,status FROM offline_replay_checkpoint WHERE id=1",
+                null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getLong(0) to cursor.getString(1)
+            } ?: throw IllegalStateException("Offline replay checkpoint is missing.")
+            check(current.first == expectedCheckpointTime && current.second == "READY") {
+                "Offline replay checkpoint changed or is blocked; reload before replay."
+            }
+
+            frames.forEach(processFrame)
+
+            val updated = db.update(
+                "offline_replay_checkpoint",
+                ContentValues().apply {
+                    put("last_processed_market_time", throughTime)
+                    put("updated_at", System.currentTimeMillis())
+                    put("status", "READY")
+                },
+                "id=1 AND last_processed_market_time=? AND status='READY'",
+                arrayOf(expectedCheckpointTime.toString())
+            )
+            check(updated == 1) { "Synchronized replay checkpoint compare-and-set failed." }
+            db.setTransactionSuccessful()
+            return throughTime
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun advanceReplayCheckpoint(expectedTime: Long, newTime: Long): Boolean {
         require(expectedTime > 0L && newTime > expectedTime)
         val values = ContentValues().apply {
