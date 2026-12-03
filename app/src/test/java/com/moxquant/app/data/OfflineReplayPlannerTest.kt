@@ -95,7 +95,7 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
-    fun legacyCheckpointUsesLatestSnapshotInsteadOfCurrentLaunchTime() {
+    fun legacyCheckpointUsesLatestPersistedLedgerEventInsteadOfCurrentLaunchTime() {
         assertEquals(900_000L, OfflineReplayPlanner.legacyCheckpointTime(900_000L, 100_000L))
     }
 

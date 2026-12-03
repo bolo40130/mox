@@ -116,8 +116,8 @@ object OfflineReplayPlanner {
      * replay checkpoints existed. Prefer the latest persisted equity snapshot;
      * account creation time is only a fallback for an account with no snapshots.
      */
-    fun legacyCheckpointTime(latestSnapshotTime: Long?, accountCreatedAt: Long?): Long {
-        return latestSnapshotTime?.takeIf { it > 0L }
+    fun legacyCheckpointTime(latestLedgerEventTime: Long?, accountCreatedAt: Long?): Long {
+        return latestLedgerEventTime?.takeIf { it > 0L }
             ?: accountCreatedAt?.takeIf { it > 0L }
             ?: throw IllegalStateException("No persisted account timestamp is available for replay initialization.")
     }

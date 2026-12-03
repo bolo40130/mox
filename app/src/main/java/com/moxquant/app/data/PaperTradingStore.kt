@@ -339,15 +339,20 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             // For an upgraded legacy account, never default the watermark to "now":
             // that would silently discard every market bar since the last snapshot.
             val initialTime = marketTime ?: run {
-                val latestSnapshot = db.rawQuery(
-                    "SELECT MAX(timestamp) FROM paper_snapshots", null
+                val latestLedgerEvent = db.rawQuery(
+                    """SELECT MAX(event_time) FROM (
+                        SELECT timestamp AS event_time FROM paper_snapshots
+                        UNION ALL SELECT created_at AS event_time FROM paper_trades
+                        UNION ALL SELECT updated_at AS event_time FROM paper_positions
+                        UNION ALL SELECT funding_time AS event_time FROM paper_funding_payments
+                    )""".trimIndent(), null
                 ).use { cursor ->
                     if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
                 }
                 val accountCreatedAt = db.rawQuery(
                     "SELECT created_at FROM paper_account WHERE id=1", null
                 ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
-                OfflineReplayPlanner.legacyCheckpointTime(latestSnapshot, accountCreatedAt)
+                OfflineReplayPlanner.legacyCheckpointTime(latestLedgerEvent, accountCreatedAt)
             }
             require(initialTime > 0L) { "A valid legacy replay starting point is required." }
             val now = System.currentTimeMillis()
