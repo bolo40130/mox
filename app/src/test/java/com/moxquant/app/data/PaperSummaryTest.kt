@@ -67,6 +67,21 @@ class PaperSummaryTest {
     }
 
     @Test
+    fun invalidPersistedPositionValuesInvalidateSummary() {
+        val summary = PaperSummaryCalculator.calculate(
+            account = account,
+            positions = listOf(PaperPosition("BTCUSDT", Double.NaN, 50_000.0, 5.0)),
+            markPrices = mapOf("BTCUSDT" to 51_000.0),
+            grossRealizedPnl = 0.0,
+            fees = 0.0,
+            fundingPnl = 0.0,
+            snapshotEquities = emptyList()
+        )
+
+        assertNull(summary)
+    }
+
+    @Test
     fun feesAreSubtractedOnceFromGrossRealizedPnl() {
         val summary = PaperSummaryCalculator.calculate(
             account = account,

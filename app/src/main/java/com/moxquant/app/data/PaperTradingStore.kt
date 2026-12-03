@@ -515,6 +515,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             }
             val initialCash = account.first
             val cash = account.second
+            require(initialCash.isFinite() && initialCash > 0.0 && cash.isFinite()) {
+                "Stored virtual account values are invalid; trading stopped."
+            }
             val existing = db.rawQuery(
                 "SELECT quantity,average_entry,leverage FROM paper_positions WHERE symbol=?",
                 arrayOf(symbol)
@@ -534,6 +537,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 ?: if (current == 0.0) 0.0 else abs(current * existing.second) /
                     existing.third.coerceIn(1.0, 200.0)
             val existingFunding = existingLedger.second
+            require(
+                current.isFinite() && existing.second.isFinite() &&
+                    existing.third.isFinite() && existing.third in 1.0..200.0 &&
+                    existingMargin.isFinite() && existingMargin >= 0.0 &&
+                    existingFunding.isFinite()
+            ) { "Stored position values are invalid; trading stopped." }
             val portfolioMarks = markPrices + (symbol to price)
             val portfolioUnrealized = db.rawQuery(
                 "SELECT symbol,quantity,average_entry FROM paper_positions", null
@@ -548,12 +557,20 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
                 total
             }
+            require(portfolioUnrealized.isFinite()) {
+                "Portfolio unrealized PnL is invalid; trading stopped."
+            }
             val equity = cash + portfolioUnrealized
-            if (equity <= 0.0) throw IllegalStateException("Virtual equity is depleted; trading stopped.")
+            if (!equity.isFinite() || equity <= 0.0) {
+                throw IllegalStateException("Virtual equity is invalid or depleted; trading stopped.")
+            }
 
             val highWatermark = db.rawQuery(
                 "SELECT COALESCE(MAX(equity),?) FROM paper_snapshots", arrayOf(initialCash.toString())
             ).use { cursor -> if (cursor.moveToFirst()) max(initialCash, cursor.getDouble(0)) else initialCash }
+            require(highWatermark.isFinite() && highWatermark > 0.0) {
+                "Account equity history is invalid; trading stopped."
+            }
             val drawdownHalt = equity / highWatermark - 1.0 <= -0.15
             // Do not infer liquidation from a fixed 0.5% threshold. The exchange-style
             // bracket, isolated wallet balance and mark price are not yet wired into
@@ -579,7 +596,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 0 -> 0.0
                 else -> direction * equity * effectiveTargetFraction * effectiveLeverage / price
             }
+            require(target.isFinite()) { "Target position is not finite; trading stopped." }
             val delta = target - current
+            require(delta.isFinite()) { "Order quantity is not finite; trading stopped." }
             val forcedExit = direction == 0 && abs(current) > 1e-12
             val action = if (direction == null || (!forcedExit && abs(delta * price) < max(1.0, equity * 0.005))) {
                 "HOLD"
@@ -599,6 +618,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val quantity = abs(delta)
                 val executionPrice = PaperRiskRules.estimatedFillPrice(price, action, spreadBps)
                 val notional = quantity * executionPrice
+                require(
+                    quantity.isFinite() && quantity > 0.0 &&
+                        executionPrice.isFinite() && executionPrice > 0.0 &&
+                        notional.isFinite()
+                ) { "Calculated order values are invalid; trading stopped." }
                 val signedDelta = if (action == "BUY") quantity else -quantity
                 val adjustment = PaperRiskRules.adjustPosition(
                     currentQuantity = current,
@@ -624,10 +648,16 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
                 val nextFunding = adjustment.accumulatedFunding
                 val nextCash = cash + realized - fee
+                require(nextCash.isFinite() && fee.isFinite() && fee >= 0.0 && realized.isFinite()) {
+                    "Trade accounting values are invalid; trading stopped."
+                }
                 val currentSymbolUnrealized = current * (price - existing.second)
                 val nextUnrealized = portfolioUnrealized - currentSymbolUnrealized +
                     nextQuantity * (price - nextEntry)
                 val nextEquity = nextCash + nextUnrealized
+                require(nextUnrealized.isFinite() && nextEquity.isFinite()) {
+                    "Post-trade equity is invalid; trading stopped."
+                }
                 val otherRisk = db.rawQuery(
                     "SELECT symbol,quantity,average_entry,leverage FROM paper_positions WHERE symbol<>?",
                     arrayOf(symbol)
@@ -648,6 +678,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
                 val gross = abs(nextQuantity * price) + otherRisk.first
                 val requiredMargin = abs(nextQuantity * price) / nextLeverage + otherRisk.second
+                require(gross.isFinite() && requiredMargin.isFinite()) {
+                    "Portfolio risk calculation is invalid; trading stopped."
+                }
                 if (nextEquity <= 0 || gross > nextEquity * 200.0 + 1e-8 ||
                     requiredMargin > nextEquity + 1e-8
                 ) throw IllegalArgumentException("Order exceeds available virtual margin or the 200x portfolio exposure limit.")
@@ -687,6 +720,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
             }
             val finalEquity = afterCash + finalUnrealized
+            require(
+                afterCash.isFinite() && finalUnrealized.isFinite() &&
+                    finalEquity.isFinite() && exposure.isFinite()
+            ) { "Final account snapshot is invalid; trading stopped." }
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                 put("timestamp", System.currentTimeMillis()); put("equity", finalEquity)
                 put("roi", finalEquity / initialCash - 1.0); put("gross_exposure", exposure)
