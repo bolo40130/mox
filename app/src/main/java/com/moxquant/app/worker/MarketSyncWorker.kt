@@ -13,6 +13,9 @@ class MarketSyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
             val repository = MarketRepository(MarketApi(), LocalMarketStore(applicationContext))
             for (symbol in listOf("BTCUSDT", "ETHUSDT")) {
                 repository.refresh(symbol, "1h")
+                // Funding is part of the virtual wallet ledger, so keep it current
+                // independently of the user's one-time historical-data action.
+                runCatching { repository.syncRecentFunding(symbol) }
             }
             Result.success()
         } catch (_: Exception) {

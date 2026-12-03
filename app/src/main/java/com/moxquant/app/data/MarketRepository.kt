@@ -22,6 +22,18 @@ class MarketRepository(
         return funding.size to openInterest.size
     }
 
+    /** Backfills once, then refreshes only funding events newer than the local cache. */
+    suspend fun syncRecentFunding(symbol: String, initialLookbackDays: Int = 365): Int {
+        require(initialLookbackDays in 1..365)
+        val latestStored = local.latestFundingTime(symbol)
+        val startTime = latestStored ?: (
+            System.currentTimeMillis() - initialLookbackDays.toLong() * 86_400_000L
+        )
+        val funding = api.fetchFundingHistorySince(symbol, startTime)
+        local.saveFunding(symbol, funding)
+        return funding.size
+    }
+
     suspend fun refresh(symbol: String, interval: String): Pair<MarketTicker, List<Candle>> {
         val ticker = api.fetchTicker(symbol)
         val candles = validateCandles(api.fetchCandles(symbol, interval), interval)

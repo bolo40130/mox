@@ -262,6 +262,9 @@ class LocalMarketStore(context: Context) {
         FundingObservation(it.fundingTime, it.fundingRate, it.markPrice)
     }
 
+    suspend fun latestFundingTime(symbol: String): Long? =
+        dao.funding(symbol).maxOfOrNull { it.fundingTime }
+
     suspend fun saveOpenInterest(symbol: String, period: String, rows: List<OpenInterestObservation>) {
         dao.putOpenInterest(rows.map {
             OpenInterestEntity(symbol, period, it.timestamp, it.openInterest, it.openInterestValue)

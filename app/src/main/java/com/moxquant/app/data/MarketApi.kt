@@ -102,10 +102,21 @@ class MarketApi {
         )
     }
 
-    suspend fun fetchFundingHistory(symbol: String, days: Int): List<FundingObservation> = withContext(Dispatchers.IO) {
+    suspend fun fetchFundingHistory(symbol: String, days: Int): List<FundingObservation> {
         require(days in 1..365)
+        val startTime = System.currentTimeMillis() - days.toLong() * 86_400_000L
+        return fetchFundingHistorySince(symbol, startTime)
+    }
+
+    /** Fetches funding observations incrementally from an exchange timestamp. */
+    suspend fun fetchFundingHistorySince(
+        symbol: String,
+        startTimeMillis: Long
+    ): List<FundingObservation> = withContext(Dispatchers.IO) {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(startTimeMillis > 0L)
         val endTime = System.currentTimeMillis()
-        var cursor = endTime - days.toLong() * 86_400_000L
+        var cursor = startTimeMillis
         val result = ArrayList<FundingObservation>()
         var pages = 0
         while (cursor < endTime) {
