@@ -274,6 +274,8 @@ class MarketApi {
                     closeTime = row.getLong(6)
                 )
                 require(candle.openTime >= 0L && candle.closeTime >= candle.openTime &&
+                    candle.openTime % intervalMillis == 0L &&
+                    candle.closeTime - candle.openTime == intervalMillis - 1L &&
                     candle.open.isFinite() && candle.high.isFinite() &&
                     candle.low.isFinite() && candle.close.isFinite() &&
                     candle.volume.isFinite() && candle.open > 0.0 &&

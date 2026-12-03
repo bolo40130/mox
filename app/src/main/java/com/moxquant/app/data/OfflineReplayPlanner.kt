@@ -36,7 +36,9 @@ object OfflineReplayPlanner {
         require(endTime > checkpointTime)
         require(intervalMillis > 0L)
         val firstOpen = Math.multiplyExact(checkpointTime / intervalMillis + 1L, intervalMillis)
-        val lastOpen = ((endTime - 1L) / intervalMillis) * intervalMillis
+        val closedBarCount = endTime / intervalMillis
+        val lastOpen = if (closedBarCount <= 0L) 0L else
+            Math.multiplyExact(closedBarCount - 1L, intervalMillis)
         if (firstOpen > lastOpen) {
             return OfflineReplayWindow(firstOpen, firstOpen - 1L, emptyList())
         }

@@ -232,4 +232,27 @@ class OfflineReplayPlannerTest {
         }
     }
 
+    @Test
+    fun planIgnoresCurrentIncompleteBarWhenEndTimeIsInsideIt() {
+        val result = OfflineReplayPlanner.plan(
+            checkpointTime = 59_999L,
+            endTime = 179_000L,
+            intervalMillis = 60_000L,
+            markCandles = listOf(candle(60_000L), candle(120_000L))
+        )
+        assertEquals(listOf(60_000L), result.candles.map { it.openTime })
+        assertEquals(119_999L, result.throughCloseTime)
+    }
+
+    @Test
+    fun planReturnsLastBarWhenEndTimeIsExactlyItsCloseBoundary() {
+        val result = OfflineReplayPlanner.plan(
+            checkpointTime = 59_999L,
+            endTime = 120_000L,
+            intervalMillis = 60_000L,
+            markCandles = listOf(candle(60_000L))
+        )
+        assertEquals(listOf(60_000L), result.candles.map { it.openTime })
+    }
+
 }
