@@ -43,15 +43,18 @@ object OfflineReplayPlanner {
 
         val byOpen = markCandles
             .filter { it.openTime in firstOpen..lastOpen && it.closeTime < endTime }
-            .associateBy { it.openTime }
+            .groupBy { it.openTime }
         val expectedCount = ((lastOpen - firstOpen) / intervalMillis + 1L)
         require(expectedCount <= 250_000L) { "Replay window is too large; split it into smaller batches." }
 
         val ordered = ArrayList<Candle>(expectedCount.toInt())
         var openTime = firstOpen
         while (openTime <= lastOpen) {
-            val candle = byOpen[openTime]
-                ?: throw IllegalStateException("Historical mark-price gap at $openTime; replay is blocked.")
+            val matches = byOpen[openTime]
+            require(matches?.size == 1) {
+                "Historical mark-price gap or duplicate at $openTime; replay is blocked."
+            }
+            val candle = matches.single()
             require(
                 candle.closeTime == openTime + intervalMillis - 1L &&
                     candle.open.isFinite() && candle.high.isFinite() &&

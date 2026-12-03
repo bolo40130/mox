@@ -175,4 +175,17 @@ class OfflineReplayPlannerTest {
         }
     }
 
+
+    @Test
+    fun planRejectsDuplicateMarkPriceBars() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.plan(
+                checkpointTime = 59_999L,
+                endTime = 120_000L,
+                intervalMillis = 60_000L,
+                markCandles = listOf(candle(60_000L), candle(60_000L))
+            )
+        }
+    }
+
 }
