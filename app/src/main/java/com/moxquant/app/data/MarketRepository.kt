@@ -84,6 +84,20 @@ class MarketRepository(
         return funding.size to openInterest.size
     }
 
+    /** Downloads and persists all funding events inside an offline replay window. */
+    suspend fun syncReplayFundingHistory(
+        symbol: String,
+        checkpointTime: Long,
+        endTimeMillis: Long
+    ): List<FundingObservation> {
+        val rows = api.fetchFundingHistoryBetween(symbol, checkpointTime, endTimeMillis)
+        local.saveFunding(symbol, rows)
+        return rows
+    }
+
+    /** Cached historical funding events used by the replay settlement layer. */
+    suspend fun loadFundingHistory(symbol: String): List<FundingObservation> =
+        local.loadFunding(symbol)
     /** Backfills once, then refreshes only funding events newer than the local cache. */
     suspend fun syncRecentFunding(symbol: String, initialLookbackDays: Int = 365): Int {
         require(initialLookbackDays in 1..365)

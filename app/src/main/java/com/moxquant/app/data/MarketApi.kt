@@ -144,6 +144,43 @@ class MarketApi {
         result.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
     }
 
+    /** Exact funding-event history for the requested replay interval. */
+    suspend fun fetchFundingHistoryBetween(
+        symbol: String,
+        startTimeMillis: Long,
+        endTimeMillis: Long
+    ): List<FundingObservation> = withContext(Dispatchers.IO) {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(startTimeMillis > 0L && endTimeMillis > startTimeMillis)
+        val result = ArrayList<FundingObservation>()
+        var cursor = startTimeMillis
+        var pages = 0
+        while (cursor < endTimeMillis) {
+            val url = "/fapi/v1/fundingRate?symbol=" + symbol +
+                "&startTime=" + cursor + "&endTime=" + endTimeMillis + "&limit=1000"
+            val array = JSONArray(get(url))
+            if (array.length() == 0) break
+            for (i in 0 until array.length()) {
+                val row = array.getJSONObject(i)
+                val time = row.optLong("fundingTime")
+                val rate = row.optString("fundingRate").toDoubleOrNull()
+                    ?: throw IllegalStateException("Invalid historical funding rate")
+                val mark = row.optString("markPrice").toDoubleOrNull() ?: 0.0
+                require(time > 0L && time >= startTimeMillis && time < endTimeMillis &&
+                    rate.isFinite() && mark.isFinite() && mark >= 0.0
+                ) { "Binance returned an invalid historical funding observation." }
+                result.add(FundingObservation(time, rate, mark))
+            }
+            val next = array.getJSONObject(array.length() - 1).optLong("fundingTime") + 1L
+            if (next <= cursor) throw IllegalStateException("Funding history pagination did not advance")
+            cursor = next
+            pages++
+            if (array.length() < 1000) break
+            kotlinx.coroutines.delay(120)
+            if (pages > 400) throw IllegalStateException("Funding history pagination safety limit reached")
+        }
+        result.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
+    }
     suspend fun fetchOpenInterestHistory(
         symbol: String, period: String = "5m", days: Int = 30
     ): List<OpenInterestObservation> = withContext(Dispatchers.IO) {
