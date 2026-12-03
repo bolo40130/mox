@@ -173,7 +173,7 @@ data class ForecastEntity(
     val evaluatedAt: Long?
 )
 
-@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class], version = 4, exportSchema = false)
+@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class, MarkPriceCandleEntity::class], version = 5, exportSchema = false)
 abstract class MoxDatabase : RoomDatabase() {
     abstract fun marketDao(): MarketDao
 
