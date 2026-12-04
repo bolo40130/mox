@@ -7,6 +7,22 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PaperRiskRulesTest {
+    @Test fun liveSettlementRejectsFundingSymbolsWithoutMarkPriceCoverage() {
+        assertThrows(IllegalStateException::class.java) {
+            PaperRiskRules.requireFundingSymbolsCovered(
+                fundingSymbols = setOf("BTCUSDT", "ETHUSDT"),
+                markPriceSymbols = setOf("BTCUSDT")
+            )
+        }
+    }
+
+    @Test fun liveSettlementAcceptsFundingSymbolsWithMarkPriceCoverage() {
+        PaperRiskRules.requireFundingSymbolsCovered(
+            fundingSymbols = setOf("BTCUSDT"),
+            markPriceSymbols = setOf("BTCUSDT", "ETHUSDT")
+        )
+    }
+
     @Test fun riskSettlementRejectsMissingMarkForAnyOpenPosition() {
         val positions = listOf(
             PaperPosition("BTCUSDT", 1.0, 50_000.0, 10.0),

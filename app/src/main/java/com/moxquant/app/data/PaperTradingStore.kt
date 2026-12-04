@@ -981,6 +981,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     ): List<String> {
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(markPrices.isNotEmpty()) { "Fresh mark prices are required for risk settlement." }
+        PaperRiskRules.requireFundingSymbolsCovered(
+            fundingSymbols = fundingRowsBySymbol.keys,
+            markPriceSymbols = markPrices.keys
+        )
         markPrices.forEach { (symbol, mark) ->
             require(symbol.isNotBlank() && mark.isFinite() && mark > 0.0)
         }

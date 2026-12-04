@@ -80,6 +80,17 @@ data class PaperPositionAdjustment(
 }
 
 object PaperRiskRules {
+    /** Refuse funding events whose symbol has no synchronized mark-price stream. */
+    fun requireFundingSymbolsCovered(
+        fundingSymbols: Set<String>,
+        markPriceSymbols: Set<String>
+    ) {
+        val missing = fundingSymbols.filterNot { it in markPriceSymbols }
+        check(missing.isEmpty()) {
+            "Funding history has no synchronized mark-price stream for: ${missing.joinToString()}."
+        }
+    }
+
     /** Refuse risk settlement if even one open position lacks a valid mark price. */
     fun requirePositionMarkPrices(
         positions: List<PaperPosition>,
