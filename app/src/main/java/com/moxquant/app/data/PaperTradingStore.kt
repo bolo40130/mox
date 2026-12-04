@@ -495,7 +495,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         frame: SynchronizedReplayFrame,
         spreadBpsBySymbol: Map<String, Double> = emptyMap(),
         maintenanceMarginRate: Double = 0.005,
-        liquidationFeeRate: Double = 0.005
+        liquidationFeeRate: Double = 0.005,
+        recordSnapshot: Boolean = true
     ): List<String> {
         require(frame.openTime > 0L && frame.closeTime >= frame.openTime)
         require(frame.tradeCandles.isNotEmpty() &&
@@ -564,7 +565,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 )
             }
 
-            if (liquidated.isEmpty()) {
+            if (liquidated.isEmpty() && recordSnapshot) {
                 recordMarkToMarketSnapshot(
                     markPrices = frame.markCandles.mapValues { it.value.close },
                     minimumIntervalMillis = 0L,

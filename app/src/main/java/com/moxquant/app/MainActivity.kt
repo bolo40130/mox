@@ -114,7 +114,7 @@ private fun MoxApp() {
     var isBacktesting by remember { mutableStateOf(false) }
     var backtestMessage by remember { mutableStateOf<String?>(null) }
     val paperStore = remember { PaperTradingStore(context.applicationContext) }
-    val replayCoordinator = remember { OfflineReplayCoordinator(repository, paperStore) }
+    val replayCoordinator = remember { OfflineReplayCoordinator(repository, paperStore, localStore) }
     var paperAccount by remember { mutableStateOf<PaperAccount?>(null) }
     var paperSettings by remember { mutableStateOf(PaperTradingSettings()) }
     var paperSummary by remember { mutableStateOf<PaperSummary?>(null) }
@@ -191,7 +191,13 @@ private fun MoxApp() {
     suspend fun runOfflineReplayCatchUp() {
         val hasAccount = withContext(Dispatchers.IO) { paperStore.account() != null }
         if (!hasAccount) return
-        val result = withContext(Dispatchers.IO) { replayCoordinator.catchUp() }
+        val account = withContext(Dispatchers.IO) { paperStore.account() } ?: return
+        val replayModelFile = account.autoSymbol?.let { autoSymbol ->
+            File(context.filesDir, "models/" + autoSymbol + "_1h_4.json")
+        }
+        val result = withContext(Dispatchers.IO) {
+            replayCoordinator.catchUp(modelFile = replayModelFile, horizon = 4)
+        }
         when {
             result.skippedReason != null -> {
                 paperMessage = "离线结算暂未执行：" + result.skippedReason

@@ -1,5 +1,8 @@
 package com.moxquant.app.data
 
+import com.moxquant.app.model.MobileQuantModel
+import java.io.File
+
 /**
  * Runs bounded, deterministic offline settlement when the app returns online.
  * Network retrieval happens before each database batch; only fully validated
@@ -14,13 +17,17 @@ data class OfflineReplayResult(
 
 class OfflineReplayCoordinator(
     private val repository: MarketRepository,
-    private val store: PaperTradingStore
+    private val store: PaperTradingStore,
+    private val localStore: LocalMarketStore
 ) {
     suspend fun catchUp(
         nowMillis: Long = System.currentTimeMillis(),
-        interval: String = "1h"
+        interval: String = "1h",
+        modelFile: File? = null,
+        horizon: Int = 4
     ): OfflineReplayResult {
         require(nowMillis > 0L)
+        require(horizon in 1..288)
         val intervalMillis = when (interval) {
             "1h" -> 3_600_000L
             else -> throw IllegalArgumentException("Offline paper replay currently requires the 1h interval.")
@@ -40,28 +47,50 @@ class OfflineReplayCoordinator(
             return OfflineReplayResult(0, checkpoint.lastProcessedMarketTime, emptyList())
         }
 
-        // AI decisions must be replayed at their historical candle times too.
-        // Until the historical inference path is connected, do not advance the
-        // watermark and silently omit trades from an enabled autonomous strategy.
+        val openSymbols = store.positions().map { it.symbol }.distinct().toSet()
+        val autoSymbol = if (account.autoEnabled) account.autoSymbol else null
         if (account.autoEnabled) {
-            return OfflineReplayResult(
-                0, checkpoint.lastProcessedMarketTime, emptyList(),
-                "Autonomous AI history replay is not connected yet; checkpoint was left unchanged."
-            )
+            if (autoSymbol !in setOf("BTCUSDT", "ETHUSDT")) {
+                return OfflineReplayResult(
+                    0, checkpoint.lastProcessedMarketTime, emptyList(),
+                    "Automatic replay requires a configured BTCUSDT or ETHUSDT symbol."
+                )
+            }
+            if (modelFile == null || !modelFile.isFile) {
+                return OfflineReplayResult(
+                    0, checkpoint.lastProcessedMarketTime, emptyList(),
+                    "The on-device AI model for the automatic-trading symbol is unavailable; checkpoint was left unchanged."
+                )
+            }
         }
 
-        val openSymbols = store.positions().map { it.symbol }.distinct().sorted()
-        if (openSymbols.isEmpty()) {
+        val symbols = linkedSetOf<String>().apply {
+            addAll(openSymbols)
+            autoSymbol?.let {
+                add(it)
+                add(if (it == "BTCUSDT") "ETHUSDT" else "BTCUSDT")
+            }
+        }.sorted()
+        if (symbols.isEmpty()) {
             check(store.advanceReplayCheckpoint(checkpoint.lastProcessedMarketTime, nowMillis)) {
                 "Offline replay checkpoint changed while idle catch-up was being committed."
             }
             return OfflineReplayResult(0, nowMillis, emptyList())
         }
 
+        // Rebuild enough pre-window context for the exact same local model used by
+        // the foreground worker. This is downloaded before ledger transactions.
+        if (autoSymbol != null) {
+            val pairedSymbol = if (autoSymbol == "BTCUSDT") "ETHUSDT" else "BTCUSDT"
+            repository.syncHistory(autoSymbol, interval, 60)
+            repository.syncHistory(pairedSymbol, interval, 60)
+            repository.syncRecentFunding(autoSymbol, 365)
+        }
+
         val tradeBySymbol = linkedMapOf<String, List<Candle>>()
         val markBySymbol = linkedMapOf<String, List<Candle>>()
         val fundingBySymbol = linkedMapOf<String, List<FundingObservation>>()
-        for (symbol in openSymbols) {
+        for (symbol in symbols) {
             val (trade, mark) = repository.syncReplayHistory(
                 symbol, interval, checkpoint.lastProcessedMarketTime, nowMillis
             )
@@ -86,6 +115,24 @@ class OfflineReplayCoordinator(
             window, checkpoint.lastProcessedMarketTime, fundingBySymbol
         )
 
+        val primaryHistory = if (autoSymbol != null) {
+            localStore.loadAllCandles(autoSymbol, interval)
+        } else emptyList()
+        val pairedSymbol = autoSymbol?.let { if (it == "BTCUSDT") "ETHUSDT" else "BTCUSDT" }
+        val pairedHistory = if (pairedSymbol != null) {
+            localStore.loadAllCandles(pairedSymbol, interval)
+        } else emptyList()
+        val fundingContext = if (autoSymbol != null) repository.loadFundingHistory(autoSymbol) else emptyList()
+        val openInterestContext = if (autoSymbol != null) {
+            localStore.loadOpenInterest(autoSymbol, "5m")
+        } else emptyList()
+        val newsContext = if (autoSymbol != null) localStore.loadNews() else emptyList()
+        if (autoSymbol != null) {
+            require(primaryHistory.size >= 60 && pairedHistory.size >= 700) {
+                "Insufficient pre-window BTC/ETH candle history for historical AI inference; checkpoint was left unchanged."
+            }
+        }
+
         var expectedCheckpoint = checkpoint.lastProcessedMarketTime
         val liquidated = linkedSetOf<String>()
         var processed = 0
@@ -94,10 +141,51 @@ class OfflineReplayCoordinator(
                 expectedCheckpointTime = expectedCheckpoint,
                 endTime = nowMillis,
                 intervalMillis = intervalMillis,
-                symbols = openSymbols,
+                symbols = symbols,
                 frames = batch
             ) { frame ->
-                liquidated += store.settleReplayFrame(frame)
+                val frameLiquidations = store.settleReplayFrame(
+                    frame,
+                    recordSnapshot = autoSymbol == null
+                )
+                liquidated += frameLiquidations
+
+                if (autoSymbol != null && autoSymbol !in frameLiquidations) {
+                    val primaryPrefix = (primaryHistory + frame.tradeCandles.getValue(autoSymbol))
+                        .asSequence()
+                        .filter { it.openTime <= frame.openTime }
+                        .distinctBy { it.openTime }
+                        .sortedBy { it.openTime }
+                        .toList()
+                    val pairedPrefix = pairedHistory.filter { it.openTime <= frame.openTime }
+                    val fundingPrefix = fundingContext.filter { it.fundingTime <= frame.openTime }
+                    val openInterestPrefix = openInterestContext.filter { it.timestamp <= frame.openTime }
+                    val newsPrefix = newsContext.filter { it.publishedAt <= frame.openTime }
+                    val asset = if (autoSymbol == "BTCUSDT") "BTC" else "ETH"
+                    val forecast = MobileQuantModel.predict(
+                        primaryPrefix, horizon, modelFile!!, asset,
+                        fundingPrefix, openInterestPrefix, newsPrefix, pairedPrefix
+                    ) ?: throw IllegalStateException(
+                        "Historical AI inference failed at ${frame.openTime}; this batch was rolled back and the checkpoint was not advanced."
+                    )
+                    val markPrices = frame.markCandles.mapValues { it.value.close }
+                    val execution = store.executeForecast(
+                        symbol = autoSymbol,
+                        signal = forecast.signal,
+                        probabilityUp = forecast.probabilityUp,
+                        price = frame.tradeCandles.getValue(autoSymbol).close,
+                        sourceOpenTime = forecast.sourceOpenTime,
+                        confidenceThreshold = 0.62,
+                        markPrices = markPrices,
+                        requireAutoEnabled = true,
+                        marketTimeMillis = frame.closeTime
+                    )
+                    if (execution.message.startsWith("Automatic trading was disabled")) {
+                        throw IllegalStateException(
+                            "Automatic-trading settings changed during historical replay; batch rolled back."
+                        )
+                    }
+                }
             }
             expectedCheckpoint = through
             processed += batch.size
