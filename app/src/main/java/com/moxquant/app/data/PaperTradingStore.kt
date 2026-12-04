@@ -787,11 +787,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         val values = ContentValues().apply {
             put("last_processed_market_time", newTime)
             put("updated_at", System.currentTimeMillis())
-            put("status", "READY")
         }
+        // A generic watermark advance must never clear a BLOCKED state. Recovery
+        // requires an explicit repair path, not an idle/no-op catch-up call.
         return writableDatabase.update(
             "offline_replay_checkpoint", values,
-            "id=1 AND last_processed_market_time=?",
+            "id=1 AND last_processed_market_time=? AND status='READY'",
             arrayOf(expectedTime.toString())
         ) == 1
     }

@@ -7,6 +7,13 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PaperRiskRulesTest {
+    @Test fun checkpointAdvanceCannotClearBlockedState() {
+        assertEquals(false, PaperRiskRules.canAdvanceReplayCheckpoint("BLOCKED", 100L, 100L, 200L))
+        assertEquals(true, PaperRiskRules.canAdvanceReplayCheckpoint("READY", 100L, 100L, 200L))
+        assertEquals(false, PaperRiskRules.canAdvanceReplayCheckpoint("READY", 101L, 100L, 200L))
+        assertEquals(false, PaperRiskRules.canAdvanceReplayCheckpoint("READY", 100L, 100L, 100L))
+    }
+
     @Test fun snapshotTimestampMustBeStrictlyNewerThanLastSnapshot() {
         assertEquals(false, PaperRiskRules.shouldRecordSnapshot(1000L, 1000L, 0L))
         assertEquals(false, PaperRiskRules.shouldRecordSnapshot(1000L, 999L, 0L))

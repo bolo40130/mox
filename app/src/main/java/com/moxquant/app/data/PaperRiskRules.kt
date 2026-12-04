@@ -80,6 +80,15 @@ data class PaperPositionAdjustment(
 }
 
 object PaperRiskRules {
+    /** A checkpoint may advance only from its exact READY watermark. */
+    fun canAdvanceReplayCheckpoint(
+        status: String,
+        currentTime: Long,
+        expectedTime: Long,
+        newTime: Long
+    ): Boolean = status == "READY" && currentTime == expectedTime &&
+        expectedTime > 0L && newTime > expectedTime
+
     /** Snapshots must be strictly chronological and unique per market timestamp. */
     fun shouldRecordSnapshot(
         lastTimestamp: Long,
