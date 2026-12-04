@@ -358,6 +358,21 @@ object OfflineReplayPlanner {
         }
     }
 
+    /** Stop price is optional; a null percentage means stop-loss is disabled. */
+    fun stopLossPrice(position: PaperPosition, stopLossPercent: Double?): Double? {
+        if (stopLossPercent == null) return null
+        require(stopLossPercent.isFinite() && stopLossPercent in 0.1..99.0)
+        require(position.quantity.isFinite() && position.quantity != 0.0)
+        require(position.averageEntry.isFinite() && position.averageEntry > 0.0)
+        val price = if (position.quantity > 0.0) {
+            position.averageEntry * (1.0 - stopLossPercent / 100.0)
+        } else {
+            position.averageEntry * (1.0 + stopLossPercent / 100.0)
+        }
+        require(price.isFinite() && price > 0.0)
+        return price
+    }
+
     /**
      * Returns the conservative liquidation trigger touched by a closed mark bar.
      * The current v1.0 simulator uses the default 0.5% maintenance rate here;

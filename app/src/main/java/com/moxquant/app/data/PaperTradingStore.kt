@@ -504,6 +504,114 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
      * this method only settles existing positions, funding, liquidations and
      * the frame equity snapshot.
      */
+    /**
+     * Closes positions whose configured stop has crossed. When forcedStopPrices
+     * is supplied, it contains the conservative historical stop fill references
+     * selected from a closed OHLC bar; otherwise current mark prices are checked.
+     */
+    fun closeStopLossPositions(
+        markPrices: Map<String, Double>,
+        spreadBpsBySymbol: Map<String, Double> = emptyMap(),
+        marketTimeMillis: Long = System.currentTimeMillis(),
+        forcedStopPrices: Map<String, Double>? = null
+    ): List<String> {
+        require(marketTimeMillis > 0L)
+        markPrices.forEach { (symbol, mark) ->
+            require(symbol.isNotBlank() && mark.isFinite() && mark > 0.0)
+        }
+        forcedStopPrices?.forEach { (symbol, price) ->
+            require(symbol in markPrices && price.isFinite() && price > 0.0)
+        }
+        spreadBpsBySymbol.forEach { (symbol, spread) ->
+            require(symbol in markPrices && spread.isFinite() && spread in 0.0..19_999.0)
+        }
+        val stopLossPercent = settings().stopLossPercent ?: return emptyList()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val account = db.rawQuery(
+                "SELECT initial_cash,cash FROM paper_account WHERE id=1", null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getDouble(0) to cursor.getDouble(1)
+            } ?: return emptyList()
+            require(account.first.isFinite() && account.first > 0.0 && account.second.isFinite())
+            var cash = account.second
+            val feeSettings = settings()
+            val openPositions = positions()
+            val missing = openPositions.map { it.symbol }.filterNot { it in markPrices }
+            check(missing.isEmpty()) {
+                "Historical mark price unavailable for stop-loss settlement: ${missing.joinToString()}."
+            }
+            val stopped = mutableListOf<String>()
+            openPositions.forEach { position ->
+                val mark = markPrices.getValue(position.symbol)
+                val stopPrice = OfflineReplayPlanner.stopLossPrice(position, stopLossPercent)!!
+                val forcedFillReference = forcedStopPrices?.get(position.symbol)
+                val crossed = forcedFillReference != null ||
+                    if (position.quantity > 0.0) mark <= stopPrice else mark >= stopPrice
+                if (!crossed) return@forEach
+                val fillReference = forcedFillReference ?: mark
+                val side = if (position.quantity > 0.0) "SELL" else "BUY"
+                val spread = spreadBpsBySymbol[position.symbol] ?: 0.0
+                val executionPrice = PaperRiskRules.estimatedFillPrice(fillReference, side, spread)
+                val quantity = abs(position.quantity)
+                val notional = quantity * executionPrice
+                val realized = position.quantity * (executionPrice - position.averageEntry)
+                val closeFee = if (feeSettings.feesEnabled) notional * feeSettings.closeFeeRate else 0.0
+                require(
+                    executionPrice.isFinite() && executionPrice > 0.0 &&
+                        notional.isFinite() && realized.isFinite() &&
+                        closeFee.isFinite() && closeFee >= 0.0
+                ) { "Stop-loss fill calculation is invalid; settlement stopped." }
+                cash += realized - closeFee
+                require(cash.isFinite()) { "Post-stop-loss account cash is invalid." }
+                val decisionId = UUID.randomUUID().toString()
+                db.insertOrThrow("paper_decisions", null, ContentValues().apply {
+                    put("id", decisionId); put("symbol", position.symbol)
+                    put("signal", "STOP_LOSS"); put("probability_up", 0.5)
+                    put("action", "STOP_LOSS")
+                    put(
+                        "rationale",
+                        "Configured stop-loss: threshold=$stopPrice; fillReference=$fillReference; execution=$executionPrice; spreadBps=$spread; realized=$realized; closeFee=$closeFee"
+                    )
+                    put("source_open_time", marketTimeMillis); put("created_at", marketTimeMillis)
+                })
+                db.insertOrThrow("paper_trades", null, ContentValues().apply {
+                    put("symbol", position.symbol); put("side", "STOP_LOSS_$side")
+                    put("quantity", quantity); put("price", executionPrice)
+                    put("notional", notional); put("fee", closeFee)
+                    put("realized_pnl", realized); put("signal", "STOP_LOSS")
+                    put("decision_id", decisionId); put("created_at", marketTimeMillis)
+                })
+                db.delete("paper_positions", "symbol=?", arrayOf(position.symbol))
+                stopped += position.symbol
+            }
+            if (stopped.isNotEmpty()) {
+                db.execSQL("UPDATE paper_account SET cash=? WHERE id=1", arrayOf(cash))
+                val remaining = positions()
+                var unrealized = 0.0
+                var exposure = 0.0
+                remaining.forEach { position ->
+                    val mark = markPrices[position.symbol]
+                        ?: throw IllegalStateException("Fresh mark price unavailable for remaining position ${position.symbol}.")
+                    unrealized += position.quantity * (mark - position.averageEntry)
+                    exposure += abs(position.quantity * mark)
+                }
+                val equity = cash + unrealized
+                require(unrealized.isFinite() && exposure.isFinite() && equity.isFinite())
+                db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
+                    put("timestamp", marketTimeMillis); put("equity", equity)
+                    put("roi", equity / account.first - 1.0)
+                    put("gross_exposure", exposure)
+                })
+            }
+            db.setTransactionSuccessful()
+            return stopped
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun settleReplayFrame(
         frame: SynchronizedReplayFrame,
         spreadBpsBySymbol: Map<String, Double> = emptyMap(),
@@ -551,7 +659,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             }
 
             val currentPositions = positions()
-            val riskMarks = currentPositions.associate { position ->
+            val stopLossPercent = settings().stopLossPercent
+            val exits = currentPositions.associate { position ->
                 val candle = frame.markCandles[position.symbol]
                     ?: throw IllegalStateException(
                         "Historical mark candle missing for open position ${position.symbol}."
@@ -559,12 +668,20 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val liquidationTrigger = OfflineReplayPlanner.liquidationTriggerPrice(
                     position, candle, maintenanceMarginRate
                 )
-                val conservativeMark = if (liquidationTrigger == null) {
-                    candle.close
-                } else if (position.quantity > 0.0) {
-                    liquidationTrigger * (1.0 - 1e-9)
-                } else {
-                    liquidationTrigger * (1.0 + 1e-9)
+                val stopPrice = OfflineReplayPlanner.stopLossPrice(position, stopLossPercent)
+                position.symbol to OfflineReplayPlanner.intrabarExit(
+                    candle, position.quantity, liquidationTrigger, stopPrice
+                )
+            }
+            val riskMarks = currentPositions.associate { position ->
+                val candle = frame.markCandles.getValue(position.symbol)
+                val exit = exits[position.symbol]
+                val conservativeMark = when (exit?.reason) {
+                    ReplayExitReason.LIQUIDATION -> if (position.quantity > 0.0) {
+                        exit.triggerPrice * (1.0 - 1e-9)
+                    } else exit.triggerPrice * (1.0 + 1e-9)
+                    ReplayExitReason.STOP_LOSS -> exit.triggerPrice
+                    null -> candle.close
                 }
                 position.symbol to conservativeMark
             }
@@ -577,8 +694,27 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     marketTimeMillis = frame.closeTime
                 )
             }
+            val forcedStopPrices = exits.mapNotNull { (symbol, exit) ->
+                if (exit?.reason != ReplayExitReason.STOP_LOSS) return@mapNotNull null
+                val position = currentPositions.first { it.symbol == symbol }
+                val candle = frame.markCandles.getValue(symbol)
+                val gapFill = if (position.quantity > 0.0 && candle.open <= exit.triggerPrice) {
+                    candle.open
+                } else if (position.quantity < 0.0 && candle.open >= exit.triggerPrice) {
+                    candle.open
+                } else exit.triggerPrice
+                symbol to gapFill
+            }.toMap()
+            val stopped = if (forcedStopPrices.isEmpty()) emptyList() else {
+                closeStopLossPositions(
+                    markPrices = frame.markCandles.mapValues { it.value.close },
+                    spreadBpsBySymbol = spreadBpsBySymbol,
+                    marketTimeMillis = frame.closeTime,
+                    forcedStopPrices = forcedStopPrices
+                )
+            }
 
-            if (liquidated.isEmpty() && recordSnapshot) {
+            if (liquidated.isEmpty() && stopped.isEmpty() && recordSnapshot) {
                 recordMarkToMarketSnapshot(
                     markPrices = frame.markCandles.mapValues { it.value.close },
                     minimumIntervalMillis = 0L,
@@ -586,7 +722,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 )
             }
             db.setTransactionSuccessful()
-            return liquidated
+            return (liquidated + stopped).distinct()
         } finally {
             db.endTransaction()
         }
@@ -850,9 +986,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 spreadBpsBySymbol = spreadBpsBySymbol,
                 marketTimeMillis = marketTimeMillis
             )
+            val stopped = closeStopLossPositions(
+                markPrices = markPrices,
+                spreadBpsBySymbol = spreadBpsBySymbol,
+                marketTimeMillis = marketTimeMillis
+            )
             recordMarkToMarketSnapshot(markPrices, minimumIntervalMillis = 0L, marketTimeMillis = marketTimeMillis)
             db.setTransactionSuccessful()
-            return liquidated
+            return liquidated + stopped
         } finally {
             db.endTransaction()
         }
