@@ -654,6 +654,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     }
 
     fun setAutoEnabled(enabled: Boolean, symbol: String? = null) {
+        if (account() == null) return
+        initializeReplayCheckpointIfMissing()
         val db = writableDatabase
         val now = System.currentTimeMillis()
         db.beginTransaction()
@@ -663,10 +665,15 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 arrayOf(if (enabled) 1 else 0, if (enabled) symbol else null)
             )
             // A strategy's enabled interval begins at the user's explicit toggle.
-            // This prevents replaying candles from periods when automation was off
-            // (or for a previous symbol) as if the strategy had been active.
+            // Never clear a blocked checkpoint or move its failure watermark.
             db.execSQL(
-                "UPDATE offline_replay_checkpoint SET last_processed_market_time=?,updated_at=?,status=CASE WHEN status='BLOCKED' THEN 'BLOCKED' ELSE 'READY' END WHERE id=1",
+                """UPDATE offline_replay_checkpoint
+                   SET last_processed_market_time=CASE
+                       WHEN status='BLOCKED' THEN last_processed_market_time ELSE ?
+                   END,
+                   updated_at=?,
+                   status=CASE WHEN status='BLOCKED' THEN 'BLOCKED' ELSE 'READY' END
+                   WHERE id=1""".trimIndent(),
                 arrayOf(now, now)
             )
             db.setTransactionSuccessful()
