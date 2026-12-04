@@ -38,7 +38,8 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val repository = MarketRepository(MarketApi(), local)
             OfflineReplayCoordinator(repository, paper, local).catchUp(
                 modelFile = modelFile,
-                horizon = 4
+                horizon = 4,
+                expectedAccountGeneration = accountGeneration
             )
             // A missing model or an explicitly blocked historical checkpoint
             // prevents new AI entries; current-price risk settlement still runs.

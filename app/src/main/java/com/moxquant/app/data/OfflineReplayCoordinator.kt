@@ -26,7 +26,8 @@ class OfflineReplayCoordinator(
         nowMillis: Long = System.currentTimeMillis(),
         interval: String = "1h",
         modelFile: File? = null,
-        horizon: Int = 4
+        horizon: Int = 4,
+        expectedAccountGeneration: Long? = null
     ): OfflineReplayResult {
         require(nowMillis > 0L)
         require(horizon in 1..288)
@@ -34,7 +35,7 @@ class OfflineReplayCoordinator(
             "1h" -> 3_600_000L
             else -> throw IllegalArgumentException("Offline paper replay currently requires the 1h interval.")
         }
-        val accountGeneration = store.accountGeneration()
+        val accountGeneration = expectedAccountGeneration ?: store.accountGeneration()
             ?: return OfflineReplayResult(0, 0L, emptyList(), "No virtual account exists.")
         val account = store.account()
             ?: return OfflineReplayResult(0, 0L, emptyList(), "No virtual account exists.")
