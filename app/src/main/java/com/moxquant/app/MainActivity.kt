@@ -203,8 +203,8 @@ private fun MoxApp() {
                 paperMessage = "离线结算暂未执行：" + result.skippedReason
             }
             result.framesProcessed > 0 -> {
-                val forced = if (result.liquidatedSymbols.isEmpty()) "" else
-                    "；触发强平：" + result.liquidatedSymbols.joinToString()
+                val forced = if (result.forcedExitSymbols.isEmpty()) "" else
+                    "；强平/止损：" + result.forcedExitSymbols.joinToString()
                 paperMessage = "离线历史结算完成，补算 ${result.framesProcessed} 根 K 线" + forced
             }
         }

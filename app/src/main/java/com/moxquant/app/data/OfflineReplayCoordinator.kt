@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 data class OfflineReplayResult(
     val framesProcessed: Int,
     val throughTime: Long,
-    val liquidatedSymbols: List<String>,
+    val forcedExitSymbols: List<String>,
     val skippedReason: String? = null
 )
 
@@ -162,7 +162,7 @@ class OfflineReplayCoordinator(
 
 
         var expectedCheckpoint = checkpoint.lastProcessedMarketTime
-        val liquidated = linkedSetOf<String>()
+        val forcedExits = linkedSetOf<String>()
         var processed = 0
         withFunding.frames.chunked(MAX_FRAMES_PER_BATCH).forEach { batch ->
             // Forecasts are pure historical calculations, so prepare this bounded
@@ -206,13 +206,13 @@ class OfflineReplayCoordinator(
                 symbols = symbols,
                 frames = batch
             ) { frame ->
-                val frameLiquidations = store.settleReplayFrame(
+                val frameForcedExits = store.settleReplayFrame(
                     frame,
                     recordSnapshot = autoSymbol == null
                 )
-                liquidated += frameLiquidations
+                forcedExits += frameForcedExits
 
-                if (autoSymbol != null && autoSymbol !in frameLiquidations) {
+                if (autoSymbol != null && autoSymbol !in frameForcedExits) {
                     val forecast = forecastsByOpenTime[frame.openTime]
                         ?: throw IllegalStateException("Historical AI forecast is missing for ${frame.openTime}.")
                     val markPrices = frame.markCandles.mapValues { it.value.close }
@@ -237,7 +237,7 @@ class OfflineReplayCoordinator(
             expectedCheckpoint = through
             processed += batch.size
         }
-        return OfflineReplayResult(processed, expectedCheckpoint, liquidated.toList())
+        return OfflineReplayResult(processed, expectedCheckpoint, forcedExits.toList())
     }
 
     private companion object {

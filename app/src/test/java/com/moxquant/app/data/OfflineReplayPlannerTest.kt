@@ -118,6 +118,19 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun configuredStopLossPriceUsesTheCorrectSideForLongAndShort() {
+        val long = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
+        val short = PaperPosition("ETHUSDT", -1.0, 100.0, 10.0, 10.0, 0.0)
+
+        assertEquals(95.0, OfflineReplayPlanner.stopLossPrice(long, 5.0)!!, 0.000001)
+        assertEquals(105.0, OfflineReplayPlanner.stopLossPrice(short, 5.0)!!, 0.000001)
+        assertEquals(null, OfflineReplayPlanner.stopLossPrice(long, null))
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.stopLossPrice(long, 100.0)
+        }
+    }
+
+    @Test
     fun liquidationTriggerUsesLongLowAndShortHigh() {
         val long = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
         val short = PaperPosition("ETHUSDT", -1.0, 100.0, 10.0, 10.0, 0.0)
