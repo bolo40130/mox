@@ -178,7 +178,10 @@ class OfflineReplayCoordinator(
                         .distinctBy { it.openTime }
                         .sortedBy { it.openTime }
                         .toList()
-                    val pairedPrefix = pairedHistory.filter { it.openTime <= frame.openTime }
+                        .takeLast(MAX_MODEL_CONTEXT_CANDLES)
+                    val pairedPrefix = pairedHistory
+                        .filter { it.openTime <= frame.openTime }
+                        .takeLast(MAX_MODEL_CONTEXT_CANDLES)
                     val fundingPrefix = fundingContext.filter { it.fundingTime <= frame.openTime }
                     val openInterestPrefix = openInterestContext.filter { it.timestamp <= frame.openTime }
                     val newsPrefix = newsContext.filter { it.publishedAt <= frame.openTime }
@@ -240,5 +243,6 @@ class OfflineReplayCoordinator(
     private companion object {
         const val MAX_FRAMES_PER_BATCH = 500
         const val MAX_FRAMES_PER_RUN = 5_000
+        const val MAX_MODEL_CONTEXT_CANDLES = 1_000
     }
 }
