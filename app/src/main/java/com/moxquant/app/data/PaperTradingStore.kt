@@ -1355,7 +1355,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             val lastTimestamp = db.rawQuery(
                 "SELECT timestamp FROM paper_snapshots ORDER BY id DESC LIMIT 1", null
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
-            if (now - lastTimestamp < minimumIntervalMillis) {
+            if (!PaperRiskRules.shouldRecordSnapshot(
+                    lastTimestamp, now, minimumIntervalMillis
+                )
+            ) {
                 db.setTransactionSuccessful()
                 return false
             }

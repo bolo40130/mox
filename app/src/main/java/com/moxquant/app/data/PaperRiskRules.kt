@@ -80,6 +80,18 @@ data class PaperPositionAdjustment(
 }
 
 object PaperRiskRules {
+    /** Snapshots must be strictly chronological and unique per market timestamp. */
+    fun shouldRecordSnapshot(
+        lastTimestamp: Long,
+        marketTimestamp: Long,
+        minimumIntervalMillis: Long
+    ): Boolean {
+        require(lastTimestamp >= 0L && marketTimestamp > 0L)
+        require(minimumIntervalMillis >= 0L)
+        if (marketTimestamp <= lastTimestamp) return false
+        return marketTimestamp - lastTimestamp >= minimumIntervalMillis
+    }
+
     /** Refuse funding events whose symbol has no synchronized mark-price stream. */
     fun requireFundingSymbolsCovered(
         fundingSymbols: Set<String>,

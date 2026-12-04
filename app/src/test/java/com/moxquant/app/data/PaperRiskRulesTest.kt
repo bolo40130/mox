@@ -7,6 +7,23 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PaperRiskRulesTest {
+    @Test fun snapshotTimestampMustBeStrictlyNewerThanLastSnapshot() {
+        assertEquals(false, PaperRiskRules.shouldRecordSnapshot(1000L, 1000L, 0L))
+        assertEquals(false, PaperRiskRules.shouldRecordSnapshot(1000L, 999L, 0L))
+        assertEquals(true, PaperRiskRules.shouldRecordSnapshot(1000L, 1001L, 0L))
+    }
+
+    @Test fun snapshotRespectsMinimumIntervalAfterChronologyCheck() {
+        assertEquals(false, PaperRiskRules.shouldRecordSnapshot(1000L, 1099L, 100L))
+        assertEquals(true, PaperRiskRules.shouldRecordSnapshot(1000L, 1100L, 100L))
+    }
+
+    @Test fun snapshotRejectsNegativeMinimumInterval() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.shouldRecordSnapshot(1000L, 1100L, -1L)
+        }
+    }
+
     @Test fun liveSettlementRejectsFundingSymbolsWithoutMarkPriceCoverage() {
         assertThrows(IllegalStateException::class.java) {
             PaperRiskRules.requireFundingSymbolsCovered(
