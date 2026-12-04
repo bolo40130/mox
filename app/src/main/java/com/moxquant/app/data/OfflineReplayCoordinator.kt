@@ -147,41 +147,42 @@ class OfflineReplayCoordinator(
             }
         }
 
-        // Forecasts are pure historical calculations, so prepare them before
-        // opening SQLite write transactions. Each prefix is cut off at that
-        // candle's open time to prevent any future-data leakage.
-        val forecastsByOpenTime = if (autoSymbol == null) {
-            emptyMap()
-        } else withContext(Dispatchers.Default) {
-            withFunding.frames.associate { frame ->
-                val primaryPrefix = (primaryHistory + frame.tradeCandles.getValue(autoSymbol))
-                    .asSequence()
-                    .filter { it.openTime <= frame.openTime }
-                    .distinctBy { it.openTime }
-                    .sortedBy { it.openTime }
-                    .toList()
-                val pairedPrefix = pairedHistory.filter { it.openTime <= frame.openTime }
-                val fundingPrefix = fundingContext.filter { it.fundingTime <= frame.openTime }
-                val openInterestPrefix = openInterestContext.filter { it.timestamp <= frame.openTime }
-                val newsPrefix = newsContext.filter { it.publishedAt <= frame.openTime }
-                val asset = if (autoSymbol == "BTCUSDT") "BTC" else "ETH"
-                val forecast = MobileQuantModel.predict(
-                    primaryPrefix, horizon, modelFile!!, asset,
-                    fundingPrefix, openInterestPrefix, newsPrefix, pairedPrefix
-                ) ?: throw IllegalStateException(
-                    "Historical AI inference failed at ${frame.openTime}; no ledger batch was started."
-                )
-                check(forecast.sourceOpenTime == frame.openTime) {
-                    "Historical AI model returned a stale or misaligned candle timestamp."
-                }
-                frame.openTime to forecast
-            }
-        }
 
         var expectedCheckpoint = checkpoint.lastProcessedMarketTime
         val liquidated = linkedSetOf<String>()
         var processed = 0
         withFunding.frames.chunked(MAX_FRAMES_PER_BATCH).forEach { batch ->
+            // Forecasts are pure historical calculations, so prepare this bounded
+            // batch before opening its SQLite write transaction. Each prefix is cut
+            // off at that candle's open time to prevent future-data leakage.
+            val forecastsByOpenTime = if (autoSymbol == null) {
+                emptyMap()
+            } else withContext(Dispatchers.Default) {
+                batch.associate { frame ->
+                    val primaryPrefix = (primaryHistory + frame.tradeCandles.getValue(autoSymbol))
+                        .asSequence()
+                        .filter { it.openTime <= frame.openTime }
+                        .distinctBy { it.openTime }
+                        .sortedBy { it.openTime }
+                        .toList()
+                    val pairedPrefix = pairedHistory.filter { it.openTime <= frame.openTime }
+                    val fundingPrefix = fundingContext.filter { it.fundingTime <= frame.openTime }
+                    val openInterestPrefix = openInterestContext.filter { it.timestamp <= frame.openTime }
+                    val newsPrefix = newsContext.filter { it.publishedAt <= frame.openTime }
+                    val asset = if (autoSymbol == "BTCUSDT") "BTC" else "ETH"
+                    val forecast = MobileQuantModel.predict(
+                        primaryPrefix, horizon, modelFile!!, asset,
+                        fundingPrefix, openInterestPrefix, newsPrefix, pairedPrefix
+                    ) ?: throw IllegalStateException(
+                        "Historical AI inference failed at ${frame.openTime}; no ledger batch was started."
+                    )
+                    check(forecast.sourceOpenTime == frame.openTime) {
+                        "Historical AI model returned a stale or misaligned candle timestamp."
+                    }
+                    frame.openTime to forecast
+                }
+            }
+
             val through = store.applySynchronizedReplayBatch(
                 expectedCheckpointTime = expectedCheckpoint,
                 endTime = nowMillis,
