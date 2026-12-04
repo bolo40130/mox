@@ -543,10 +543,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             require(account.first.isFinite() && account.first > 0.0 && account.second.isFinite())
             var cash = account.second
             val openPositions = positions()
-            val missing = openPositions.map { it.symbol }.filterNot { it in markPrices }
-            check(missing.isEmpty()) {
-                "Historical mark price unavailable for stop-loss settlement: ${missing.joinToString()}."
-            }
+            PaperRiskRules.requirePositionMarkPrices(openPositions, markPrices)
             val stopped = mutableListOf<String>()
             openPositions.forEach { position ->
                 val mark = markPrices.getValue(position.symbol)
@@ -1472,9 +1469,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     )
                 }
             }
+            PaperRiskRules.requirePositionMarkPrices(openPositions, markPrices)
             openPositions.forEach { position ->
-                val mark = markPrices[position.symbol] ?: return@forEach
-                if (!mark.isFinite() || mark <= 0.0) return@forEach
+                val mark = markPrices.getValue(position.symbol)
                 require(
                     position.quantity.isFinite() && position.quantity != 0.0 &&
                         position.averageEntry.isFinite() && position.averageEntry > 0.0 &&

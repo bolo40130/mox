@@ -7,6 +7,27 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PaperRiskRulesTest {
+    @Test fun riskSettlementRejectsMissingMarkForAnyOpenPosition() {
+        val positions = listOf(
+            PaperPosition("BTCUSDT", 1.0, 50_000.0, 10.0),
+            PaperPosition("ETHUSDT", -1.0, 3_000.0, 5.0)
+        )
+        assertThrows(IllegalStateException::class.java) {
+            PaperRiskRules.requirePositionMarkPrices(
+                positions, mapOf("BTCUSDT" to 51_000.0)
+            )
+        }
+    }
+
+    @Test fun riskSettlementRejectsInvalidMarkInsteadOfSkippingPosition() {
+        val positions = listOf(PaperPosition("BTCUSDT", 1.0, 50_000.0, 10.0))
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.requirePositionMarkPrices(
+                positions, mapOf("BTCUSDT" to Double.NaN)
+            )
+        }
+    }
+
     @Test fun historicalFundingUsesItsObservedMarkPriceInsteadOfCurrentTicker() {
         assertEquals(
             98.5,

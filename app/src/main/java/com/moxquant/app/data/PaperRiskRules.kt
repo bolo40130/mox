@@ -80,6 +80,23 @@ data class PaperPositionAdjustment(
 }
 
 object PaperRiskRules {
+    /** Refuse risk settlement if even one open position lacks a valid mark price. */
+    fun requirePositionMarkPrices(
+        positions: List<PaperPosition>,
+        markPrices: Map<String, Double>
+    ) {
+        val missing = positions.map { it.symbol }.filterNot { it in markPrices }
+        check(missing.isEmpty()) {
+            "Fresh mark price unavailable for open positions: ${missing.joinToString()}."
+        }
+        positions.forEach { position ->
+            val mark = markPrices.getValue(position.symbol)
+            require(mark.isFinite() && mark > 0.0) {
+                "Invalid mark price for open position ${position.symbol}; risk settlement stopped."
+            }
+        }
+    }
+
     /**
      * Historical funding must use the mark price captured with that funding event.
      * A current ticker is only a harmless storage fallback when no position exists;
