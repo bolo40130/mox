@@ -478,9 +478,24 @@ private fun MoxApp() {
                         if (!paperBusy) scope.launch {
                             paperBusy = true
                             runCatching {
-                                withContext(Dispatchers.IO) { paperStore.updateSettings(nextSettings) }
+                                withContext(Dispatchers.IO) {
+                                    val activeAccount = paperStore.account()
+                                    val activeModel = activeAccount?.autoSymbol?.let {
+                                        File(context.filesDir, "models/" + it + "_1h_4.json")
+                                    }
+                                    val catchUp = replayCoordinator.catchUp(
+                                        modelFile = activeModel, horizon = 4
+                                    )
+                                    check(catchUp.skippedReason == null) {
+                                        catchUp.skippedReason ?: "历史结算未完成，暂不能修改风险参数。"
+                                    }
+                                    paperStore.updateSettings(nextSettings)
+                                    check(paperStore.advanceReplayCheckpointTo(System.currentTimeMillis())) {
+                                        "历史回放状态异常，无法安全应用新风险参数。"
+                                    }
+                                }
                                 paperSettings = nextSettings
-                                paperMessage = "模拟交易参数已保存，手动和自动模拟交易都会使用这些参数。"
+                                paperMessage = "模拟交易参数已保存；新风险参数从本次保存时间开始生效。"
                             }.onFailure { paperMessage = "参数保存失败：" + (it.message ?: "未知错误") }
                             paperBusy = false
                         }
