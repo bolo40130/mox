@@ -568,15 +568,6 @@ private fun MoxApp() {
                             paperMessage = "AI 正在评估信号并计算模拟仓位..."
                             runCatching {
                                 val execution = withContext(Dispatchers.IO) {
-                                    val marketNow = System.currentTimeMillis()
-                                    val currentTickers = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
-                                        localStore.loadTicker(marketSymbol)?.takeIf { ticker ->
-                                            ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
-                                                marketNow - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
-                                        }?.let { marketSymbol to it }
-                                    }.toMap()
-                                    val currentTicker = currentTickers[symbol]
-                                        ?: throw IllegalStateException("当前交易币种缺少新鲜 Mark Price，已停止手动交易。")
                                     val activeAccount = paperStore.account()
                                     val activeModel = activeAccount?.autoSymbol?.let {
                                         File(context.filesDir, "models/" + it + "_1h_4.json")
@@ -587,6 +578,15 @@ private fun MoxApp() {
                                     check(replay.skippedReason == null) {
                                         replay.skippedReason ?: "历史结算未完成，已停止手动交易。"
                                     }
+                                    val marketNow = System.currentTimeMillis()
+                                    val currentTickers = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
+                                        localStore.loadTicker(marketSymbol)?.takeIf { ticker ->
+                                            ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
+                                                marketNow - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                                        }?.let { marketSymbol to it }
+                                    }.toMap()
+                                    val currentTicker = currentTickers[symbol]
+                                        ?: throw IllegalStateException("当前交易币种缺少新鲜 Mark Price，已停止手动交易。")
                                     val currentMarks = currentTickers.mapValues { it.value.markPrice }
                                     val spreads = currentTickers.mapNotNull { (marketSymbol, ticker) ->
                                         ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
@@ -598,7 +598,8 @@ private fun MoxApp() {
                                     val liquidated = paperStore.settleMarketCycle(
                                         markPrices = currentMarks,
                                         fundingRowsBySymbol = fundingRowsBySymbol,
-                                        spreadBpsBySymbol = spreads
+                                        spreadBpsBySymbol = spreads,
+                                        marketTimeMillis = marketNow
                                     )
                                     if (symbol in liquidated) {
                                         PaperExecution(

@@ -34,7 +34,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 "models/" + symbol + "_1h_4.json"
             )
             val repository = MarketRepository(MarketApi(), local)
-            val replay = OfflineReplayCoordinator(repository, paper, local).catchUp(
+            OfflineReplayCoordinator(repository, paper, local).catchUp(
                 modelFile = modelFile,
                 horizon = 4
             )
