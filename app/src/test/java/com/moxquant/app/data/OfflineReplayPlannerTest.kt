@@ -200,6 +200,19 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun sideAwareIntrabarExitPrefersLiquidationOverStopForBothDirections() {
+        val bar = Candle(60_000L, 100.0, 112.0, 88.0, 101.0, 0.0, 119_999L)
+        assertEquals(
+            ReplayIntrabarExit(ReplayExitReason.LIQUIDATION, 90.0),
+            OfflineReplayPlanner.intrabarExit(bar, 1.0, 90.0, 95.0)
+        )
+        assertEquals(
+            ReplayIntrabarExit(ReplayExitReason.LIQUIDATION, 110.0),
+            OfflineReplayPlanner.intrabarExit(bar, -1.0, 110.0, 105.0)
+        )
+    }
+
+    @Test
     fun liquidationWinsWhenStopAndLiquidationAreBothInsideSameBar() {
         val bar = Candle(60_000L, 100.0, 112.0, 88.0, 101.0, 0.0, 119_999L)
         assertEquals("LIQUIDATION", OfflineReplayPlanner.conservativeExit(bar, 90.0, 95.0))
