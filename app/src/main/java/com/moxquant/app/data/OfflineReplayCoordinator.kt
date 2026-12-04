@@ -76,8 +76,10 @@ class OfflineReplayCoordinator(
             }
         }.sorted()
         if (symbols.isEmpty()) {
-            check(store.advanceReplayCheckpoint(checkpoint.lastProcessedMarketTime, nowMillis)) {
-                "Offline replay checkpoint changed while idle catch-up was being committed."
+            check(store.advanceReplayCheckpoint(
+                checkpoint.lastProcessedMarketTime, nowMillis, accountGeneration
+            )) {
+                "Offline replay checkpoint or account changed while idle catch-up was being committed."
             }
             return OfflineReplayResult(0, nowMillis, emptyList())
         }
