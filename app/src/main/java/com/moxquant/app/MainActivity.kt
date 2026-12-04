@@ -496,21 +496,28 @@ private fun MoxApp() {
                             paperBusy = true
                             runCatching {
                                 withContext(Dispatchers.IO) {
-                                    val currentAccount = paperStore.account()
-                                    val activeSymbol = currentAccount?.autoSymbol
-                                    val activeModel = activeSymbol?.let {
-                                        File(context.filesDir, "models/" + it + "_1h_4.json")
-                                    }
-                                    val catchUp = replayCoordinator.catchUp(
-                                        modelFile = activeModel, horizon = 4
-                                    )
-                                    check(catchUp.skippedReason == null) {
-                                        catchUp.skippedReason ?: "历史结算未完成。"
-                                    }
                                     if (enabled) {
+                                        // Before enabling automation, settle any manual-position
+                                        // history under the previous (disabled) strategy state.
+                                        val catchUp = replayCoordinator.catchUp()
+                                        check(catchUp.skippedReason == null) {
+                                            catchUp.skippedReason ?: "历史结算未完成。"
+                                        }
                                         require(modelFile.isFile) { "请先训练当前市场的 1h / 4-bar 模型。" }
                                         paperStore.setAutoEnabled(true, symbol)
                                     } else {
+                                        // Disabling is always allowed, even if replay is blocked
+                                        // or the local model has gone missing.
+                                        val currentAccount = paperStore.account()
+                                        val activeSymbol = currentAccount?.autoSymbol
+                                        val activeModel = activeSymbol?.let {
+                                            File(context.filesDir, "models/" + it + "_1h_4.json")
+                                        }
+                                        runCatching {
+                                            replayCoordinator.catchUp(
+                                                modelFile = activeModel, horizon = 4
+                                            )
+                                        }
                                         paperStore.setAutoEnabled(false)
                                     }
                                 }
