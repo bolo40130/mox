@@ -91,6 +91,15 @@ class OfflineReplayCoordinator(
         if (firstExpectedOpen > lastClosedOpen) {
             return OfflineReplayResult(0, checkpoint.lastProcessedMarketTime, emptyList())
         }
+        // Bound memory and total CPU per invocation. Longer outages resume from
+        // the committed watermark on the next app refresh or worker run.
+        val replayEndTime = minOf(
+            nowMillis,
+            Math.addExact(
+                firstExpectedOpen,
+                Math.multiplyExact(MAX_FRAMES_PER_RUN.toLong(), intervalMillis)
+            )
+        )
 
         // Rebuild enough pre-window context for the exact same local model used by
         // the foreground worker. This is downloaded before ledger transactions.
@@ -110,7 +119,7 @@ class OfflineReplayCoordinator(
         val fundingBySymbol = linkedMapOf<String, List<FundingObservation>>()
         for (symbol in symbols) {
             val (trade, mark) = repository.syncReplayHistory(
-                symbol, interval, checkpoint.lastProcessedMarketTime, nowMillis
+                symbol, interval, checkpoint.lastProcessedMarketTime, replayEndTime
             )
             tradeBySymbol[symbol] = trade
             markBySymbol[symbol] = mark
@@ -189,7 +198,7 @@ class OfflineReplayCoordinator(
 
             val through = store.applySynchronizedReplayBatch(
                 expectedCheckpointTime = expectedCheckpoint,
-                endTime = nowMillis,
+                endTime = replayEndTime,
                 intervalMillis = intervalMillis,
                 symbols = symbols,
                 frames = batch
@@ -230,5 +239,6 @@ class OfflineReplayCoordinator(
 
     private companion object {
         const val MAX_FRAMES_PER_BATCH = 500
+        const val MAX_FRAMES_PER_RUN = 5_000
     }
 }
