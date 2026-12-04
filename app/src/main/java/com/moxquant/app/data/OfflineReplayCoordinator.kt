@@ -80,6 +80,18 @@ class OfflineReplayCoordinator(
             return OfflineReplayResult(0, nowMillis, emptyList())
         }
 
+        val firstExpectedOpen = Math.multiplyExact(
+            checkpoint.lastProcessedMarketTime / intervalMillis + 1L, intervalMillis
+        )
+        val lastClosedBarIndex = nowMillis / intervalMillis - 1L
+        if (lastClosedBarIndex < 0L) {
+            return OfflineReplayResult(0, checkpoint.lastProcessedMarketTime, emptyList())
+        }
+        val lastClosedOpen = Math.multiplyExact(lastClosedBarIndex, intervalMillis)
+        if (firstExpectedOpen > lastClosedOpen) {
+            return OfflineReplayResult(0, checkpoint.lastProcessedMarketTime, emptyList())
+        }
+
         // Rebuild enough pre-window context for the exact same local model used by
         // the foreground worker. This is downloaded before ledger transactions.
         if (autoSymbol != null) {

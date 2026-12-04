@@ -4,14 +4,21 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.moxquant.app.data.LocalMarketStore
+import com.moxquant.app.data.MarketApi
+import com.moxquant.app.data.MarketRepository
+import com.moxquant.app.data.OfflineReplayCoordinator
 import com.moxquant.app.data.PaperTradingStore
 import com.moxquant.app.data.PAPER_MARK_PRICE_MAX_AGE_MILLIS
-import com.moxquant.app.model.MobileQuantModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/**
+ * Runs historical one-hour AI decisions through the same deterministic replay
+ * path used when the user reopens the app. A separate fresh-mark settlement
+ * remains active between candle closes for current isolated risk protection.
+ */
 class PaperTradingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
@@ -19,63 +26,48 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val account = paper.account() ?: return@withContext Result.success()
             if (!account.autoEnabled) return@withContext Result.success()
 
-            val symbol = account.autoSymbol?.takeIf { it.isNotBlank() } ?: return@withContext Result.success()
-            val interval = "1h"
-            val horizon = 4
-            val otherSymbol = if (symbol == "BTCUSDT") "ETHUSDT" else "BTCUSDT"
-            val store = LocalMarketStore(applicationContext)
+            val symbol = account.autoSymbol?.takeIf { it.isNotBlank() }
+                ?: return@withContext Result.success()
+            val local = LocalMarketStore(applicationContext)
+            val modelFile = File(
+                applicationContext.filesDir,
+                "models/" + symbol + "_1h_4.json"
+            )
+            val repository = MarketRepository(MarketApi(), local)
+            val replay = OfflineReplayCoordinator(repository, paper, local).catchUp(
+                modelFile = modelFile,
+                horizon = 4
+            )
+            // A missing model or an explicitly blocked historical checkpoint
+            // prevents new AI entries; current-price risk settlement still runs.
             val now = System.currentTimeMillis()
             val monitoredTickers = listOf("BTCUSDT", "ETHUSDT", symbol).distinct().mapNotNull { marketSymbol ->
-                store.loadTicker(marketSymbol)?.takeIf { ticker ->
+                local.loadTicker(marketSymbol)?.takeIf { ticker ->
                     ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
                         now - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
                 }?.let { marketSymbol to it }
             }.toMap()
-            val ticker = monitoredTickers[symbol] ?: return@withContext Result.retry()
-
-            val history = store.loadAllCandles(symbol, interval)
-            val otherHistory = store.loadAllCandles(otherSymbol, interval)
             val markPrices = monitoredTickers.mapValues { it.value.markPrice }
-            // Do not continue automatic execution while any existing position lacks a fresh mark.
             val openPositionSymbols = paper.positions().map { it.symbol }
             if (openPositionSymbols.any { it !in markPrices }) return@withContext Result.retry()
-            val fundingRowsBySymbol = monitoredTickers.keys.associateWith { store.loadFunding(it) }
-            val spreads = monitoredTickers.mapNotNull { (marketSymbol, marketTicker) ->
-                marketTicker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
-                    ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
-            }.toMap()
-            val liquidated = paper.settleMarketCycle(
-                markPrices = markPrices,
-                fundingRowsBySymbol = fundingRowsBySymbol,
-                spreadBpsBySymbol = spreads
-            )
-            // Never reopen a position in the same worker cycle immediately after forced liquidation.
-            if (symbol in liquidated) return@withContext Result.success()
-            val modelFile = File(
-                applicationContext.filesDir,
-                "models/" + symbol + "_" + interval + "_" + horizon + ".json"
-            )
-            if (!modelFile.isFile || history.size < 750 || otherHistory.size < 750) {
+            if (markPrices.isNotEmpty()) {
+                val fundingRowsBySymbol = monitoredTickers.keys.associateWith { local.loadFunding(it) }
+                val spreads = monitoredTickers.mapNotNull { (marketSymbol, ticker) ->
+                    ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
+                        ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
+                }.toMap()
+                paper.settleMarketCycle(
+                    markPrices = markPrices,
+                    fundingRowsBySymbol = fundingRowsBySymbol,
+                    spreadBpsBySymbol = spreads,
+                    marketTimeMillis = now
+                )
+            }
+            // The coordinator owns AI decisions for every fully closed 1h bar.
+            // Do not execute a second live forecast for the same source candle.
+            if (replay.skippedReason != null && runAttemptCount < 2) {
                 return@withContext Result.success()
             }
-            val asset = if (symbol == "BTCUSDT") "BTC" else "ETH"
-            val forecast = withContext(Dispatchers.Default) {
-                MobileQuantModel.predict(
-                    history, horizon, modelFile, asset,
-                    fundingRowsBySymbol[symbol].orEmpty(), store.loadOpenInterest(symbol, "5m"),
-                    store.loadNews(), otherHistory
-                )
-            } ?: return@withContext Result.success()
-
-            paper.executeForecast(
-                symbol = symbol, signal = forecast.signal,
-                probabilityUp = forecast.probabilityUp, price = ticker.markPrice,
-                sourceOpenTime = forecast.sourceOpenTime,
-                confidenceThreshold = 0.62,
-                spreadBps = ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(19_999.0) ?: 0.0,
-                markPrices = markPrices,
-                requireAutoEnabled = true
-            )
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled

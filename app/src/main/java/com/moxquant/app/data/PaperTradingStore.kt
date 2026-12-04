@@ -616,10 +616,25 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     }
 
     fun setAutoEnabled(enabled: Boolean, symbol: String? = null) {
-        writableDatabase.execSQL(
-            "UPDATE paper_account SET auto_enabled=?,auto_symbol=? WHERE id=1",
-            arrayOf(if (enabled) 1 else 0, if (enabled) symbol else null)
-        )
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            db.execSQL(
+                "UPDATE paper_account SET auto_enabled=?,auto_symbol=? WHERE id=1",
+                arrayOf(if (enabled) 1 else 0, if (enabled) symbol else null)
+            )
+            // A strategy's enabled interval begins at the user's explicit toggle.
+            // This prevents replaying candles from periods when automation was off
+            // (or for a previous symbol) as if the strategy had been active.
+            db.execSQL(
+                "UPDATE offline_replay_checkpoint SET last_processed_market_time=?,updated_at=?,status='READY' WHERE id=1",
+                arrayOf(now, now)
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun positions(): List<PaperPosition> = readableDatabase.rawQuery(
