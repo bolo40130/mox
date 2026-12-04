@@ -703,7 +703,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         spreadBps: Double = 0.0,
         markPrices: Map<String, Double> = emptyMap(),
         requireAutoEnabled: Boolean = false,
-        marketTimeMillis: Long = marketTimeMillis
+        marketTimeMillis: Long = System.currentTimeMillis()
     ): PaperExecution {
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
