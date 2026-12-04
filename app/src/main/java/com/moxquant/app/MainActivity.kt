@@ -114,6 +114,7 @@ private fun MoxApp() {
     var isBacktesting by remember { mutableStateOf(false) }
     var backtestMessage by remember { mutableStateOf<String?>(null) }
     val paperStore = remember { PaperTradingStore(context.applicationContext) }
+    val replayCoordinator = remember { OfflineReplayCoordinator(repository, paperStore) }
     var paperAccount by remember { mutableStateOf<PaperAccount?>(null) }
     var paperSettings by remember { mutableStateOf(PaperTradingSettings()) }
     var paperSummary by remember { mutableStateOf<PaperSummary?>(null) }
@@ -187,9 +188,32 @@ private fun MoxApp() {
         paperSummary = withContext(Dispatchers.IO) { paperStore.summary(prices) }
         paperSettings = withContext(Dispatchers.IO) { paperStore.settings() }
     }
+    suspend fun runOfflineReplayCatchUp() {
+        val hasAccount = withContext(Dispatchers.IO) { paperStore.account() != null }
+        if (!hasAccount) return
+        val result = withContext(Dispatchers.IO) { replayCoordinator.catchUp() }
+        when {
+            result.skippedReason != null -> {
+                paperMessage = "离线结算暂未执行：" + result.skippedReason
+            }
+            result.framesProcessed > 0 -> {
+                val forced = if (result.liquidatedSymbols.isEmpty()) "" else
+                    "；触发强平：" + result.liquidatedSymbols.joinToString()
+                paperMessage = "离线历史结算完成，补算 ${result.framesProcessed} 根 K 线" + forced
+            }
+        }
+    }
+
     LaunchedEffect(page, symbol, interval) {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
-        if (page == 4) runCatching { refreshPaperState() }
+        if (page == 4) {
+            runCatching {
+                runOfflineReplayCatchUp()
+                refreshPaperState()
+            }.onFailure {
+                paperMessage = "离线结算未完成：" + (it.message ?: "未知错误")
+            }
+        }
         if (page == 3) {
             runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
             forecastHistory = runCatching { localStore.loadForecasts(symbol, interval) }.getOrDefault(emptyList())
@@ -572,7 +596,16 @@ private fun MoxApp() {
                             paperBusy = false
                         }
                     },
-                    onRefresh = { scope.launch { runCatching { refreshPaperState() } } },
+                    onRefresh = {
+                        scope.launch {
+                            runCatching {
+                                runOfflineReplayCatchUp()
+                                refreshPaperState()
+                            }.onFailure {
+                                paperMessage = "离线结算未完成：" + (it.message ?: "未知错误")
+                            }
+                        }
+                    },
                     modifier = Modifier.padding(padding)
                 )
                 else -> SettingsPage(
