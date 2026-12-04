@@ -124,13 +124,13 @@ class OfflineReplayCoordinator(
             tradeBySymbol[symbol] = trade
             markBySymbol[symbol] = mark
             fundingBySymbol[symbol] = repository.syncReplayFundingHistory(
-                symbol, checkpoint.lastProcessedMarketTime, nowMillis
+                symbol, checkpoint.lastProcessedMarketTime, replayEndTime
             )
         }
 
         val window = OfflineReplayPlanner.planSynchronized(
             checkpoint.lastProcessedMarketTime,
-            nowMillis,
+            replayEndTime,
             intervalMillis,
             tradeBySymbol,
             markBySymbol
