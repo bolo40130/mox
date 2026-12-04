@@ -950,6 +950,13 @@ private fun PaperTradingPage(
                                 Text("模型估算强平价 " + formatPrice(liquidationEstimate),
                                     color = Down, fontSize = 9.sp)
                             }
+                            val stopLossEstimate = runCatching {
+                                OfflineReplayPlanner.stopLossPrice(position, settings.stopLossPercent)
+                            }.getOrNull()
+                            if (stopLossEstimate != null) {
+                                Text("配置止损价 " + formatPrice(stopLossEstimate),
+                                    color = Gold, fontSize = 9.sp)
+                            }
                         }
                         Text(
                             (if (position.quantity > 0) "多 " else "空 ") + String.format(Locale.US, "%.5f", abs(position.quantity)),

@@ -682,9 +682,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val exit = exits[position.symbol]
                 val conservativeMark = when (exit?.reason) {
                     ReplayExitReason.LIQUIDATION -> if (position.quantity > 0.0) {
-                        exit.triggerPrice * (1.0 - 1e-9)
-                    } else exit.triggerPrice * (1.0 + 1e-9)
-                    ReplayExitReason.STOP_LOSS -> exit.triggerPrice
+                        exit!!.triggerPrice * (1.0 - 1e-9)
+                    } else exit!!.triggerPrice * (1.0 + 1e-9)
+                    ReplayExitReason.STOP_LOSS -> exit!!.triggerPrice
                     null -> candle.close
                 }
                 position.symbol to conservativeMark
