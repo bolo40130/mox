@@ -791,19 +791,31 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    fun advanceReplayCheckpoint(expectedTime: Long, newTime: Long): Boolean {
+    fun advanceReplayCheckpoint(
+        expectedTime: Long,
+        newTime: Long,
+        expectedAccountGeneration: Long? = null
+    ): Boolean {
         require(expectedTime > 0L && newTime > expectedTime)
         val values = ContentValues().apply {
             put("last_processed_market_time", newTime)
             put("updated_at", System.currentTimeMillis())
         }
-        // A generic watermark advance must never clear a BLOCKED state. Recovery
-        // requires an explicit repair path, not an idle/no-op catch-up call.
-        return writableDatabase.update(
-            "offline_replay_checkpoint", values,
-            "id=1 AND last_processed_market_time=? AND status='READY'",
+        // A generic watermark advance must never clear a BLOCKED state. When
+        // called by replay, bind it to the account epoch so a reset cannot let
+        // stale work advance the newly-created account's checkpoint.
+        val where = buildString {
+            append("id=1 AND last_processed_market_time=? AND status='READY'")
+            if (expectedAccountGeneration != null) {
+                append(" AND EXISTS (SELECT 1 FROM paper_account WHERE id=1 AND created_at=?)")
+            }
+        }
+        val args = if (expectedAccountGeneration == null) {
             arrayOf(expectedTime.toString())
-        ) == 1
+        } else {
+            arrayOf(expectedTime.toString(), expectedAccountGeneration.toString())
+        }
+        return writableDatabase.update("offline_replay_checkpoint", values, where, args) == 1
     }
 
     fun markReplayBlocked(expectedTime: Long): Boolean {
