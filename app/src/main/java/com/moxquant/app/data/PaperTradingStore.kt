@@ -317,7 +317,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         db.beginTransaction()
         try {
-            val now = System.currentTimeMillis()
+            val previousGeneration = db.rawQuery(
+                "SELECT created_at FROM paper_account WHERE id=1", null
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            // Strictly monotonic even if two resets occur within the same millisecond.
+            val now = maxOf(System.currentTimeMillis(), previousGeneration + 1L)
             db.execSQL(
                 "UPDATE paper_account SET initial_cash=?,cash=?,quote_currency=?,created_at=?,auto_enabled=0,auto_symbol=NULL WHERE id=1",
                 arrayOf(initialCash, initialCash, currency.uppercase(), now)
