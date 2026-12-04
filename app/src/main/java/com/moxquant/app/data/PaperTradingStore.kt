@@ -651,8 +651,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     fun settleMarketCycle(
         markPrices: Map<String, Double>,
         fundingRowsBySymbol: Map<String, List<FundingObservation>>,
-        spreadBpsBySymbol: Map<String, Double> = emptyMap()
+        spreadBpsBySymbol: Map<String, Double> = emptyMap(),
+        marketTimeMillis: Long = System.currentTimeMillis()
     ): List<String> {
+        require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(markPrices.isNotEmpty()) { "Fresh mark prices are required for risk settlement." }
         markPrices.forEach { (symbol, mark) ->
             require(symbol.isNotBlank() && mark.isFinite() && mark > 0.0)
@@ -674,9 +676,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             }
             val liquidated = liquidateBreachedPositions(
                 markPrices = markPrices,
-                spreadBpsBySymbol = spreadBpsBySymbol
+                spreadBpsBySymbol = spreadBpsBySymbol,
+                marketTimeMillis = marketTimeMillis
             )
-            recordMarkToMarketSnapshot(markPrices)
+            recordMarkToMarketSnapshot(markPrices, minimumIntervalMillis = 0L, marketTimeMillis = marketTimeMillis)
             db.setTransactionSuccessful()
             return liquidated
         } finally {
@@ -699,8 +702,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         closeFeeRate: Double? = null,
         spreadBps: Double = 0.0,
         markPrices: Map<String, Double> = emptyMap(),
-        requireAutoEnabled: Boolean = false
+        requireAutoEnabled: Boolean = false,
+        marketTimeMillis: Long = marketTimeMillis
     ): PaperExecution {
+        require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
         require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
         require(confidenceThreshold in 0.5..0.99)
@@ -834,7 +839,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 put("id", decisionId); put("symbol", symbol); put("signal", normalizedSignal)
                 put("probability_up", probabilityUp); put("action", action)
                 put("rationale", rationale); put("source_open_time", sourceOpenTime)
-                put("created_at", System.currentTimeMillis())
+                put("created_at", marketTimeMillis)
             })
 
             var orderId: Long? = null
@@ -917,14 +922,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                         put("symbol", symbol); put("quantity", nextQuantity); put("average_entry", nextEntry)
                         put("leverage", nextLeverage); put("isolated_margin", nextMargin)
                         put("accumulated_funding", nextFunding)
-                        put("updated_at", System.currentTimeMillis())
+                        put("updated_at", marketTimeMillis)
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
                 orderId = db.insertOrThrow("paper_trades", null, ContentValues().apply {
                     put("symbol", symbol); put("side", action); put("quantity", quantity); put("price", executionPrice)
                     put("notional", notional); put("fee", fee); put("realized_pnl", realized)
                     put("signal", normalizedSignal); put("decision_id", decisionId)
-                    put("created_at", System.currentTimeMillis())
+                    put("created_at", marketTimeMillis)
                 })
             }
             val afterCash = db.rawQuery("SELECT cash FROM paper_account WHERE id=1", null).use {
@@ -949,7 +954,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     finalEquity.isFinite() && exposure.isFinite()
             ) { "Final account snapshot is invalid; trading stopped." }
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
-                put("timestamp", System.currentTimeMillis()); put("equity", finalEquity)
+                put("timestamp", marketTimeMillis); put("equity", finalEquity)
                 put("roi", finalEquity / initialCash - 1.0); put("gross_exposure", exposure)
             })
             db.setTransactionSuccessful()
@@ -966,8 +971,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
      */
     fun recordMarkToMarketSnapshot(
         markPrices: Map<String, Double>,
-        minimumIntervalMillis: Long = 300_000L
+        minimumIntervalMillis: Long = 300_000L,
+        marketTimeMillis: Long = System.currentTimeMillis()
     ): Boolean {
+        require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(minimumIntervalMillis >= 0L)
         val db = writableDatabase
         db.beginTransaction()
@@ -1000,7 +1007,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 grossExposure += abs(position.second * mark)
             }
             if (!unrealized.isFinite() || !grossExposure.isFinite()) return false
-            val now = System.currentTimeMillis()
+            val now = marketTimeMillis
             val lastTimestamp = db.rawQuery(
                 "SELECT timestamp FROM paper_snapshots ORDER BY id DESC LIMIT 1", null
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
@@ -1093,8 +1100,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         maintenanceMarginRate: Double = 0.005,
         liquidationFeeRate: Double = 0.005,
         spreadBpsBySymbol: Map<String, Double> = emptyMap(),
-        maintenanceTiers: List<MaintenanceMarginTier> = emptyList()
+        maintenanceTiers: List<MaintenanceMarginTier> = emptyList(),
+        marketTimeMillis: Long = System.currentTimeMillis()
     ): List<String> {
+        require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
         require(liquidationFeeRate.isFinite() && liquidationFeeRate in 0.0..0.05)
         val db = writableDatabase
@@ -1173,7 +1182,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 cash += netRealized
                 require(cash.isFinite()) { "Post-liquidation account cash is invalid." }
                 val decisionId = UUID.randomUUID().toString()
-                val now = System.currentTimeMillis()
+                val now = marketTimeMillis
                 val side = closeSide
                 db.insertOrThrow("paper_decisions", null, ContentValues().apply {
                     put("id", decisionId); put("symbol", position.symbol)
@@ -1225,7 +1234,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                             snapshotEquity.isFinite()
                     ) { "Post-liquidation snapshot is invalid; liquidation stopped." }
                     db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
-                        put("timestamp", System.currentTimeMillis()); put("equity", snapshotEquity)
+                        put("timestamp", marketTimeMillis); put("equity", snapshotEquity)
                         put("roi", if (initial > 0.0) snapshotEquity / initial - 1.0 else 0.0)
                         put("gross_exposure", remainingGross)
                     })
