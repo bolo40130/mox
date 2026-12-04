@@ -22,6 +22,14 @@ data class SynchronizedReplayWindow(
     val frames: List<SynchronizedReplayFrame>
 )
 
+enum class ReplayExitReason { LIQUIDATION, STOP_LOSS }
+
+data class ReplayIntrabarExit(
+    val reason: ReplayExitReason,
+    /** Conservative executable threshold; OHLC cannot reveal the exact path. */
+    val triggerPrice: Double
+)
+
 /**
  * Builds a deterministic, gap-free replay window from fully closed mark-price bars.
  * The checkpoint is a wall-clock watermark; the first bar begins at the next
@@ -321,6 +329,40 @@ object OfflineReplayPlanner {
      * If both liquidation and stop thresholds were crossed in one bar, choose
      * liquidation first so the replay never assumes the more favorable outcome.
      */
+    /**
+     * Side-aware intrabar risk check. Longs are exposed to the bar low and
+     * shorts to the bar high. If both thresholds are crossed, liquidation
+     * wins regardless of the unknowable intrabar path.
+     */
+    fun intrabarExit(
+        candle: Candle,
+        signedQuantity: Double,
+        liquidationPrice: Double?,
+        stopPrice: Double?
+    ): ReplayIntrabarExit? {
+        require(signedQuantity.isFinite() && signedQuantity != 0.0)
+        require(candle.low.isFinite() && candle.high.isFinite() &&
+            candle.low > 0.0 && candle.high >= candle.low
+        ) { "Invalid mark-price range for intrabar risk evaluation." }
+        fun crossed(level: Double?): Boolean {
+            if (level == null) return false
+            require(level.isFinite() && level > 0.0) { "Risk threshold must be a positive finite price." }
+            return if (signedQuantity > 0.0) candle.low <= level else candle.high >= level
+        }
+        return when {
+            crossed(liquidationPrice) -> ReplayIntrabarExit(
+                ReplayExitReason.LIQUIDATION, liquidationPrice!!
+            )
+            crossed(stopPrice) -> ReplayIntrabarExit(ReplayExitReason.STOP_LOSS, stopPrice!!)
+            else -> null
+        }
+    }
+
+    /**
+     * Legacy direction-agnostic helper retained for existing callers/tests.
+     * New replay settlement must use intrabarExit with the position side.
+     */
+    @Deprecated("Use side-aware intrabarExit with the signed position quantity.")
     fun conservativeExit(
         candle: Candle,
         liquidationPrice: Double?,
@@ -329,7 +371,6 @@ object OfflineReplayPlanner {
         fun crossed(level: Double?): Boolean =
             level != null && level.isFinite() && level > 0.0 &&
                 candle.low <= level && candle.high >= level
-
         return when {
             crossed(liquidationPrice) -> "LIQUIDATION"
             crossed(stopPrice) -> "STOP_LOSS"

@@ -96,6 +96,39 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun intrabarExitUsesLowForLongAndHighForShort() {
+        val bar = candle(60_000L)
+        assertEquals(
+            ReplayIntrabarExit(ReplayExitReason.LIQUIDATION, 95.0),
+            OfflineReplayPlanner.intrabarExit(bar, 2.0, 95.0, 92.0)
+        )
+        assertEquals(
+            ReplayIntrabarExit(ReplayExitReason.STOP_LOSS, 105.0),
+            OfflineReplayPlanner.intrabarExit(bar, 2.0, 80.0, 105.0)
+        )
+        assertEquals(
+            ReplayIntrabarExit(ReplayExitReason.LIQUIDATION, 105.0),
+            OfflineReplayPlanner.intrabarExit(bar, -2.0, 105.0, 108.0)
+        )
+        assertEquals(
+            ReplayIntrabarExit(ReplayExitReason.STOP_LOSS, 108.0),
+            OfflineReplayPlanner.intrabarExit(bar, -2.0, 120.0, 108.0)
+        )
+        assertEquals(null, OfflineReplayPlanner.intrabarExit(bar, -2.0, 120.0, 115.0))
+    }
+
+    @Test
+    fun intrabarExitRejectsInvalidRiskInputs() {
+        val bar = candle(60_000L)
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.intrabarExit(bar, 0.0, 95.0, null)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.intrabarExit(bar, 1.0, Double.NaN, null)
+        }
+    }
+
+    @Test
     fun planReturnsChronologicalFullyClosedBarsAfterCheckpoint() {
         val bars = listOf(candle(60_000L), candle(120_000L), candle(180_000L))
         val result = OfflineReplayPlanner.plan(
