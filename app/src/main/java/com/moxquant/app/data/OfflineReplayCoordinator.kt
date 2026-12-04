@@ -96,8 +96,12 @@ class OfflineReplayCoordinator(
         // the foreground worker. This is downloaded before ledger transactions.
         if (autoSymbol != null) {
             val pairedSymbol = if (autoSymbol == "BTCUSDT") "ETHUSDT" else "BTCUSDT"
-            repository.syncHistory(autoSymbol, interval, 60)
-            repository.syncHistory(pairedSymbol, interval, 60)
+            repository.syncReplayContextHistory(
+                autoSymbol, interval, checkpoint.lastProcessedMarketTime, 800
+            )
+            repository.syncReplayContextHistory(
+                pairedSymbol, interval, checkpoint.lastProcessedMarketTime, 800
+            )
             repository.syncRecentFunding(autoSymbol, 365)
         }
 

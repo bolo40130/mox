@@ -18,6 +18,38 @@ class MarketRepository(
      * Downloads and persists historical mark-price OHLC for offline risk replay.
      * This data is intentionally stored separately from trade-price candles.
      */
+    /**
+     * Backfills a bounded pre-checkpoint trade-candle window for deterministic
+     * historical model inference. The exclusive end is checkpoint+1, so no
+     * candle after the last processed market time can enter the model context.
+     */
+    suspend fun syncReplayContextHistory(
+        symbol: String,
+        interval: String,
+        checkpointTime: Long,
+        lookbackBars: Int = 800
+    ): List<Candle> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(checkpointTime > 0L && lookbackBars in 60..5_000)
+        val intervalMillis = when (interval) {
+            "1h" -> 3_600_000L
+            else -> throw IllegalArgumentException("Unsupported replay context interval: $interval")
+        }
+        val startIndex = (checkpointTime / intervalMillis - lookbackBars - 1L).coerceAtLeast(0L)
+        val startTime = Math.multiplyExact(startIndex, intervalMillis)
+        val endExclusive = Math.addExact(checkpointTime, 1L)
+        val rows = api.fetchHistoricalCandlesBetween(
+            symbol, interval, startTime, endExclusive
+        ).filter { isValidCandle(it, interval) }
+            .distinctBy { it.openTime }
+            .sortedBy { it.openTime }
+        require(rows.isNotEmpty()) {
+            "No pre-checkpoint context candles were returned for $symbol."
+        }
+        local.saveCandles(symbol, interval, rows)
+        return rows
+    }
+
     suspend fun syncMarkPriceHistory(
         symbol: String,
         interval: String,
