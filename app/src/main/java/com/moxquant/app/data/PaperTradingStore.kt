@@ -730,7 +730,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 )
             }
 
-            if (recordSnapshot) {
+            // Auto-replay normally records its frame snapshot in executeForecast.
+            // If risk settlement forced an exit, the coordinator skips that forecast,
+            // so this frame must still persist its final post-exit equity exactly once.
+            if (recordSnapshot || liquidated.isNotEmpty() || stopped.isNotEmpty()) {
                 recordMarkToMarketSnapshot(
                     markPrices = frame.markCandles.mapValues { it.value.close },
                     minimumIntervalMillis = 0L,
