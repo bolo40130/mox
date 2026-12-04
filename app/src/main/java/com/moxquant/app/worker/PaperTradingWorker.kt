@@ -64,10 +64,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 )
             }
             // The coordinator owns AI decisions for every fully closed 1h bar.
-            // Do not execute a second live forecast for the same source candle.
-            if (replay.skippedReason != null && runAttemptCount < 2) {
-                return@withContext Result.success()
-            }
+            // No second live forecast is run for a candle already represented by the replay watermark.
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled

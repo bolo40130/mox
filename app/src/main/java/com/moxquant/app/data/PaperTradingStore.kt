@@ -579,6 +579,44 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Moves the replay watermark forward after a user-initiated live execution.
+     * This prevents a position opened mid-candle from being retroactively exposed
+     * to the earlier part of that candle's OHLC range.
+     */
+    fun advanceReplayCheckpointTo(eventTime: Long): Boolean {
+        require(eventTime > 0L)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val current = db.rawQuery(
+                "SELECT last_processed_market_time,status FROM offline_replay_checkpoint WHERE id=1",
+                null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getLong(0) to cursor.getString(1)
+            } ?: return false
+            if (current.second != "READY") return false
+            if (eventTime <= current.first) {
+                db.setTransactionSuccessful()
+                return true
+            }
+            val updated = db.update(
+                "offline_replay_checkpoint",
+                ContentValues().apply {
+                    put("last_processed_market_time", eventTime)
+                    put("updated_at", System.currentTimeMillis())
+                },
+                "id=1 AND last_processed_market_time=? AND status='READY'",
+                arrayOf(current.first.toString())
+            )
+            check(updated == 1) { "Replay checkpoint changed during live-event watermark update." }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun advanceReplayCheckpoint(expectedTime: Long, newTime: Long): Boolean {
         require(expectedTime > 0L && newTime > expectedTime)
         val values = ContentValues().apply {
@@ -628,7 +666,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             // This prevents replaying candles from periods when automation was off
             // (or for a previous symbol) as if the strategy had been active.
             db.execSQL(
-                "UPDATE offline_replay_checkpoint SET last_processed_market_time=?,updated_at=?,status='READY' WHERE id=1",
+                "UPDATE offline_replay_checkpoint SET last_processed_market_time=?,updated_at=?,status=CASE WHEN status='BLOCKED' THEN 'BLOCKED' ELSE 'READY' END WHERE id=1",
                 arrayOf(now, now)
             )
             db.setTransactionSuccessful()

@@ -496,6 +496,17 @@ private fun MoxApp() {
                             paperBusy = true
                             runCatching {
                                 withContext(Dispatchers.IO) {
+                                    val currentAccount = paperStore.account()
+                                    val activeSymbol = currentAccount?.autoSymbol
+                                    val activeModel = activeSymbol?.let {
+                                        File(context.filesDir, "models/" + it + "_1h_4.json")
+                                    }
+                                    val catchUp = replayCoordinator.catchUp(
+                                        modelFile = activeModel, horizon = 4
+                                    )
+                                    check(catchUp.skippedReason == null) {
+                                        catchUp.skippedReason ?: "历史结算未完成。"
+                                    }
                                     if (enabled) {
                                         require(modelFile.isFile) { "请先训练当前市场的 1h / 4-bar 模型。" }
                                         paperStore.setAutoEnabled(true, symbol)
@@ -566,6 +577,16 @@ private fun MoxApp() {
                                     }.toMap()
                                     val currentTicker = currentTickers[symbol]
                                         ?: throw IllegalStateException("当前交易币种缺少新鲜 Mark Price，已停止手动交易。")
+                                    val activeAccount = paperStore.account()
+                                    val activeModel = activeAccount?.autoSymbol?.let {
+                                        File(context.filesDir, "models/" + it + "_1h_4.json")
+                                    }
+                                    val replay = replayCoordinator.catchUp(
+                                        modelFile = activeModel, horizon = 4
+                                    )
+                                    check(replay.skippedReason == null) {
+                                        replay.skippedReason ?: "历史结算未完成，已停止手动交易。"
+                                    }
                                     val currentMarks = currentTickers.mapValues { it.value.markPrice }
                                     val spreads = currentTickers.mapNotNull { (marketSymbol, ticker) ->
                                         ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
@@ -592,6 +613,10 @@ private fun MoxApp() {
                                             spreadBps = spreads[symbol] ?: 0.0,
                                             markPrices = currentMarks
                                         )
+                                    }.also {
+                                        check(paperStore.advanceReplayCheckpointTo(marketNow)) {
+                                            "历史回放状态异常，无法安全更新手动交易时间水位。"
+                                        }
                                     }
                                 }
                                 refreshPaperState()
