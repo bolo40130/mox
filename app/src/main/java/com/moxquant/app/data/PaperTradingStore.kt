@@ -824,17 +824,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "UPDATE paper_account SET auto_enabled=?,auto_symbol=? WHERE id=1",
                 arrayOf(if (enabled) 1 else 0, if (enabled) symbol else null)
             )
-            // A strategy's enabled interval begins at the user's explicit toggle.
+            // Enabling starts a new strategy interval. Disabling deliberately keeps
+            // the watermark so the next risk-only replay can still settle open positions.
             // Never clear a blocked checkpoint or move its failure watermark.
             db.execSQL(
                 """UPDATE offline_replay_checkpoint
                    SET last_processed_market_time=CASE
-                       WHEN status='BLOCKED' THEN last_processed_market_time ELSE ?
+                       WHEN ?=1 AND status<>'BLOCKED' THEN ?
+                       ELSE last_processed_market_time
                    END,
                    updated_at=?,
                    status=CASE WHEN status='BLOCKED' THEN 'BLOCKED' ELSE 'READY' END
                    WHERE id=1""".trimIndent(),
-                arrayOf(now, now)
+                arrayOf(if (enabled) 1 else 0, now, now)
             )
             db.setTransactionSuccessful()
         } finally {
