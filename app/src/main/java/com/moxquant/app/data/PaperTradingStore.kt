@@ -481,6 +481,103 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Settles one already-validated historical frame inside the caller's replay
+     * transaction. Funding is applied at its exchange mark prices first; when
+     * OHLC cannot establish whether an intrabar liquidation preceded a funding
+     * event, this ordering is deliberately conservative for isolated risk.
+     *
+     * Historical AI entries are handled by the replay coordinator separately;
+     * this method only settles existing positions, funding, liquidations and
+     * the frame equity snapshot.
+     */
+    fun settleReplayFrame(
+        frame: SynchronizedReplayFrame,
+        spreadBpsBySymbol: Map<String, Double> = emptyMap(),
+        maintenanceMarginRate: Double = 0.005,
+        liquidationFeeRate: Double = 0.005
+    ): List<String> {
+        require(frame.openTime > 0L && frame.closeTime >= frame.openTime)
+        require(frame.tradeCandles.isNotEmpty() &&
+            frame.tradeCandles.keys == frame.markCandles.keys
+        ) { "Replay frame must contain aligned trade and mark candles." }
+        require(frame.fundingEventsBySymbol.isEmpty() ||
+            frame.fundingEventsBySymbol.keys == frame.tradeCandles.keys
+        ) { "Replay funding events must cover every frame symbol." }
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
+        require(liquidationFeeRate.isFinite() && liquidationFeeRate in 0.0..0.05)
+        spreadBpsBySymbol.forEach { (symbol, spread) ->
+            require(symbol in frame.tradeCandles && spread.isFinite() && spread in 0.0..19_999.0)
+        }
+        frame.markCandles.forEach { (symbol, candle) ->
+            require(
+                candle.openTime == frame.openTime && candle.closeTime == frame.closeTime &&
+                    candle.open.isFinite() && candle.high.isFinite() &&
+                    candle.low.isFinite() && candle.close.isFinite() &&
+                    candle.open > 0.0 && candle.high >= maxOf(candle.open, candle.close, candle.low) &&
+                    candle.low > 0.0 && candle.low <= minOf(candle.open, candle.close, candle.high)
+            ) { "Invalid replay mark candle for $symbol." }
+        }
+
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            frame.tradeCandles.keys.sorted().forEach { symbol ->
+                val fallbackMark = frame.markCandles.getValue(symbol).close
+                val events = frame.fundingEventsBySymbol[symbol].orEmpty()
+                require(events.zipWithNext().all { (a, b) -> a.fundingTime < b.fundingTime }) {
+                    "Replay funding events must be strictly chronological for $symbol."
+                }
+                require(events.all { it.fundingTime > 0L && it.fundingTime <= frame.closeTime }) {
+                    "Replay funding event falls outside its frame for $symbol."
+                }
+                // A missing event mark is tolerated only when no position is open;
+                // applyFunding rejects it for an open position rather than guessing.
+                if (events.isNotEmpty()) applyFunding(symbol, events, fallbackMark)
+            }
+
+            val currentPositions = positions()
+            val riskMarks = currentPositions.associate { position ->
+                val candle = frame.markCandles[position.symbol]
+                    ?: throw IllegalStateException(
+                        "Historical mark candle missing for open position ${position.symbol}."
+                    )
+                val liquidationTrigger = OfflineReplayPlanner.liquidationTriggerPrice(
+                    position, candle, maintenanceMarginRate
+                )
+                val conservativeMark = if (liquidationTrigger == null) {
+                    candle.close
+                } else if (position.quantity > 0.0) {
+                    liquidationTrigger * (1.0 - 1e-9)
+                } else {
+                    liquidationTrigger * (1.0 + 1e-9)
+                }
+                position.symbol to conservativeMark
+            }
+
+            val liquidated = if (riskMarks.isEmpty()) emptyList() else {
+                liquidateBreachedPositions(
+                    markPrices = riskMarks,
+                    liquidationFeeRate = liquidationFeeRate,
+                    spreadBpsBySymbol = spreadBpsBySymbol,
+                    marketTimeMillis = frame.closeTime
+                )
+            }
+
+            if (liquidated.isEmpty()) {
+                recordMarkToMarketSnapshot(
+                    markPrices = frame.markCandles.mapValues { it.value.close },
+                    minimumIntervalMillis = 0L,
+                    marketTimeMillis = frame.closeTime
+                )
+            }
+            db.setTransactionSuccessful()
+            return liquidated
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun advanceReplayCheckpoint(expectedTime: Long, newTime: Long): Boolean {
         require(expectedTime > 0L && newTime > expectedTime)
         val values = ContentValues().apply {

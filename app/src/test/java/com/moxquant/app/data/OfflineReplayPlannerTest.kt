@@ -118,6 +118,27 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun liquidationTriggerUsesLongLowAndShortHigh() {
+        val long = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
+        val short = PaperPosition("ETHUSDT", -1.0, 100.0, 10.0, 10.0, 0.0)
+        val longBar = Candle(60_000L, 100.0, 105.0, 90.0, 100.0, 1.0, 119_999L)
+        val shortBar = Candle(60_000L, 100.0, 110.0, 95.0, 100.0, 1.0, 119_999L)
+
+        val longTrigger = OfflineReplayPlanner.liquidationTriggerPrice(long, longBar)
+        val shortTrigger = OfflineReplayPlanner.liquidationTriggerPrice(short, shortBar)
+
+        org.junit.Assert.assertNotNull(longTrigger)
+        org.junit.Assert.assertNotNull(shortTrigger)
+        org.junit.Assert.assertTrue(longTrigger!! > longBar.low)
+        org.junit.Assert.assertTrue(shortTrigger!! < shortBar.high)
+        org.junit.Assert.assertNull(
+            OfflineReplayPlanner.liquidationTriggerPrice(
+                long, longBar.copy(low = 95.0, high = 105.0)
+            )
+        )
+    }
+
+    @Test
     fun intrabarExitRejectsInvalidRiskInputs() {
         val bar = candle(60_000L)
         assertThrows(IllegalArgumentException::class.java) {

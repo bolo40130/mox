@@ -359,6 +359,36 @@ object OfflineReplayPlanner {
     }
 
     /**
+     * Returns the conservative liquidation trigger touched by a closed mark bar.
+     * The current v1.0 simulator uses the default 0.5% maintenance rate here;
+     * the ledger settlement rechecks the breach before booking the forced close.
+     */
+    fun liquidationTriggerPrice(
+        position: PaperPosition,
+        candle: Candle,
+        maintenanceMarginRate: Double = 0.005
+    ): Double? {
+        require(position.quantity.isFinite() && position.quantity != 0.0)
+        require(position.averageEntry.isFinite() && position.averageEntry > 0.0)
+        require(position.leverage.isFinite() && position.leverage in 1.0..200.0)
+        require(position.isolatedMargin.isFinite() && position.isolatedMargin >= 0.0)
+        require(position.accumulatedFunding.isFinite())
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
+        val margin = position.isolatedMargin.takeIf { it > 0.0 }
+            ?: kotlin.math.abs(position.quantity * position.averageEntry) / position.leverage
+        val tier = PaperRiskRules.maintenanceTierForNotional(
+            kotlin.math.abs(position.quantity * candle.close), emptyList(), maintenanceMarginRate
+        )
+        val liquidationPrice = PaperRiskRules.estimateLiquidationPrice(
+            position.quantity, position.averageEntry, margin, position.accumulatedFunding,
+            tier.maintenanceMarginRate, tier.maintenanceAmount
+        ) ?: return null
+        return intrabarExit(candle, position.quantity, liquidationPrice, null)
+            ?.takeIf { it.reason == ReplayExitReason.LIQUIDATION }
+            ?.triggerPrice
+    }
+
+    /**
      * Legacy direction-agnostic helper retained for existing callers/tests.
      * New replay settlement must use intrabarExit with the position side.
      */
