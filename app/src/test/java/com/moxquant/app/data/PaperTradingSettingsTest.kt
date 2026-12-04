@@ -12,6 +12,7 @@ class PaperTradingSettingsTest {
         assertEquals(1.0, settings.leverage, 0.000001)
         assertEquals(0.0007, settings.openFeeRate, 0.000001)
         assertEquals(0.0007, settings.closeFeeRate, 0.000001)
+        assertEquals(null, settings.stopLossPercent)
     }
 
     @Test fun acceptsTwoHundredTimesAsConfiguredMaximum() {
@@ -36,6 +37,18 @@ class PaperTradingSettingsTest {
     @Test fun rejectsFeeRateAboveTenPercent() {
         assertThrows(IllegalArgumentException::class.java) {
             PaperTradingSettings(openFeeRate = 0.1001).validate()
+        }
+    }
+
+    @Test fun stopLossIsOptionalAndValidatesConfiguredPercentages() {
+        PaperTradingSettings().validate()
+        PaperTradingSettings(stopLossPercent = 0.1).validate()
+        PaperTradingSettings(stopLossPercent = 99.0).validate()
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperTradingSettings(stopLossPercent = 0.09).validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperTradingSettings(stopLossPercent = 100.0).validate()
         }
     }
 

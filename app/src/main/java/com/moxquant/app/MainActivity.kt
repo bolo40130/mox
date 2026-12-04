@@ -602,16 +602,16 @@ private fun MoxApp() {
                                     val fundingRowsBySymbol = currentTickers.keys.associateWith {
                                         localStore.loadFunding(it)
                                     }
-                                    val liquidated = paperStore.settleMarketCycle(
+                                    val forcedExits = paperStore.settleMarketCycle(
                                         markPrices = currentMarks,
                                         fundingRowsBySymbol = fundingRowsBySymbol,
                                         spreadBpsBySymbol = spreads,
                                         marketTimeMillis = marketNow
                                     )
-                                    if (symbol in liquidated) {
+                                    if (symbol in forcedExits) {
                                         PaperExecution(
-                                            "LIQUIDATION", false, null,
-                                            "该币种仓位已触发模拟强平，本轮不再重新开仓。"
+                                            "RISK_EXIT", false, null,
+                                            "该币种仓位已触发模拟强平或止损，本轮不再重新开仓。"
                                         )
                                     } else {
                                         paperStore.executeForecast(
