@@ -712,6 +712,9 @@ private fun PaperTradingPage(
     modifier: Modifier = Modifier
 ) {
     var draftSettings by remember(settings) { mutableStateOf(settings) }
+    var stopLossText by remember(settings) {
+        mutableStateOf(settings.stopLossPercent?.let { String.format(Locale.US, "%.2f", it) } ?: "")
+    }
     var showResetConfirm by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState())
@@ -860,13 +863,31 @@ private fun PaperTradingPage(
                         onValueChange = { draftSettings = draftSettings.copy(closeFeeRate = it.toDouble()) },
                         valueRange = 0f..0.10f, steps = 99
                     )
+                    OutlinedTextField(
+                        value = stopLossText,
+                        onValueChange = { next ->
+                            stopLossText = next
+                            draftSettings = draftSettings.copy(
+                                stopLossPercent = if (next.isBlank()) null else next.toDoubleOrNull()
+                            )
+                        },
+                        label = { Text("止损幅度 (%)，留空关闭") },
+                        singleLine = true,
+                        isError = stopLossText.isNotBlank() &&
+                            (stopLossText.toDoubleOrNull()?.let { it !in 0.1..99.0 } != false),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("止损按开仓均价计算；多仓下跌触发、空仓上涨触发。留空表示不启用止损，不会自动套用默认百分比。",
+                        color = TextMuted, fontSize = 9.sp)
                     Text("200x 是软件模拟上限，不代表所有币种/仓位都能使用。强平按标记价格和简化维持保证金率检查，不等同于币安实时档位、保险基金或交易所强平引擎。",
                         color = Gold, fontSize = 9.sp)
                     Text("强平检查发生在行情刷新和自动任务执行时（自动任务约每 15 分钟），不是实时监控；快速波动可能跳过模拟触发价。请仅用于模拟与压力测试。",
                         color = Down, fontSize = 9.sp)
                     Button(
                         onClick = { onSettingsChange(draftSettings) },
-                        enabled = !busy && draftSettings != settings,
+                        enabled = !busy && draftSettings != settings &&
+                            (stopLossText.isBlank() ||
+                                stopLossText.toDoubleOrNull()?.let { it in 0.1..99.0 } == true),
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)
                     ) { Text("保存模拟参数") }

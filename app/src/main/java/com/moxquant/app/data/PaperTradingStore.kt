@@ -29,13 +29,19 @@ data class PaperTradingSettings(
     val leverage: Double = 1.0,
     val feesEnabled: Boolean = true,
     val openFeeRate: Double = 0.0007,
-    val closeFeeRate: Double = 0.0007
+    val closeFeeRate: Double = 0.0007,
+    /** Null disables stop-loss; no percentage is assumed for existing accounts. */
+    val stopLossPercent: Double? = null
 ) {
     fun validate() {
         require(positionFraction.isFinite() && positionFraction in 0.01..1.0)
         require(leverage.isFinite() && leverage in 1.0..200.0)
         require(openFeeRate.isFinite() && openFeeRate in 0.0..0.10)
         require(closeFeeRate.isFinite() && closeFeeRate in 0.0..0.10)
+        require(stopLossPercent == null ||
+            (stopLossPercent.isFinite() && stopLossPercent in 0.1..99.0)) {
+            "Stop-loss distance must be between 0.1% and 99%, or left blank to disable."
+        }
     }
 }
 
@@ -93,7 +99,7 @@ data class PaperExecution(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 5
+    context.applicationContext, "mox-paper.db", null, 6
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -195,7 +201,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             leverage REAL NOT NULL DEFAULT 1.0,
             fees_enabled INTEGER NOT NULL DEFAULT 1,
             open_fee_rate REAL NOT NULL DEFAULT 0.0007,
-            close_fee_rate REAL NOT NULL DEFAULT 0.0007
+            close_fee_rate REAL NOT NULL DEFAULT 0.0007,
+            stop_loss_percent REAL
         )""")
         db.insertWithOnConflict("paper_settings", null, ContentValues().apply {
             put("id", 1); put("position_fraction", 0.20); put("leverage", 1.0)
@@ -244,15 +251,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 status TEXT NOT NULL
             )""")
         }
+        if (oldVersion < 6) {
+            ensureColumn(db, "paper_settings", "stop_loss_percent", "REAL")
+        }
     }
 
     fun settings(): PaperTradingSettings = readableDatabase.rawQuery(
-        "SELECT position_fraction,leverage,fees_enabled,open_fee_rate,close_fee_rate FROM paper_settings WHERE id=1",
+        "SELECT position_fraction,leverage,fees_enabled,open_fee_rate,close_fee_rate,stop_loss_percent FROM paper_settings WHERE id=1",
         null
     ).use { cursor ->
         if (!cursor.moveToFirst()) PaperTradingSettings() else PaperTradingSettings(
             cursor.getDouble(0), cursor.getDouble(1), cursor.getInt(2) == 1,
-            cursor.getDouble(3), cursor.getDouble(4)
+            cursor.getDouble(3), cursor.getDouble(4),
+            if (cursor.isNull(5)) null else cursor.getDouble(5)
         )
     }
 
@@ -262,6 +273,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             put("id", 1); put("position_fraction", settings.positionFraction)
             put("leverage", settings.leverage); put("fees_enabled", if (settings.feesEnabled) 1 else 0)
             put("open_fee_rate", settings.openFeeRate); put("close_fee_rate", settings.closeFeeRate)
+            if (settings.stopLossPercent == null) putNull("stop_loss_percent")
+            else put("stop_loss_percent", settings.stopLossPercent)
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
