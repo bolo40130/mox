@@ -525,10 +525,15 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         spreadBpsBySymbol.forEach { (symbol, spread) ->
             require(symbol in markPrices && spread.isFinite() && spread in 0.0..19_999.0)
         }
-        val stopLossPercent = settings().stopLossPercent ?: return emptyList()
         val db = writableDatabase
         db.beginTransaction()
         try {
+            val feeSettings = settings()
+            val stopLossPercent = feeSettings.stopLossPercent
+            if (stopLossPercent == null) {
+                db.setTransactionSuccessful()
+                return emptyList()
+            }
             val account = db.rawQuery(
                 "SELECT initial_cash,cash FROM paper_account WHERE id=1", null
             ).use { cursor ->
@@ -536,7 +541,6 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             } ?: return emptyList()
             require(account.first.isFinite() && account.first > 0.0 && account.second.isFinite())
             var cash = account.second
-            val feeSettings = settings()
             val openPositions = positions()
             val missing = openPositions.map { it.symbol }.filterNot { it in markPrices }
             check(missing.isEmpty()) {
@@ -991,7 +995,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 spreadBpsBySymbol = spreadBpsBySymbol,
                 marketTimeMillis = marketTimeMillis
             )
-            recordMarkToMarketSnapshot(markPrices, minimumIntervalMillis = 0L, marketTimeMillis = marketTimeMillis)
+            if (liquidated.isEmpty() && stopped.isEmpty()) {
+                recordMarkToMarketSnapshot(
+                    markPrices, minimumIntervalMillis = 0L, marketTimeMillis = marketTimeMillis
+                )
+            }
             db.setTransactionSuccessful()
             return liquidated + stopped
         } finally {
