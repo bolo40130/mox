@@ -2,6 +2,8 @@ package com.moxquant.app.data
 
 import com.moxquant.app.model.MobileQuantModel
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Runs bounded, deterministic offline settlement when the app returns online.
@@ -50,7 +52,7 @@ class OfflineReplayCoordinator(
         val openSymbols = store.positions().map { it.symbol }.distinct().toSet()
         val autoSymbol = if (account.autoEnabled) account.autoSymbol else null
         if (account.autoEnabled) {
-            if (autoSymbol !in setOf("BTCUSDT", "ETHUSDT")) {
+            if (autoSymbol == null || autoSymbol !in setOf("BTCUSDT", "ETHUSDT")) {
                 return OfflineReplayResult(
                     0, checkpoint.lastProcessedMarketTime, emptyList(),
                     "Automatic replay requires a configured BTCUSDT or ETHUSDT symbol."
@@ -133,6 +135,37 @@ class OfflineReplayCoordinator(
             }
         }
 
+        // Forecasts are pure historical calculations, so prepare them before
+        // opening SQLite write transactions. Each prefix is cut off at that
+        // candle's open time to prevent any future-data leakage.
+        val forecastsByOpenTime = if (autoSymbol == null) {
+            emptyMap()
+        } else withContext(Dispatchers.Default) {
+            withFunding.frames.associate { frame ->
+                val primaryPrefix = (primaryHistory + frame.tradeCandles.getValue(autoSymbol))
+                    .asSequence()
+                    .filter { it.openTime <= frame.openTime }
+                    .distinctBy { it.openTime }
+                    .sortedBy { it.openTime }
+                    .toList()
+                val pairedPrefix = pairedHistory.filter { it.openTime <= frame.openTime }
+                val fundingPrefix = fundingContext.filter { it.fundingTime <= frame.openTime }
+                val openInterestPrefix = openInterestContext.filter { it.timestamp <= frame.openTime }
+                val newsPrefix = newsContext.filter { it.publishedAt <= frame.openTime }
+                val asset = if (autoSymbol == "BTCUSDT") "BTC" else "ETH"
+                val forecast = MobileQuantModel.predict(
+                    primaryPrefix, horizon, modelFile!!, asset,
+                    fundingPrefix, openInterestPrefix, newsPrefix, pairedPrefix
+                ) ?: throw IllegalStateException(
+                    "Historical AI inference failed at ${frame.openTime}; no ledger batch was started."
+                )
+                check(forecast.sourceOpenTime == frame.openTime) {
+                    "Historical AI model returned a stale or misaligned candle timestamp."
+                }
+                frame.openTime to forecast
+            }
+        }
+
         var expectedCheckpoint = checkpoint.lastProcessedMarketTime
         val liquidated = linkedSetOf<String>()
         var processed = 0
@@ -151,23 +184,8 @@ class OfflineReplayCoordinator(
                 liquidated += frameLiquidations
 
                 if (autoSymbol != null && autoSymbol !in frameLiquidations) {
-                    val primaryPrefix = (primaryHistory + frame.tradeCandles.getValue(autoSymbol))
-                        .asSequence()
-                        .filter { it.openTime <= frame.openTime }
-                        .distinctBy { it.openTime }
-                        .sortedBy { it.openTime }
-                        .toList()
-                    val pairedPrefix = pairedHistory.filter { it.openTime <= frame.openTime }
-                    val fundingPrefix = fundingContext.filter { it.fundingTime <= frame.openTime }
-                    val openInterestPrefix = openInterestContext.filter { it.timestamp <= frame.openTime }
-                    val newsPrefix = newsContext.filter { it.publishedAt <= frame.openTime }
-                    val asset = if (autoSymbol == "BTCUSDT") "BTC" else "ETH"
-                    val forecast = MobileQuantModel.predict(
-                        primaryPrefix, horizon, modelFile!!, asset,
-                        fundingPrefix, openInterestPrefix, newsPrefix, pairedPrefix
-                    ) ?: throw IllegalStateException(
-                        "Historical AI inference failed at ${frame.openTime}; this batch was rolled back and the checkpoint was not advanced."
-                    )
+                    val forecast = forecastsByOpenTime[frame.openTime]
+                        ?: throw IllegalStateException("Historical AI forecast is missing for ${frame.openTime}.")
                     val markPrices = frame.markCandles.mapValues { it.value.close }
                     val execution = store.executeForecast(
                         symbol = autoSymbol,
