@@ -1101,7 +1101,13 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     existingMargin.isFinite() && existingMargin >= 0.0 &&
                     existingFunding.isFinite()
             ) { "Stored position values are invalid; trading stopped." }
-            val portfolioMarks = markPrices + (symbol to price)
+            // Execution price determines fills and fees; mark price determines
+            // unrealized equity, exposure and margin. Historical replay supplies
+            // distinct trade-close and mark-close values for the same candle.
+            val symbolMark = markPrices[symbol]?.takeIf { it.isFinite() && it > 0.0 }
+                ?: if (abs(current) < 1e-12) price
+                else throw IllegalStateException("Fresh mark price unavailable for open position $symbol.")
+            val portfolioMarks = markPrices + (symbol to symbolMark)
             val portfolioUnrealized = db.rawQuery(
                 "SELECT symbol,quantity,average_entry FROM paper_positions", null
             ).use { cursor ->
@@ -1209,9 +1215,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 require(nextCash.isFinite() && fee.isFinite() && fee >= 0.0 && realized.isFinite()) {
                     "Trade accounting values are invalid; trading stopped."
                 }
-                val currentSymbolUnrealized = current * (price - existing.second)
+                val currentSymbolUnrealized = current * (symbolMark - existing.second)
                 val nextUnrealized = portfolioUnrealized - currentSymbolUnrealized +
-                    nextQuantity * (price - nextEntry)
+                    nextQuantity * (symbolMark - nextEntry)
                 val nextEquity = nextCash + nextUnrealized
                 require(nextUnrealized.isFinite() && nextEquity.isFinite()) {
                     "Post-trade equity is invalid; trading stopped."
@@ -1234,8 +1240,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     }
                     grossTotal to marginTotal
                 }
-                val gross = abs(nextQuantity * price) + otherRisk.first
-                val requiredMargin = abs(nextQuantity * price) / nextLeverage + otherRisk.second
+                val gross = abs(nextQuantity * symbolMark) + otherRisk.first
+                val requiredMargin = abs(nextQuantity * symbolMark) / nextLeverage + otherRisk.second
                 require(gross.isFinite() && requiredMargin.isFinite()) {
                     "Portfolio risk calculation is invalid; trading stopped."
                 }
