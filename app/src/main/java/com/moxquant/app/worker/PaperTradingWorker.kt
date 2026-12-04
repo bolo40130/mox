@@ -23,6 +23,8 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             val paper = PaperTradingStore(applicationContext)
+            val accountGeneration = paper.accountGeneration()
+                ?: return@withContext Result.success()
             val account = paper.account() ?: return@withContext Result.success()
             if (!account.autoEnabled) return@withContext Result.success()
 
@@ -60,7 +62,8 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                     markPrices = markPrices,
                     fundingRowsBySymbol = fundingRowsBySymbol,
                     spreadBpsBySymbol = spreads,
-                    marketTimeMillis = now
+                    marketTimeMillis = now,
+                    expectedAccountGeneration = accountGeneration
                 )
             }
             // The coordinator owns AI decisions for every fully closed 1h bar.

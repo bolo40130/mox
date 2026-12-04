@@ -456,6 +456,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         intervalMillis: Long,
         symbols: List<String>,
         frames: List<SynchronizedReplayFrame>,
+        expectedAccountGeneration: Long? = null,
         processFrame: (SynchronizedReplayFrame) -> Unit
     ): Long {
         val throughTime = OfflineReplayPlanner.validateSynchronizedBatch(
@@ -472,6 +473,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             } ?: throw IllegalStateException("Offline replay checkpoint is missing.")
             check(current.first == expectedCheckpointTime && current.second == "READY") {
                 "Offline replay checkpoint changed or is blocked; reload before replay."
+            }
+            if (expectedAccountGeneration != null) {
+                val currentGeneration = db.rawQuery(
+                    "SELECT created_at FROM paper_account WHERE id=1", null
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+                check(currentGeneration == expectedAccountGeneration) {
+                    "Virtual account was reset during replay; stale batch was rejected."
+                }
             }
 
             frames.forEach(processFrame)
@@ -810,6 +819,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         ) == 1
     }
 
+    /** Stable account epoch used to reject stale background work after a reset. */
+    fun accountGeneration(): Long? = readableDatabase.rawQuery(
+        "SELECT created_at FROM paper_account WHERE id=1", null
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+
     fun account(): PaperAccount? = readableDatabase.rawQuery(
         "SELECT initial_cash,cash,quote_currency,auto_enabled,auto_symbol FROM paper_account WHERE id=1", null
     ).use { cursor ->
@@ -978,7 +992,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         markPrices: Map<String, Double>,
         fundingRowsBySymbol: Map<String, List<FundingObservation>>,
         spreadBpsBySymbol: Map<String, Double> = emptyMap(),
-        marketTimeMillis: Long = System.currentTimeMillis()
+        marketTimeMillis: Long = System.currentTimeMillis(),
+        expectedAccountGeneration: Long? = null
     ): List<String> {
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(markPrices.isNotEmpty()) { "Fresh mark prices are required for risk settlement." }
@@ -995,6 +1010,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         // transactions; an outer rollback therefore also undoes their inner work.
         db.beginTransaction()
         try {
+            if (expectedAccountGeneration != null) {
+                val currentGeneration = db.rawQuery(
+                    "SELECT created_at FROM paper_account WHERE id=1", null
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+                check(currentGeneration == expectedAccountGeneration) {
+                    "Virtual account was reset while background settlement was pending."
+                }
+            }
             val missingMarks = positions().map { it.symbol }.filterNot { it in markPrices }
             if (missingMarks.isNotEmpty()) {
                 throw IllegalStateException(

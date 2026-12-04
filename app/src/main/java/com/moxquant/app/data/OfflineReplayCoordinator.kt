@@ -34,6 +34,8 @@ class OfflineReplayCoordinator(
             "1h" -> 3_600_000L
             else -> throw IllegalArgumentException("Offline paper replay currently requires the 1h interval.")
         }
+        val accountGeneration = store.accountGeneration()
+            ?: return OfflineReplayResult(0, 0L, emptyList(), "No virtual account exists.")
         val account = store.account()
             ?: return OfflineReplayResult(0, 0L, emptyList(), "No virtual account exists.")
         store.initializeReplayCheckpointIfMissing()
@@ -204,7 +206,8 @@ class OfflineReplayCoordinator(
                 endTime = replayEndTime,
                 intervalMillis = intervalMillis,
                 symbols = symbols,
-                frames = batch
+                frames = batch,
+                expectedAccountGeneration = accountGeneration
             ) { frame ->
                 val frameForcedExits = store.settleReplayFrame(
                     frame,
