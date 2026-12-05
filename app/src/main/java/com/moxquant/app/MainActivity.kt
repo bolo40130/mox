@@ -782,7 +782,7 @@ private fun PaperTradingPage(
                 Text(if (isEnglish) "AI paper-trading account" else "AI 模拟交易账户", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Text(if (isEnglish) "Virtual funds · BTC / ETH perpetuals · no real orders" else "虚拟资金 · BTC / ETH 永续 · 不会发送真实订单", color = TextMuted, fontSize = 10.sp)
             }
-            TextButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, null); Text("刷新") }
+            TextButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, null); Text(if (isEnglish) "Refresh" else "刷新") }
         }
         if (account == null) {
             Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
@@ -797,7 +797,7 @@ private fun PaperTradingPage(
                     Button(onClick = onCreateAccount, enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
-                        Text(if (busy) "正在创建..." else "创建模拟账户")
+                        Text(if (busy) { if (isEnglish) "Creating..." else "正在创建..." } else { if (isEnglish) "Create account" else "创建模拟账户" })
                     }
                 }
             }
@@ -813,28 +813,28 @@ private fun PaperTradingPage(
                     Text(value?.let { compact(it.equity) } ?: compact(account.cash),
                         color = TextMain, fontSize = 29.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PaperMetric("收益率", value?.let { String.format(Locale.US, "%+.2f%%", it.roi * 100) } ?: "—")
-                        PaperMetric("可用现金", value?.let { compact(it.cash) } ?: compact(account.cash))
-                        PaperMetric("未实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.unrealizedPnl) } ?: "—")
+                        PaperMetric(if (isEnglish) "ROI" else "收益率", value?.let { String.format(Locale.US, "%+.2f%%", it.roi * 100) } ?: "—")
+                        PaperMetric(if (isEnglish) "Cash" else "可用现金", value?.let { compact(it.cash) } ?: compact(account.cash))
+                        PaperMetric(if (isEnglish) "Unrealized PnL" else "未实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.unrealizedPnl) } ?: "—")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PaperMetric("净已实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.realizedPnl) } ?: "—")
-                        PaperMetric("手续费", value?.let { compact(it.fees) } ?: "—")
-                        PaperMetric("最大回撤", value?.let { String.format(Locale.US, "%.2f%%", it.maxDrawdown * 100) } ?: "—")
+                        PaperMetric(if (isEnglish) "Realized PnL" else "净已实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.realizedPnl) } ?: "—")
+                        PaperMetric(if (isEnglish) "Fees" else "手续费", value?.let { compact(it.fees) } ?: "—")
+                        PaperMetric(if (isEnglish) "Max drawdown" else "最大回撤", value?.let { String.format(Locale.US, "%.2f%%", it.maxDrawdown * 100) } ?: "—")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PaperMetric("资金费率盈亏", value?.let { String.format(Locale.US, "%+.3f", it.fundingPnl) } ?: "—")
-                        PaperMetric("总敞口", value?.let { compact(it.grossExposure) } ?: "—")
-                        PaperMetric("币种", account.quoteCurrency)
+                        PaperMetric(if (isEnglish) "Funding PnL" else "资金费率盈亏", value?.let { String.format(Locale.US, "%+.3f", it.fundingPnl) } ?: "—")
+                        PaperMetric(if (isEnglish) "Exposure" else "总敞口", value?.let { compact(it.grossExposure) } ?: "—")
+                        PaperMetric(if (isEnglish) "Currency" else "币种", account.quoteCurrency)
                     }
                     Divider(color = Stroke)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(if (isEnglish) "Automatic paper trading" else "自动模拟交易", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             Text(
-                                if (account.autoEnabled) "运行中 · " + (account.autoSymbol ?: "BTCUSDT") + " · 每 15 分钟检查"
-                                else if (autoSupported) "开启后按 1h / 4-bar 模型自动模拟买卖"
-                                else "自动模式需要选择 1h 周期并使用 4-bar 预测",
+                                if (account.autoEnabled) { if (isEnglish) "Active · " + (account.autoSymbol ?: "BTCUSDT") + " · checked every 15 min" else "运行中 · " + (account.autoSymbol ?: "BTCUSDT") + " · 每 15 分钟检查" }
+                                else if (autoSupported) { if (isEnglish) "Uses the 1h / 4-bar model for automatic paper trades" else "开启后按 1h / 4-bar 模型自动模拟买卖" }
+                                else { if (isEnglish) "Automatic mode requires the 1h interval and 4-bar forecast" else "自动模式需要选择 1h 周期并使用 4-bar 预测" },
                                 color = TextMuted, fontSize = 9.sp
                             )
                         }
@@ -879,16 +879,16 @@ private fun PaperTradingPage(
             Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Text(if (isEnglish) "Paper-trading risk settings" else "模拟交易风险参数", color = TextMain, fontWeight = FontWeight.SemiBold)
-                    Text("初始保证金预算：${String.format(Locale.US, "%.0f", draftSettings.positionFraction * 100)}% 权益",
+                    Text((if (isEnglish) "Initial margin budget: " else "初始保证金预算：") + String.format(Locale.US, "%.0f", draftSettings.positionFraction * 100) + (if (isEnglish) "% of equity" else "% 权益"),
                         color = TextMuted, fontSize = 10.sp)
                     Slider(
                         value = draftSettings.positionFraction.toFloat(),
                         onValueChange = { draftSettings = draftSettings.copy(positionFraction = it.toDouble()) },
                         valueRange = 0.01f..1.0f, steps = 98
                     )
-                    Text("名义仓位 = 保证金预算 × 杠杆；例如 20% 保证金预算配 200x，理论名义敞口可达权益的 40 倍。",
+                    Text(if (isEnglish) "Notional exposure = margin budget × leverage. For example, 20% margin at 200x can reach 40x account equity." else "名义仓位 = 保证金预算 × 杠杆；例如 20% 保证金预算配 200x，理论名义敞口可达权益的 40 倍。",
                         color = TextMuted, fontSize = 9.sp)
-                    Text("杠杆：${String.format(Locale.US, "%.0f", draftSettings.leverage)}x（上限 200x）",
+                    Text((if (isEnglish) "Leverage: " else "杠杆：") + String.format(Locale.US, "%.0f", draftSettings.leverage) + (if (isEnglish) "x (max 200x)" else "x（上限 200x）"),
                         color = TextMuted, fontSize = 10.sp)
                     Slider(
                         value = draftSettings.leverage.toFloat(),
@@ -905,14 +905,14 @@ private fun PaperTradingPage(
                             onCheckedChange = { draftSettings = draftSettings.copy(feesEnabled = it) }
                         )
                     }
-                    Text("开仓费率：${String.format(Locale.US, "%.3f", draftSettings.openFeeRate * 100)}%",
+                    Text((if (isEnglish) "Entry fee: " else "开仓费率：") + String.format(Locale.US, "%.3f", draftSettings.openFeeRate * 100) + "%",
                         color = TextMuted, fontSize = 10.sp)
                     Slider(
                         value = draftSettings.openFeeRate.toFloat(),
                         onValueChange = { draftSettings = draftSettings.copy(openFeeRate = it.toDouble()) },
                         valueRange = 0f..0.10f, steps = 99
                     )
-                    Text("平仓费率：${String.format(Locale.US, "%.3f", draftSettings.closeFeeRate * 100)}%",
+                    Text((if (isEnglish) "Exit fee: " else "平仓费率：") + String.format(Locale.US, "%.3f", draftSettings.closeFeeRate * 100) + "%",
                         color = TextMuted, fontSize = 10.sp)
                     Slider(
                         value = draftSettings.closeFeeRate.toFloat(),
@@ -991,7 +991,7 @@ private fun PaperTradingPage(
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(position.symbol, color = TextMain, fontWeight = FontWeight.SemiBold)
-                            Text("均价 " + formatPrice(position.averageEntry) + " · " + position.leverage + "x",
+                            Text((if (isEnglish) "Entry " else "均价 ") + formatPrice(position.averageEntry) + " · " + position.leverage + "x",
                                 color = TextMuted, fontSize = 10.sp)
                             val liquidationEstimate = runCatching {
                                 PaperRiskRules.estimateLiquidationPrice(
@@ -1001,18 +1001,18 @@ private fun PaperTradingPage(
                                     accumulatedFunding = position.accumulatedFunding
                                 )
                             }.getOrNull()
-                            Text("逐仓保证金 " + compact(position.isolatedMargin) +
-                                " · 累计资金费 " + String.format(Locale.US, "%+.3f", position.accumulatedFunding),
+                            Text((if (isEnglish) "Isolated margin " else "逐仓保证金 ") + compact(position.isolatedMargin) +
+                                (if (isEnglish) " · Funding " else " · 累计资金费 ") + String.format(Locale.US, "%+.3f", position.accumulatedFunding),
                                 color = TextMuted, fontSize = 9.sp)
                             if (liquidationEstimate != null) {
-                                Text("模型估算强平价 " + formatPrice(liquidationEstimate),
+                                Text((if (isEnglish) "Est. liquidation " else "模型估算强平价 ") + formatPrice(liquidationEstimate),
                                     color = Down, fontSize = 9.sp)
                             }
                             val stopLossEstimate = runCatching {
                                 OfflineReplayPlanner.stopLossPrice(position, settings.stopLossPercent)
                             }.getOrNull()
                             if (stopLossEstimate != null) {
-                                Text("配置止损价 " + formatPrice(stopLossEstimate),
+                                Text((if (isEnglish) "Stop-loss " else "配置止损价 ") + formatPrice(stopLossEstimate),
                                     color = Gold, fontSize = 9.sp)
                             }
                         }
@@ -1041,7 +1041,7 @@ private fun PaperTradingPage(
                     }
                 }
             }
-            Text("AI 决策记录 (" + decisions.size + ")", color = TextMain, fontWeight = FontWeight.SemiBold)
+            Text((if (isEnglish) "AI decisions (" else "AI 决策记录 (") + decisions.size + ")", color = TextMain, fontWeight = FontWeight.SemiBold)
             decisions.take(10).forEach { decision ->
                 Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(8.dp)).padding(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
