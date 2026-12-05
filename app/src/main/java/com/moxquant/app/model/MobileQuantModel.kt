@@ -398,7 +398,9 @@ object MobileQuantModel {
             val rawLogit = dot(model.directionWeights, x) + model.directionBias
             val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
             val position = when {
-                !model.validationEdgeApproved -> 0
+                // The live predictor requires both validation and independent
+                // holdout approval. Backtest must enforce the identical gate.
+                !model.edgeApproved -> 0
                 probability >= .58 -> 1
                 probability <= .42 -> -1
                 else -> 0
@@ -444,7 +446,7 @@ object MobileQuantModel {
         }
         return MobileBacktestResult(
             netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe,
-            model.validationEdgeApproved
+            model.edgeApproved
         )
     }
 

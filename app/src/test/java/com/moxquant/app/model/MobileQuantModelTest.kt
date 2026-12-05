@@ -9,6 +9,8 @@ import kotlin.random.Random
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -74,6 +76,17 @@ class MobileQuantModelTest {
         assertTrue(backtest.totalReturn.isFinite())
         assertTrue(backtest.maxDrawdown in 0.0..1.0)
         assertNull(MobileQuantModel.backtest(candles, 4, modelFile, otherAssetCandles = otherCandles))
+
+        // The backtest must use the same final validation + holdout gate as live inference.
+        val holdoutRejected = JSONObject(modelFile.readText(Charsets.UTF_8))
+            .put("validationEdgeApproved", true)
+            .put("edgeApproved", false)
+        modelFile.writeText(holdoutRejected.toString(), Charsets.UTF_8)
+        val gatedBacktest = requireNotNull(MobileQuantModel.backtest(
+            candles, 4, modelFile, fundingRows = fundingRows, otherAssetCandles = otherCandles
+        ))
+        assertEquals(0, gatedBacktest.trades)
+        assertFalse(gatedBacktest.edgeApproved)
 
         val corrupted = JSONObject(modelFile.readText(Charsets.UTF_8))
             .put("directionWeights", JSONArray())
