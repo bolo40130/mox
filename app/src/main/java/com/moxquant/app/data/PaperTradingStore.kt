@@ -669,17 +669,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     "Replay funding event falls outside its frame for $symbol."
                 }
             }
-            // Funding is applied in one exchange-time sequence across all symbols.
-            // This avoids symbol-map iteration order changing ledger event order.
-            // Each event retains its own historical mark; an open position with a
-            // missing event mark is rejected by applyFunding rather than guessed.
-            OfflineReplayPlanner.orderedFundingEvents(frame.fundingEventsBySymbol)
+            val carriedPositions = positions()
+            OfflineReplayPlanner.validateFundingEventBoundaries(
+                frame.openTime, frame.closeTime,
+                carriedPositions.map { it.symbol }.toSet(),
+                frame.fundingEventsBySymbol
+            )
+            val orderedFunding = OfflineReplayPlanner.orderedFundingEvents(frame.fundingEventsBySymbol)
+            // Funding exactly at candle open is applied before its OHLC risk range.
+            // An event strictly inside a candle with an open position is rejected:
+            // OHLC cannot establish whether it preceded a stop/liquidation touch.
+            orderedFunding.filter { it.second.fundingTime == frame.openTime }
                 .forEach { (symbol, event) ->
-                    applyFunding(
-                        symbol,
-                        listOf(event),
-                        frame.markCandles.getValue(symbol).close
-                    )
+                    applyFunding(symbol, listOf(event), frame.markCandles.getValue(symbol).close)
                 }
 
             val currentPositions = positions()
@@ -697,6 +699,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     candle, position.quantity, liquidationTrigger, stopPrice
                 )
             }
+
             val riskMarks = currentPositions.associate { position ->
                 val candle = frame.markCandles.getValue(position.symbol)
                 val exit = exits[position.symbol]
@@ -746,6 +749,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     recordSnapshot = false
                 )
             }
+
+            // Funding exactly at candle close is applied only after intrabar
+            // liquidation/stop processing. Interior events for carried positions
+            // were rejected above; events for flat symbols are safe to cursor.
+            orderedFunding.filter { it.second.fundingTime > frame.openTime }
+                .forEach { (symbol, event) ->
+                    applyFunding(symbol, listOf(event), frame.markCandles.getValue(symbol).close)
+                }
 
             // Auto-replay normally records its frame snapshot in executeForecast.
             // If risk settlement forced an exit, the coordinator skips that forecast,

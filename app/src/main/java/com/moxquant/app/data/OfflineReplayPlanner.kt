@@ -220,6 +220,32 @@ object OfflineReplayPlanner {
      * exchange-time sequence. Symbol is the stable tie-breaker when exchanges
      * report equal timestamps for different contracts.
      */
+    /**
+     * OHLC cannot locate a funding event within a candle's price path. For a
+     * position carried into the frame, only boundary events are deterministic:
+     * open-time funding precedes the bar, close-time funding follows intrabar risk.
+     * An interior event requires finer-grained market data and blocks this frame.
+     */
+    fun validateFundingEventBoundaries(
+        frameOpenTime: Long,
+        frameCloseTime: Long,
+        openPositionSymbols: Set<String>,
+        eventsBySymbol: Map<String, List<FundingObservation>>
+    ) {
+        require(frameOpenTime > 0L && frameCloseTime >= frameOpenTime)
+        eventsBySymbol.forEach { (symbol, events) ->
+            events.forEach { event ->
+                require(event.fundingTime in frameOpenTime..frameCloseTime) {
+                    "Funding event for $symbol falls outside its replay frame."
+                }
+                require(!(symbol in openPositionSymbols &&
+                    event.fundingTime > frameOpenTime && event.fundingTime < frameCloseTime)) {
+                    "Funding event for open position $symbol falls inside an OHLC candle; finer-grained replay data is required."
+                }
+            }
+        }
+    }
+
     fun orderedFundingEvents(
         eventsBySymbol: Map<String, List<FundingObservation>>
     ): List<Pair<String, FundingObservation>> = eventsBySymbol

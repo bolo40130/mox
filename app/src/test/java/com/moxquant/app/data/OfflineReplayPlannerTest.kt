@@ -17,6 +17,27 @@ class OfflineReplayPlannerTest {
         )
 
     @Test
+    fun fundingEventsInsideAnOpenPositionCandleRequireFinerResolution() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateFundingEventBoundaries(
+                60_000L, 119_999L, setOf("BTCUSDT"),
+                mapOf("BTCUSDT" to listOf(FundingObservation(90_000L, 0.001, 50_000.0)))
+            )
+        }
+    }
+
+    @Test
+    fun fundingEventsAtCandleBoundariesHaveDeterministicRiskOrdering() {
+        OfflineReplayPlanner.validateFundingEventBoundaries(
+            60_000L, 119_999L, setOf("BTCUSDT"),
+            mapOf("BTCUSDT" to listOf(
+                FundingObservation(60_000L, 0.001, 50_000.0),
+                FundingObservation(119_999L, -0.001, 50_100.0)
+            ))
+        )
+    }
+
+    @Test
     fun fundingEventsAcrossSymbolsAreOrderedByExchangeTimeWithStableTieBreak() {
         val ordered = OfflineReplayPlanner.orderedFundingEvents(mapOf(
             "ETHUSDT" to listOf(FundingObservation(180_000L, 0.001, 100.0)),
