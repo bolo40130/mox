@@ -202,12 +202,13 @@ private fun MoxApp() {
         }
         when {
             result.skippedReason != null -> {
-                paperMessage = "离线结算暂未执行：" + result.skippedReason
+                paperMessage = (if (isEnglish) "Offline settlement skipped: " else "离线结算暂未执行：") + result.skippedReason
             }
             result.framesProcessed > 0 -> {
                 val forced = if (result.forcedExitSymbols.isEmpty()) "" else
-                    "；强平/止损：" + result.forcedExitSymbols.joinToString()
-                paperMessage = "离线历史结算完成，补算 ${result.framesProcessed} 根 K 线" + forced
+                    (if (isEnglish) "; liquidation/stop-loss: " else "；强平/止损：") + result.forcedExitSymbols.joinToString()
+                paperMessage = (if (isEnglish) "Offline replay completed: " else "离线历史结算完成，补算 ") + result.framesProcessed +
+                    (if (isEnglish) " candles" else " 根 K 线") + forced
             }
         }
     }
@@ -219,7 +220,7 @@ private fun MoxApp() {
                 runOfflineReplayCatchUp()
                 refreshPaperState()
             }.onFailure {
-                paperMessage = "离线结算未完成：" + (it.message ?: "未知错误")
+                paperMessage = (if (isEnglish) "Offline settlement incomplete: " else "离线结算未完成：") + (it.message ?: if (isEnglish) "Unknown error" else "未知错误")
             }
         }
         if (page == 3) {
@@ -327,7 +328,7 @@ private fun MoxApp() {
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(6.dp).background(if (state.isOffline) Down else Up, CircleShape))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (state.isOffline) "离线缓存" else "实时行情",
+                                Text(if (isEnglish) { if (state.isOffline) "OFFLINE CACHE" else "LIVE MARKET" } else { if (state.isOffline) "离线缓存" else "实时行情" },
                                     color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -500,16 +501,16 @@ private fun MoxApp() {
                                         modelFile = activeModel, horizon = 4
                                     )
                                     check(catchUp.skippedReason == null) {
-                                        catchUp.skippedReason ?: "历史结算未完成，暂不能修改风险参数。"
+                                        catchUp.skippedReason ?: if (isEnglish) "Historical settlement is incomplete; risk settings cannot be changed yet." else "历史结算未完成，暂不能修改风险参数。"
                                     }
                                     paperStore.updateSettings(nextSettings)
                                     check(paperStore.advanceReplayCheckpointTo(System.currentTimeMillis())) {
-                                        "历史回放状态异常，无法安全应用新风险参数。"
+                                        if (isEnglish) "Replay state is invalid; risk settings cannot be applied safely." else "历史回放状态异常，无法安全应用新风险参数。"
                                     }
                                 }
                                 paperSettings = nextSettings
-                                paperMessage = "模拟交易参数已保存；新风险参数从本次保存时间开始生效。"
-                            }.onFailure { paperMessage = "参数保存失败：" + (it.message ?: "未知错误") }
+                                paperMessage = if (isEnglish) "Paper-trading settings saved; the new risk parameters apply from now." else "模拟交易参数已保存；新风险参数从本次保存时间开始生效。"
+                            }.onFailure { paperMessage = (if (isEnglish) "Settings save failed: " else "参数保存失败：") + (it.message ?: if (isEnglish) "Unknown error" else "未知错误") }
                             paperBusy = false
                         }
                     },
@@ -529,7 +530,7 @@ private fun MoxApp() {
                                         // history under the previous (disabled) strategy state.
                                         val catchUp = replayCoordinator.catchUp()
                                         check(catchUp.skippedReason == null) {
-                                            catchUp.skippedReason ?: "历史结算未完成。"
+                                            catchUp.skippedReason ?: if (isEnglish) "Historical settlement is incomplete." else "历史结算未完成。"
                                         }
                                         require(MobileQuantModel.isTradingApproved(
                                             modelFile, if (symbol == "BTCUSDT") "BTC" else "ETH", "1h", 4
@@ -568,7 +569,7 @@ private fun MoxApp() {
                                     WorkManager.getInstance(context).cancelUniqueWork("mox-paper-trading")
                                 }
                                 refreshPaperState()
-                            }.onFailure { paperMessage = it.message ?: "自动模拟交易设置失败" }
+                            }.onFailure { paperMessage = it.message ?: if (isEnglish) "Could not update automatic paper trading." else "自动模拟交易设置失败" }
                             paperBusy = false
                         }
                     },
@@ -580,8 +581,8 @@ private fun MoxApp() {
                                 withContext(Dispatchers.IO) { paperStore.resetAccount(capital, "USDT") }
                                 WorkManager.getInstance(context).cancelUniqueWork("mox-paper-trading")
                                 refreshPaperState()
-                                paperMessage = "模拟账户已重置，历史交易和统计已清空，风险参数已保留。"
-                            }.onFailure { paperMessage = "重置失败：" + (it.message ?: "未知错误") }
+                                paperMessage = if (isEnglish) "Paper account reset. Positions, trades and statistics were cleared; risk settings were kept." else "模拟账户已重置，历史交易和统计已清空，风险参数已保留。" 
+                            }.onFailure { paperMessage = (if (isEnglish) "Reset failed: " else "重置失败：") + (it.message ?: if (isEnglish) "Unknown error" else "未知错误") }
                             paperBusy = false
                         }
                     },
@@ -592,7 +593,7 @@ private fun MoxApp() {
                                 val capital = paperInitialCapital.toDouble()
                                 withContext(Dispatchers.IO) { paperStore.createAccount(capital, "USDT") }
                                 refreshPaperState()
-                            }.onFailure { paperMessage = it.message ?: "无法创建模拟账户" }
+                            }.onFailure { paperMessage = it.message ?: if (isEnglish) "Could not create the paper account." else "无法创建模拟账户" }
                             paperBusy = false
                         }
                     },
@@ -605,7 +606,7 @@ private fun MoxApp() {
                         }
                         if (!paperBusy && prediction != null && displayedPrice != null) scope.launch {
                             paperBusy = true
-                            paperMessage = "AI 正在评估信号并计算模拟仓位..."
+                            paperMessage = if (isEnglish) "AI is evaluating the signal and sizing the paper trade..." else "AI 正在评估信号并计算模拟仓位..."
                             runCatching {
                                 val execution = withContext(Dispatchers.IO) {
                                     val activeAccount = paperStore.account()
@@ -616,7 +617,7 @@ private fun MoxApp() {
                                         modelFile = activeModel, horizon = 4
                                     )
                                     check(replay.skippedReason == null) {
-                                        replay.skippedReason ?: "历史结算未完成，已停止手动交易。"
+                                        replay.skippedReason ?: if (isEnglish) "Historical settlement is incomplete; manual trading was stopped." else "历史结算未完成，已停止手动交易。"
                                     }
                                     val marketNow = System.currentTimeMillis()
                                     val currentTickers = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
@@ -626,7 +627,7 @@ private fun MoxApp() {
                                         }?.let { marketSymbol to it }
                                     }.toMap()
                                     val currentTicker = currentTickers[symbol]
-                                        ?: throw IllegalStateException("当前交易币种缺少新鲜 Mark Price，已停止手动交易。")
+                                        ?: throw IllegalStateException(if (isEnglish) "A fresh mark price is unavailable for this symbol; manual trading was stopped." else "当前交易币种缺少新鲜 Mark Price，已停止手动交易。")
                                     // Rebuild the manual signal only after catch-up. The forecast shown
                                     // before the user tapped may belong to an older or still-open candle.
                                     val closedHistory = localStore.loadAllCandles(symbol, interval)
@@ -643,12 +644,12 @@ private fun MoxApp() {
                                             localStore.loadNews(), pairedClosedHistory
                                         )
                                     } ?: throw IllegalStateException(
-                                        "最新已收盘 K 线无法生成有效 AI 预测，请同步行情并检查本地模型。"
+                                        if (isEnglish) "No valid AI forecast could be generated from the latest closed candle. Sync market data and check the local model." else "最新已收盘 K 线无法生成有效 AI 预测，请同步行情并检查本地模型。"
                                     )
                                     val latestClosed = closedHistory.maxByOrNull { it.openTime }
-                                        ?: throw IllegalStateException("没有可用于手动交易的已收盘 K 线。")
+                                        ?: throw IllegalStateException(if (isEnglish) "No closed candle is available for manual trading." else "没有可用于手动交易的已收盘 K 线。")
                                     check(freshPrediction.sourceOpenTime == latestClosed.openTime) {
-                                        "AI 预测时间与最新已收盘 K 线不一致，已阻止使用过期信号。"
+                                        if (isEnglish) "The AI forecast does not match the latest closed candle; a stale signal was blocked." else "AI 预测时间与最新已收盘 K 线不一致，已阻止使用过期信号。"
                                     }
                                     val currentMarks = currentTickers.mapValues { it.value.markPrice }
                                     val spreads = currentTickers.mapNotNull { (marketSymbol, ticker) ->
@@ -667,7 +668,7 @@ private fun MoxApp() {
                                     if (symbol in forcedExits) {
                                         PaperExecution(
                                             "RISK_EXIT", false, null,
-                                            "该币种仓位已触发模拟强平或止损，本轮不再重新开仓。"
+                                            if (isEnglish) "This symbol triggered simulated liquidation or stop-loss; no new position will be opened in this cycle." else "该币种仓位已触发模拟强平或止损，本轮不再重新开仓。"
                                         )
                                     } else {
                                         paperStore.executeForecast(
@@ -679,7 +680,7 @@ private fun MoxApp() {
                                         )
                                     }.also {
                                         check(paperStore.advanceReplayCheckpointTo(marketNow)) {
-                                            "历史回放状态异常，无法安全更新手动交易时间水位。"
+                                            if (isEnglish) "Replay state is invalid; the manual-trade checkpoint cannot be advanced safely." else "历史回放状态异常，无法安全更新手动交易时间水位。"
                                         }
                                     }
                                 }
@@ -687,7 +688,7 @@ private fun MoxApp() {
                                 execution
                             }.onSuccess {
                                 paperMessage = it.message
-                            }.onFailure { paperMessage = "模拟交易未执行：" + (it.message ?: "未知错误") }
+                            }.onFailure { paperMessage = (if (isEnglish) "Paper trade not executed: " else "模拟交易未执行：") + (it.message ?: if (isEnglish) "Unknown error" else "未知错误") }
                             paperBusy = false
                         }
                     },
@@ -697,7 +698,7 @@ private fun MoxApp() {
                                 runOfflineReplayCatchUp()
                                 refreshPaperState()
                             }.onFailure {
-                                paperMessage = "离线结算未完成：" + (it.message ?: "未知错误")
+                                paperMessage = (if (isEnglish) "Offline settlement incomplete: " else "离线结算未完成：") + (it.message ?: if (isEnglish) "Unknown error" else "未知错误")
                             }
                         }
                     },
@@ -970,10 +971,10 @@ private fun PaperTradingPage(
                                 else -> Gold
                             }, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
-                            Text("上涨概率 " + String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100),
+                            Text((if (isEnglish) "Probability up " else "上涨概率 ") + String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100),
                                 color = TextMain, fontSize = 11.sp)
                         }
-                        Text("当前参考价格 " + (markPrice?.let { formatPrice(it) } ?: "—"),
+                        Text((if (isEnglish) "Reference mark price " else "当前参考价格 ") + (markPrice?.let { formatPrice(it) } ?: "—"),
                             color = TextMuted, fontSize = 10.sp)
                         Button(onClick = onRunDecision, enabled = !busy && markPrice != null,
                             modifier = Modifier.fillMaxWidth(),
@@ -981,7 +982,7 @@ private fun PaperTradingPage(
                             if (busy) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
                             else Icon(Icons.Default.PlayArrow, null)
                             Spacer(Modifier.width(6.dp))
-                            Text(if (busy) "正在模拟执行..." else "运行一次 AI 判断并模拟买卖")
+                            Text(if (isEnglish) { if (busy) "Executing paper trade..." else "Run AI decision and simulate trade" } else { if (busy) "正在模拟执行..." else "运行一次 AI 判断并模拟买卖" })
                         }
                     }
                     if (message != null) Text(message, color = TextMuted, fontSize = 10.sp)
@@ -1022,7 +1023,7 @@ private fun PaperTradingPage(
                             }
                         }
                         Text(
-                            (if (position.quantity > 0) "多 " else "空 ") + String.format(Locale.US, "%.5f", abs(position.quantity)),
+                            (if (position.quantity > 0) { if (isEnglish) "LONG " else "多 " } else { if (isEnglish) "SHORT " else "空 " }) + String.format(Locale.US, "%.5f", abs(position.quantity)),
                             color = if (position.quantity > 0) Up else Down, fontWeight = FontWeight.Bold
                         )
                     }
@@ -1041,8 +1042,8 @@ private fun PaperTradingPage(
                             color = TextMuted, fontSize = 9.sp)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("净盈亏 " + String.format(Locale.US, "%+.2f", trade.realizedPnl - trade.fee), color = TextMain, fontSize = 10.sp)
-                        Text("手续费 " + String.format(Locale.US, "%.3f", trade.fee), color = TextMuted, fontSize = 9.sp)
+                        Text((if (isEnglish) "Net PnL " else "净盈亏 ") + String.format(Locale.US, "%+.2f", trade.realizedPnl - trade.fee), color = TextMain, fontSize = 10.sp)
+                        Text((if (isEnglish) "Fee " else "手续费 ") + String.format(Locale.US, "%.3f", trade.fee), color = TextMuted, fontSize = 9.sp)
                     }
                 }
             }
@@ -1213,7 +1214,7 @@ private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier, is
                 color = TextMain, fontSize = 9.sp, maxLines = 2,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp)
             )
-            Text("成交量 " + NumberFormat.getNumberInstance(Locale.US).format(selected.volume) + " · 点击图表切换K线",
+            Text((if (isEnglish) "Volume " else "成交量 ") + NumberFormat.getNumberInstance(Locale.US).format(selected.volume) + (if (isEnglish) " · Tap chart to select a candle" else " · 点击图表切换K线"),
                 color = TextMuted, fontSize = 8.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
         }
         Canvas(Modifier.weight(1f).fillMaxWidth()
