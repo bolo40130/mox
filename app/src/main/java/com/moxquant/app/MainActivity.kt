@@ -1094,7 +1094,7 @@ private fun MarketPage(
                 if (state.isRefreshing) CircularProgressIndicator(Modifier.size(14.dp), color = Gold, strokeWidth = 2.dp)
                 else Icon(Icons.Default.Refresh, null, Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("刷新", fontSize = 11.sp)
+                Text(if (isEnglish) "Refresh" else "刷新", fontSize = 11.sp)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -1124,7 +1124,7 @@ private fun MarketPage(
         }
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("K线图", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
+            Text(if (isEnglish) "Candlestick chart" else "K线图", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
             Spacer(Modifier.weight(1f))
             Text("BINANCE USDⓈ-M", color = TextMuted, fontSize = 9.sp)
         }
@@ -1164,7 +1164,7 @@ private fun MarketPage(
         } else {
             Box(Modifier.fillMaxWidth().height(200.dp).background(Panel, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center) {
-                Text("No cached candles yet. Connect and refresh.", color = TextMuted, fontSize = 12.sp)
+                Text(if (isEnglish) "No cached candles yet. Connect and refresh." else "暂无缓存K线，请连接网络并刷新。", color = TextMuted, fontSize = 12.sp)
             }
         }
         if (state.error != null) {
@@ -1175,9 +1175,9 @@ private fun MarketPage(
         Spacer(Modifier.height(12.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
             Column(Modifier.padding(12.dp)) {
-                Text("合约数据概览", color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(if (isEnglish) "Contract overview" else "合约数据概览", color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(5.dp))
-                Text("只读公共行情数据。标记/指数价格、资金费率、持仓量和盘口价差仅作为辅助背景，不应单独作为交易信号。",
+                Text(if (isEnglish) "Public market data is read-only. Mark/index prices, funding, open interest and spread are context only and should not be used as standalone trading signals." else "只读公共行情数据。标记/指数价格、资金费率、持仓量和盘口价差仅作为辅助背景，不应单独作为交易信号。",
                     color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
@@ -1269,19 +1269,19 @@ private fun NewsPage(
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("新闻与市场情绪", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                Text("加密市场快讯", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(if (isEnglish) "News & market sentiment" else "新闻与市场情绪", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text(if (isEnglish) "Crypto market headlines" else "加密市场快讯", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
             Button(onClick = onRefresh, enabled = !isLoading,
                 colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
                 if (isLoading) CircularProgressIndicator(Modifier.size(14.dp), color = Bg, strokeWidth = 2.dp)
                 else Icon(Icons.Default.Refresh, null, Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("更新", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(if (isEnglish) "Refresh" else "更新", fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("公开 RSS 新闻源 · 使用可解释的关键词规则进行情绪评分，并非 AI 金融分析结论。",
+        Text(if (isEnglish) "Public RSS feeds · sentiment uses explainable keyword rules, not an AI financial conclusion." else "公开 RSS 新闻源 · 使用可解释的关键词规则进行情绪评分，并非 AI 金融分析结论。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -1300,7 +1300,7 @@ private fun NewsPage(
         Spacer(Modifier.height(10.dp))
         if (visible.isEmpty()) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Text("本地还没有新闻记录。点击更新以获取公开 RSS 新闻。",
+                Text(if (isEnglish) "No local news yet. Tap refresh to fetch public RSS headlines." else "本地还没有新闻记录。点击更新以获取公开 RSS 新闻。",
                     Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp)
             }
         } else {
@@ -1364,13 +1364,13 @@ private fun ForecastPage(
     }
 
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("手机本地模型", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text(if (isEnglish) "On-device model" else "手机本地模型", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
-        Text("走势预测", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "Price forecast" else "走势预测", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(5.dp))
         Text(symbol + " · " + interval + " · local training on this phone", color = TextMuted, fontSize = 10.sp)
         Spacer(Modifier.height(14.dp))
-        Text("预测周期 · K线根数", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "Forecast horizon · candles" else "预测周期 · K线根数", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             listOf(1, 4, 12, 24, 48).forEach { value ->
@@ -1384,7 +1384,7 @@ private fun ForecastPage(
         Spacer(Modifier.height(12.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
             Column(Modifier.padding(13.dp)) {
-                Text("本地行情数据", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(if (isEnglish) "Local market data" else "本地行情数据", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(5.dp))
                 Text(candleCount.toString() + " " + symbol + " candles cached", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(pairedCandleCount.toString() + " " + otherSymbol + " paired candles cached", color = TextMuted, fontSize = 11.sp)
@@ -1408,7 +1408,7 @@ private fun ForecastPage(
         }
         Spacer(Modifier.height(14.dp))
         if (forecast != null) {
-            Text("LATEST MODEL ESTIMATE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(if (isEnglish) "LATEST MODEL ESTIMATE" else "最新模型估计", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
                 Column(Modifier.padding(14.dp)) {
@@ -1462,16 +1462,16 @@ private fun ForecastPage(
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onRecord, modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
-                Text("RECORD FORECAST TO LOCAL HISTORY", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                Text(if (isEnglish) "RECORD FORECAST TO LOCAL HISTORY" else "保存预测到本地历史", fontWeight = FontWeight.Bold, fontSize = 10.sp)
             }
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
-                Text("尚无对应的本地模型。先在设置中分别同步 BTC 和 ETH 的同周期历史K线（每个市场至少700根），再同步资金费率/持仓量并更新新闻，最后回到这里训练手机本地模型。",
+                Text(if (isEnglish) "No model is available for this market yet. Sync matching BTC and ETH candle history (at least 700 candles each), sync funding/open interest and news, then train the on-device model here." else "尚无对应的本地模型。先在设置中分别同步 BTC 和 ETH 的同周期历史K线（每个市场至少700根），再同步资金费率/持仓量并更新新闻，最后回到这里训练手机本地模型。",
                     Modifier.padding(14.dp), color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
             }
         }
         Spacer(Modifier.height(12.dp))
-        Text("MODEL LIMITATIONS", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "MODEL LIMITATIONS" else "模型限制", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Text("This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice. A directional signal requires both the validation slice and untouched later holdout to beat their majority-direction and Brier baselines, with balanced accuracy above chance; otherwise the app keeps NO EDGE. A separate lightweight market-context filter also suppresses bias during extreme volatility, an opposing EMA trend or proximity to a prior swing barrier. These filters are descriptive risk controls, not evidence that a trade will succeed. Calibration is not a guarantee. This is not the same ensemble as the Python research pipeline and is not a trading instruction.",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
     }
@@ -1497,9 +1497,9 @@ private fun HistoryPage(
     }.average()
     val returnMae = if (evaluated.isEmpty()) null else evaluated.map { kotlin.math.abs(it.expectedReturn - it.actualReturn!!) }.average()
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("表现统计", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text(if (isEnglish) "Performance" else "表现统计", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
-        Text("预测历史", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "Forecast history" else "预测历史", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricCard("RECORDED", records.size.toString(), Modifier.weight(1f))
@@ -1512,7 +1512,7 @@ private fun HistoryPage(
             MetricCard("RETURN MAE", returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(14.dp))
-        Text("模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
         Button(onClick = onRunBacktest, enabled = !isBacktesting,
             modifier = Modifier.fillMaxWidth(),
@@ -1520,7 +1520,7 @@ private fun HistoryPage(
             if (isBacktesting) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
             else Icon(Icons.Default.BarChart, null, Modifier.size(16.dp))
             Spacer(Modifier.width(7.dp))
-            Text("RUN CHRONOLOGICAL HOLDOUT BACKTEST", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(if (isEnglish) "RUN CHRONOLOGICAL HOLDOUT BACKTEST" else "运行按时间顺序的样本外回测", fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
         if (backtestMessage != null) {
             Spacer(Modifier.height(7.dp))
@@ -1543,11 +1543,11 @@ private fun HistoryPage(
                 color = if (backtest.edgeApproved) Up else Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
         }
         Spacer(Modifier.height(14.dp))
-        Text("历史预测记录", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "Forecast records" else "历史预测记录", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
         if (records.isEmpty()) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Text("No forecasts recorded yet. Generate a local forecast and save it to begin measuring real outcomes.",
+                Text(if (isEnglish) "No forecasts recorded yet. Generate and save a local forecast to start measuring outcomes." else "尚无预测记录。生成并保存本地预测后，才能开始统计实际表现。",
                     Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
             }
         } else {
