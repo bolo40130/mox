@@ -371,8 +371,8 @@ private fun MoxApp() {
                                 localStore.loadNews()
                             }.onSuccess {
                                 newsItems = it
-                                newsMessage = "Updated " + it.size + " stored headlines"
-                            }.onFailure { newsMessage = "News refresh failed: " + (it.message ?: "network error") }
+                                newsMessage = if (isEnglish) "Updated " + it.size + " stored headlines" else "已更新并保存 " + it.size + " 条新闻"
+                            }.onFailure { newsMessage = (if (isEnglish) "News refresh failed: " else "新闻更新失败：") + (it.message ?: if (isEnglish) "network error" else "网络错误") }
                             newsLoading = false
                         }
                     }, modifier = Modifier.padding(padding)
@@ -392,7 +392,7 @@ private fun MoxApp() {
                                     prediction.lowerPrice, prediction.upperPrice, prediction.signal,
                                     null, null, null
                                 ))
-                                trainingMessage = "Forecast recorded locally for candle " + prediction.sourceOpenTime
+                                trainingMessage = (if (isEnglish) "Forecast recorded locally for candle " else "已将预测保存到本地，K线时间：") + prediction.sourceOpenTime
                             }
                         }
                     },
@@ -403,7 +403,7 @@ private fun MoxApp() {
                             val trainHorizon = horizon
                             val trainModelFile = modelFile
                             isTraining = true
-                            trainingMessage = "Preparing local candle history..."
+                            trainingMessage = if (isEnglish) "Preparing local candle history..." else "正在准备本地K线历史数据..."
                             try {
                                 val trainingNow = System.currentTimeMillis()
                                 val history = localStore.loadAllCandles(trainSymbol, trainInterval)
@@ -415,9 +415,15 @@ private fun MoxApp() {
                                 val funding = localStore.loadFunding(trainSymbol)
                                 val openInterest = localStore.loadOpenInterest(trainSymbol, "5m")
                                 val archivedNews = localStore.loadNews()
-                                val message = "Training on " + history.size + " candles · funding " + funding.size +
-                                    " · OI " + openInterest.size + " · headlines " + archivedNews.size +
-                                    " · cross-asset candles " + otherHistory.size + ". Keep the app open."
+                                val message = if (isEnglish) {
+                                    "Training on " + history.size + " candles · funding " + funding.size +
+                                        " · OI " + openInterest.size + " · headlines " + archivedNews.size +
+                                        " · cross-asset candles " + otherHistory.size + ". Keep the app open."
+                                } else {
+                                    "训练数据：" + history.size + " 根K线 · 资金费率 " + funding.size +
+                                        " 条 · 持仓量 " + openInterest.size + " 条 · 新闻 " + archivedNews.size +
+                                        " 条 · 跨资产K线 " + otherHistory.size + " 根。训练期间请保持应用开启。"
+                                }
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) trainingMessage = message
                                 val result = withContext(Dispatchers.Default) {
                                     MobileQuantModel.train(history, trainHorizon, trainModelFile, asset, funding, openInterest, archivedNews, otherHistory)
@@ -427,15 +433,23 @@ private fun MoxApp() {
                                 }
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
                                     mobileForecast = prediction
-                                    trainingMessage = "Model saved on this device · samples " + result.samples +
-                                        " · validation " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
-                                        " vs baseline " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
-                                        " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
-                                        " · signal gate " + (if (result.edgeApproved) "PASSED" else "NO EDGE")
+                                    trainingMessage = if (isEnglish) {
+                                        "Model saved on this device · samples " + result.samples +
+                                            " · validation " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
+                                            " vs baseline " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
+                                            " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
+                                            " · signal gate " + (if (result.edgeApproved) "PASSED" else "NO EDGE")
+                                    } else {
+                                        "模型已保存在本机 · 样本 " + result.samples +
+                                            " · 验证集 " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
+                                            "（基线 " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
+                                            "）· 样本外 " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
+                                            " · 信号门槛 " + (if (result.edgeApproved) "通过" else "NO EDGE")
+                                    }
                                 }
                             } catch (e: Exception) {
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
-                                    trainingMessage = "Training failed: " + (e.message ?: "not enough valid data")
+                                    trainingMessage = (if (isEnglish) "Training failed: " else "模型训练失败：") + (e.message ?: if (isEnglish) "not enough valid data" else "有效数据不足")
                                 }
                             } finally {
                                 isTraining = false
@@ -453,7 +467,7 @@ private fun MoxApp() {
                             val testHorizon = horizon
                             val testModelFile = modelFile
                             isBacktesting = true
-                            backtestMessage = "Running chronological holdout simulation..."
+                            backtestMessage = if (isEnglish) "Running chronological holdout simulation..." else "正在运行按时间顺序的样本外回测..."
                             try {
                                 val backtestNow = System.currentTimeMillis()
                                 val history = localStore.loadAllCandles(testSymbol, testInterval)
@@ -473,12 +487,17 @@ private fun MoxApp() {
                                 }
                                 if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
                                     mobileBacktest = result
-                                    backtestMessage = if (result == null) "Train a local model, sync paired candles, and ensure funding history covers the full holdout window."
-                                        else "Holdout simulation completed using " + result.trades + " trades."
+                                    backtestMessage = if (result == null) {
+                                        if (isEnglish) "Train a local model, sync paired candles, and ensure funding history covers the full holdout window."
+                                        else "请先训练本地模型、同步配对K线，并确保资金费率历史覆盖完整样本外区间。"
+                                    } else {
+                                        if (isEnglish) "Holdout simulation completed using " + result.trades + " trades."
+                                        else "样本外模拟完成，共模拟 " + result.trades + " 笔交易。"
+                                    }
                                 }
                             } catch (e: Exception) {
                                 if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
-                                    backtestMessage = "Backtest failed: " + (e.message ?: "unknown error")
+                                    backtestMessage = (if (isEnglish) "Backtest failed: " else "回测失败：") + (e.message ?: if (isEnglish) "unknown error" else "未知错误")
                                 }
                             } finally {
                                 isBacktesting = false
@@ -718,12 +737,12 @@ private fun MoxApp() {
                     onSyncDerivatives = {
                         if (!isDerivativesSyncing) scope.launch {
                             isDerivativesSyncing = true
-                            derivativesSyncMessage = "Downloading up to 365 days of funding and 30 days of open-interest history..."
+                            derivativesSyncMessage = if (isEnglish) "Downloading up to 365 days of funding and 30 days of open-interest history..." else "正在下载最多 365 天资金费率和 30 天持仓量历史..."
                             try {
                                 val counts = repository.syncDerivatives(symbol, 365)
-                                derivativesSyncMessage = "Saved funding observations: " + counts.first + " · open-interest observations: " + counts.second
+                                derivativesSyncMessage = if (isEnglish) "Saved funding observations: " + counts.first + " · open-interest observations: " + counts.second else "已保存资金费率 " + counts.first + " 条 · 持仓量 " + counts.second + " 条"
                             } catch (e: Exception) {
-                                derivativesSyncMessage = "Derivatives sync failed: " + (e.message ?: "network error")
+                                derivativesSyncMessage = (if (isEnglish) "Derivatives sync failed: " else "衍生品数据同步失败：") + (e.message ?: if (isEnglish) "network error" else "网络错误")
                             } finally {
                                 isDerivativesSyncing = false
                             }
@@ -732,12 +751,12 @@ private fun MoxApp() {
                     onSyncHistory = {
                         if (!isHistorySyncing) scope.launch {
                             isHistorySyncing = true
-                            historySyncMessage = "Downloading " + historyDays + " days of " + symbol + " " + interval + " history..."
+                            historySyncMessage = if (isEnglish) "Downloading " + historyDays + " days of " + symbol + " " + interval + " history..." else "正在下载 " + symbol + " · " + interval + " 最近 " + historyDays + " 天历史行情..."
                             try {
                                 val result = repository.syncHistory(symbol, interval, historyDays)
-                                historySyncMessage = "Stored " + result.size + " historical candles on this device."
+                                historySyncMessage = if (isEnglish) "Stored " + result.size + " historical candles on this device." else "已在本机保存 " + result.size + " 根历史K线。"
                             } catch (e: Exception) {
-                                historySyncMessage = "History sync failed: " + (e.message ?: "network error")
+                                historySyncMessage = (if (isEnglish) "History sync failed: " else "历史行情同步失败：") + (e.message ?: if (isEnglish) "network error" else "网络错误")
                             } finally {
                                 isHistorySyncing = false
                             }
@@ -1445,8 +1464,8 @@ private fun ForecastPage(
                         MetricCard(if (isEnglish) "RISK LEVEL" else "风险等级", forecast.riskLevel, Modifier.weight(1f))
                     }
                     Text((if (isEnglish) "ATR percentile " else "ATR 历史分位数 ") + String.format(Locale.US, "%.1f%%", forecast.atrPercentile) +
-                        " · prior support " + (forecast.supportPrice?.let { "$" + formatPrice(it) } ?: "—") +
-                        " · resistance " + (forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: "—"),
+                        (if (isEnglish) " · prior support " else " · 前期支撑 ") + (forecast.supportPrice?.let { "$" + formatPrice(it) } ?: "—") +
+                        (if (isEnglish) " · resistance " else " · 前期阻力 ") + (forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: "—"),
                         color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
                     if (forecast.contextGateReasons.isNotEmpty()) {
                         Text((if (isEnglish) "Signal suppressed: " else "信号已被风险过滤器抑制：") + forecast.contextGateReasons.joinToString(", "),
@@ -1459,10 +1478,10 @@ private fun ForecastPage(
                     Text((if (isEnglish) "Empirical residual range: $" else "历史残差区间：$") + formatPrice(forecast.lowerPrice) + " – $" +
                         formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
                     Text((if (isEnglish) "Validation " else "验证集准确率 ") + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
-                        " vs baseline " + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
-                        " · Holdout acc " + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
+                        (if (isEnglish) " vs baseline " else " · 基线 ") + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
+                        (if (isEnglish) " · Holdout acc " else " · 样本外准确率 ") + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
                         " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
-                        " · Return MAE " + String.format(Locale.US, "%.3f%%", forecast.returnMae * 100),
+                        (if (isEnglish) " · Return MAE " else " · 收益率 MAE ") + String.format(Locale.US, "%.3f%%", forecast.returnMae * 100),
                         color = TextMuted, fontSize = 9.sp)
                 }
             }
@@ -1577,10 +1596,10 @@ private fun HistoryPage(
                         Spacer(Modifier.height(5.dp))
                         Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
                             .format(java.util.Date(record.sourceOpenTime)) + " · " + record.interval +
-                            " · horizon " + record.horizon, color = TextMuted, fontSize = 9.sp)
+                            (if (isEnglish) " · horizon " else " · 预测跨度 ") + record.horizon, color = TextMuted, fontSize = 9.sp)
                         Text((if (isEnglish) "P(up) " else "上涨概率 ") + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
-                            " · expected " + String.format(Locale.US, "%+.3f%%", record.expectedReturn * 100) +
-                            (record.actualReturn?.let { " · actual " + String.format(Locale.US, "%+.3f%%", it * 100) } ?: ""),
+                            (if (isEnglish) " · expected " else " · 预期 ") + String.format(Locale.US, "%+.3f%%", record.expectedReturn * 100) +
+                            (record.actualReturn?.let { (if (isEnglish) " · actual " else " · 实际 ") + String.format(Locale.US, "%+.3f%%", it * 100) } ?: ""),
                             color = TextMain, fontSize = 10.sp)
                     }
                 }
