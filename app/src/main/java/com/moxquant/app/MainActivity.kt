@@ -93,6 +93,8 @@ private fun MoxApp() {
     val repository = remember { MarketRepository(MarketApi(), localStore) }
     val newsApi = remember { NewsApi() }
     val scope = rememberCoroutineScope()
+    val uiPreferences = remember { context.getSharedPreferences("mox-ui", android.content.Context.MODE_PRIVATE) }
+    var isEnglish by remember { mutableStateOf(uiPreferences.getBoolean("english_ui", false)) }
     var symbol by remember { mutableStateOf("BTCUSDT") }
     var interval by remember { mutableStateOf("1h") }
     var historyDays by remember { mutableIntStateOf(180) }
@@ -313,7 +315,7 @@ private fun MoxApp() {
                             Column {
                                 Text("MOX QUANT", color = TextMain, fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                                Text("永续合约行情分析", color = TextMuted,
+                                Text(if (isEnglish) "Perpetual market analytics" else "永续合约行情分析", color = TextMuted,
                                     fontSize = 8.sp, letterSpacing = 1.sp)
                             }
                         }
@@ -336,17 +338,17 @@ private fun MoxApp() {
             bottomBar = {
                 NavigationBar(containerColor = Panel, contentColor = TextMain) {
                     NavigationBarItem(selected = page == 0, onClick = { page = 0 },
-                        icon = { Icon(Icons.Default.ShowChart, null) }, label = { Text("行情") })
+                        icon = { Icon(Icons.Default.ShowChart, null) }, label = { Text(if (isEnglish) "Market" else "行情") })
                     NavigationBarItem(selected = page == 1, onClick = { page = 1 },
-                        icon = { Icon(Icons.Default.RssFeed, null) }, label = { Text("新闻") })
+                        icon = { Icon(Icons.Default.RssFeed, null) }, label = { Text(if (isEnglish) "News" else "新闻") })
                     NavigationBarItem(selected = page == 2, onClick = { page = 2 },
-                        icon = { Icon(Icons.Default.Insights, null) }, label = { Text("预测") })
+                        icon = { Icon(Icons.Default.Insights, null) }, label = { Text(if (isEnglish) "Forecast" else "预测") })
                     NavigationBarItem(selected = page == 3, onClick = { page = 3 },
-                        icon = { Icon(Icons.Default.History, null) }, label = { Text("记录") })
+                        icon = { Icon(Icons.Default.History, null) }, label = { Text(if (isEnglish) "History" else "记录") })
                     NavigationBarItem(selected = page == 4, onClick = { page = 4 },
-                        icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text("模拟") })
+                        icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text(if (isEnglish) "Paper" else "模拟") })
                     NavigationBarItem(selected = page == 5, onClick = { page = 5 },
-                        icon = { Icon(Icons.Default.Settings, null) }, label = { Text("设置") })
+                        icon = { Icon(Icons.Default.Settings, null) }, label = { Text(if (isEnglish) "Settings" else "设置") })
                 }
             }
         ) { padding ->
@@ -697,7 +699,11 @@ private fun MoxApp() {
                     modifier = Modifier.padding(padding)
                 )
                 else -> SettingsPage(
-                    modifier = Modifier.padding(padding), symbol = symbol, interval = interval,
+                    modifier = Modifier.padding(padding), isEnglish = isEnglish,
+                    onLanguageChange = { english ->
+                        isEnglish = english
+                        uiPreferences.edit().putBoolean("english_ui", english).apply()
+                    }, symbol = symbol, interval = interval,
                     historyDays = historyDays, onHistoryDays = { historyDays = it },
                     syncMessage = historySyncMessage,
                     derivativesMessage = derivativesSyncMessage,
@@ -1577,6 +1583,8 @@ private fun HistoryPage(
 @Composable
 private fun SettingsPage(
     modifier: Modifier = Modifier,
+    isEnglish: Boolean,
+    onLanguageChange: (Boolean) -> Unit,
     symbol: String,
     interval: String,
     historyDays: Int,
@@ -1589,21 +1597,37 @@ private fun SettingsPage(
     onSyncHistory: () -> Unit
 ) {
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("设置", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text(if (isEnglish) "SETTINGS" else "设置", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
-        Text("应用设置", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "App settings" else "应用设置", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(14.dp))
-        SettingRow("Device", "ROG Phone 7 · Snapdragon 8 Gen 2")
-        SettingRow("Architecture", "Native Android · Kotlin · Jetpack Compose")
-        SettingRow("Market source", "Binance USDⓈ-M public REST API")
-        SettingRow("Storage", "Room / SQLite · On-device")
-        SettingRow("Background refresh", "Network constrained · every 15 minutes")
-        SettingRow("Permissions", "Internet only · no exchange API key")
-        SettingRow("Trading", "Disabled · read-only research")
+        SettingRow(if (isEnglish) "Device" else "设备", "ROG Phone 7 · Snapdragon 8 Gen 2")
+        SettingRow(if (isEnglish) "Architecture" else "应用架构", "Native Android · Kotlin · Jetpack Compose")
+        SettingRow(if (isEnglish) "Market source" else "行情来源", "Binance USDⓈ-M public REST API")
+        SettingRow(if (isEnglish) "Storage" else "数据存储", "Room / SQLite · On-device")
+        SettingRow(if (isEnglish) "Background refresh" else "后台刷新", if (isEnglish) "Network constrained · every 15 minutes" else "网络可用时 · 每 15 分钟")
+        SettingRow(if (isEnglish) "Permissions" else "权限", if (isEnglish) "Internet only · no exchange API key" else "仅网络访问 · 不需要交易所 API 密钥")
+        SettingRow(if (isEnglish) "Trading" else "交易权限", if (isEnglish) "Paper trading only · no real orders" else "仅虚拟模拟交易 · 不发送真实订单")
         Spacer(Modifier.height(16.dp))
-        Text("历史行情数据", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "LANGUAGE" else "语言", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
-        Text("Download selected history range for " + symbol + " · " + interval + ". Daily models need a longer history than intraday models.",
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(false to "简体中文", true to "English").forEach { (english, label) ->
+                OutlinedButton(
+                    onClick = { onLanguageChange(english) },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (isEnglish == english) Gold else TextMuted
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp, if (isEnglish == english) Gold else Stroke
+                    )
+                ) { Text(label) }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(if (isEnglish) "Historical market data" else "历史行情数据", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text(if (isEnglish) "Download the selected history range for " + symbol + " · " + interval + ". Daily models need more history than intraday models." else "下载 " + symbol + " · " + interval + " 的指定历史行情。日线模型需要比日内模型更长的历史数据。",
             color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(8.dp))
         val historyOptions = if (interval == "1d") listOf(365, 730, 1095) else if (interval == "4h") listOf(180, 365, 730) else listOf(30, 90, 180, 365)
@@ -1620,29 +1644,29 @@ private fun SettingsPage(
         Button(onClick = onSyncHistory, enabled = !isHistorySyncing, modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
             if (isHistorySyncing) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
-            else Text("SYNC " + historyDays + " DAYS HISTORY", fontWeight = FontWeight.Bold)
+            else Text(if (isEnglish) "SYNC " + historyDays + " DAYS" else "同步最近 " + historyDays + " 天行情", fontWeight = FontWeight.Bold)
         }
         if (syncMessage != null) {
             Spacer(Modifier.height(8.dp))
             Text(syncMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         }
         Spacer(Modifier.height(14.dp))
-        Text("衍生品数据", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "Derivatives data" else "衍生品数据", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
-        Text("Download up to 30 days of historical funding and 5-minute open-interest observations. Binance retention limits apply to open interest.",
+        Text(if (isEnglish) "Download historical funding and 5-minute open-interest observations. Binance retention limits apply to open interest." else "下载历史资金费率和 5 分钟持仓量数据。持仓量历史数据受 Binance 保留期限限制。",
             color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = onSyncDerivatives, enabled = !isDerivativesSyncing, modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
             if (isDerivativesSyncing) CircularProgressIndicator(Modifier.size(15.dp), color = Gold, strokeWidth = 2.dp)
-            else Text("SYNC FUNDING + OPEN INTEREST", fontWeight = FontWeight.Bold)
+            else Text(if (isEnglish) "SYNC FUNDING + OPEN INTEREST" else "同步资金费率与持仓量", fontWeight = FontWeight.Bold)
         }
         if (derivativesMessage != null) {
             Spacer(Modifier.height(8.dp))
             Text(derivativesMessage, color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         }
         Spacer(Modifier.height(12.dp))
-        Text("Local market data stays on this device. The app does not request trading credentials or place orders.",
+        Text(if (isEnglish) "Market data and local models stay on this device. The app does not request trading credentials or place real orders." else "行情数据和本地模型保存在此设备上。应用不会索取交易凭证，也不会发送真实订单。",
             color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
     }
 }
