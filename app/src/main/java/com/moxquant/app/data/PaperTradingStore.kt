@@ -758,10 +758,27 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     applyFunding(symbol, listOf(event), frame.markCandles.getValue(symbol).close)
                 }
 
+            // A close-boundary funding debit can itself breach isolated maintenance.
+            // Recheck remaining positions at the event's historical mark (not a
+            // substituted current price) immediately after the funding ledger write.
+            val closeFundingMarks = orderedFunding
+                .filter { it.second.fundingTime == frame.closeTime && it.second.markPrice > 0.0 }
+                .associate { it.first to it.second.markPrice }
+            val postFundingMarks = frame.markCandles.mapValues { it.value.close } + closeFundingMarks
+            val liquidatedAfterFunding = if (positions().isEmpty()) emptyList() else {
+                liquidateBreachedPositions(
+                    markPrices = postFundingMarks,
+                    liquidationFeeRate = liquidationFeeRate,
+                    spreadBpsBySymbol = spreadBpsBySymbol,
+                    marketTimeMillis = frame.closeTime,
+                    recordSnapshot = false
+                )
+            }
+
             // Auto-replay normally records its frame snapshot in executeForecast.
             // If risk settlement forced an exit, the coordinator skips that forecast,
             // so this frame must still persist its final post-exit equity exactly once.
-            if (recordSnapshot || liquidated.isNotEmpty() || stopped.isNotEmpty()) {
+            if (recordSnapshot || liquidated.isNotEmpty() || stopped.isNotEmpty() || liquidatedAfterFunding.isNotEmpty()) {
                 recordMarkToMarketSnapshot(
                     markPrices = frame.markCandles.mapValues { it.value.close },
                     minimumIntervalMillis = 0L,
@@ -769,7 +786,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 )
             }
             db.setTransactionSuccessful()
-            return (liquidated + stopped).distinct()
+            return (liquidated + stopped + liquidatedAfterFunding).distinct()
         } finally {
             db.endTransaction()
         }
