@@ -1464,10 +1464,12 @@ private fun ForecastPage(
                         color = TextMuted, fontSize = 9.sp)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onRecord, modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
-                Text(if (isEnglish) "RECORD FORECAST TO LOCAL HISTORY" else "保存预测到本地历史", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            if (forecast != null) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onRecord, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
+                    Text(if (isEnglish) "RECORD FORECAST TO LOCAL HISTORY" else "保存预测到本地历史", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                }
             }
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
