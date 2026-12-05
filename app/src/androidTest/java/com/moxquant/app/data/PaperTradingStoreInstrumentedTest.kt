@@ -83,6 +83,48 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun interiorFundingEventForCarriedPositionRejectsAmbiguousOhlcReplay() {
+        val frameOpen = System.currentTimeMillis() + 5_000L
+        val frameClose = frameOpen + 3_599_999L
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 2.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.90,
+            price = 50_000.0, sourceOpenTime = frameOpen,
+            marketTimeMillis = frameOpen + 1L
+        )
+        val candle = Candle(
+            openTime = frameOpen, open = 50_000.0, high = 50_100.0,
+            low = 49_900.0, close = 50_050.0, volume = 10.0,
+            closeTime = frameClose
+        )
+        val frame = SynchronizedReplayFrame(
+            openTime = frameOpen,
+            closeTime = frameClose,
+            tradeCandles = mapOf("BTCUSDT" to candle),
+            markCandles = mapOf("BTCUSDT" to candle),
+            fundingEventsBySymbol = mapOf(
+                "BTCUSDT" to listOf(FundingObservation(frameOpen + 1_800_000L, 0.001, 50_000.0))
+            )
+        )
+        val cashBefore = requireNotNull(store.account()).cash
+
+        val failure = runCatching { store.settleReplayFrame(frame) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(cashBefore, requireNotNull(store.account()).cash, 1e-8)
+        assertEquals(1, store.positions().size)
+    }
+
+    @Test
     fun blockedReplayCheckpointCannotBeAdvancedByGenericWatermarkUpdate() {
         store.createAccount(10_000.0)
         val generation = requireNotNull(store.accountGeneration())
