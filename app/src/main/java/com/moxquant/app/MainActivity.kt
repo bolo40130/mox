@@ -230,12 +230,17 @@ private fun MoxApp() {
             mobileForecast = null
             val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
             val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
+            val modelNow = System.currentTimeMillis()
+            val closedHistory = localStore.loadAllCandles(symbol, interval)
+                .filter { it.closeTime < modelNow }
+            val pairedClosedHistory = localStore.loadAllCandles(otherSymbol, interval)
+                .filter { it.closeTime < modelNow }
             mobileForecast = withContext(Dispatchers.Default) {
                 runCatching {
                     MobileQuantModel.predict(
-                        localStore.loadAllCandles(symbol, interval), horizon, modelFile, asset,
+                        closedHistory, horizon, modelFile, asset,
                         localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"),
-                        localStore.loadNews(), localStore.loadAllCandles(otherSymbol, interval)
+                        localStore.loadNews(), pairedClosedHistory
                     )
                 }.getOrNull()
             }
@@ -397,10 +402,13 @@ private fun MoxApp() {
                             isTraining = true
                             trainingMessage = "Preparing local candle history..."
                             try {
+                                val trainingNow = System.currentTimeMillis()
                                 val history = localStore.loadAllCandles(trainSymbol, trainInterval)
+                                    .filter { it.closeTime < trainingNow }
                                 val asset = if (trainSymbol.startsWith("BTC")) "BTC" else "ETH"
                                 val otherSymbol = if (trainSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
                                 val otherHistory = localStore.loadAllCandles(otherSymbol, trainInterval)
+                                    .filter { it.closeTime < trainingNow }
                                 val funding = localStore.loadFunding(trainSymbol)
                                 val openInterest = localStore.loadOpenInterest(trainSymbol, "5m")
                                 val archivedNews = localStore.loadNews()
@@ -444,10 +452,13 @@ private fun MoxApp() {
                             isBacktesting = true
                             backtestMessage = "Running chronological holdout simulation..."
                             try {
+                                val backtestNow = System.currentTimeMillis()
                                 val history = localStore.loadAllCandles(testSymbol, testInterval)
+                                    .filter { it.closeTime < backtestNow }
                                 val asset = if (testSymbol.startsWith("BTC")) "BTC" else "ETH"
                                 val otherSymbol = if (testSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
                                 val otherHistory = localStore.loadAllCandles(otherSymbol, testInterval)
+                                    .filter { it.closeTime < backtestNow }
                                 val funding = localStore.loadFunding(testSymbol)
                                 val openInterest = localStore.loadOpenInterest(testSymbol, "5m")
                                 val archivedNews = localStore.loadNews()
