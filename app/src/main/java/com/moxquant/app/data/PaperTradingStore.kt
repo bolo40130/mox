@@ -840,17 +840,27 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         return writableDatabase.update("offline_replay_checkpoint", values, where, args) == 1
     }
 
-    fun markReplayBlocked(expectedTime: Long): Boolean {
+    fun markReplayBlocked(
+        expectedTime: Long,
+        expectedAccountGeneration: Long? = null
+    ): Boolean {
         require(expectedTime > 0L)
         val values = ContentValues().apply {
             put("updated_at", System.currentTimeMillis())
             put("status", "BLOCKED")
         }
-        return writableDatabase.update(
-            "offline_replay_checkpoint", values,
-            "id=1 AND last_processed_market_time=?",
+        val where = buildString {
+            append("id=1 AND last_processed_market_time=? AND status='READY'")
+            if (expectedAccountGeneration != null) {
+                append(" AND EXISTS (SELECT 1 FROM paper_account WHERE id=1 AND created_at=?)")
+            }
+        }
+        val args = if (expectedAccountGeneration == null) {
             arrayOf(expectedTime.toString())
-        ) == 1
+        } else {
+            arrayOf(expectedTime.toString(), expectedAccountGeneration.toString())
+        }
+        return writableDatabase.update("offline_replay_checkpoint", values, where, args) == 1
     }
 
     /** Stable account epoch used to reject stale background work after a reset. */

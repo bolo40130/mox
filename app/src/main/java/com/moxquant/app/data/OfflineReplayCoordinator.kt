@@ -2,6 +2,7 @@ package com.moxquant.app.data
 
 import com.moxquant.app.model.MobileQuantModel
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -204,7 +205,8 @@ class OfflineReplayCoordinator(
                 }
             }
 
-            val through = store.applySynchronizedReplayBatch(
+            val through = try {
+                store.applySynchronizedReplayBatch(
                 expectedCheckpointTime = expectedCheckpoint,
                 endTime = replayEndTime,
                 intervalMillis = intervalMillis,
@@ -239,6 +241,15 @@ class OfflineReplayCoordinator(
                         )
                     }
                 }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                // The entire ledger batch has rolled back. Persist a generation- and
+                // watermark-guarded BLOCKED state so repeated workers cannot silently
+                // retry ambiguous/corrupt historical settlement forever.
+                store.markReplayBlocked(expectedCheckpoint, accountGeneration)
+                throw failure
             }
             expectedCheckpoint = through
             processed += batch.size
