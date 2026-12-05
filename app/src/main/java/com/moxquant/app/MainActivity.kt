@@ -779,19 +779,19 @@ private fun PaperTradingPage(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("AI 模拟交易账户", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Text("虚拟资金 · BTC / ETH 永续 · 不会发送真实订单", color = TextMuted, fontSize = 10.sp)
+                Text(if (isEnglish) "AI paper-trading account" else "AI 模拟交易账户", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text(if (isEnglish) "Virtual funds · BTC / ETH perpetuals · no real orders" else "虚拟资金 · BTC / ETH 永续 · 不会发送真实订单", color = TextMuted, fontSize = 10.sp)
             }
             TextButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, null); Text("刷新") }
         }
         if (account == null) {
             Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("创建初始资金账户", color = TextMain, fontWeight = FontWeight.SemiBold)
-                    Text("这笔资金只存在手机本地，用于模拟买卖、手续费、盈亏和收益率。", color = TextMuted, fontSize = 11.sp)
+                    Text(if (isEnglish) "Create virtual account" else "创建初始资金账户", color = TextMain, fontWeight = FontWeight.SemiBold)
+                    Text(if (isEnglish) "Funds remain on this device and are used only to simulate trades, fees and PnL." else "这笔资金只存在手机本地，用于模拟买卖、手续费、盈亏和收益率。", color = TextMuted, fontSize = 11.sp)
                     OutlinedTextField(
                         value = initialCapital, onValueChange = onInitialCapital,
-                        label = { Text("初始虚拟资金 (USDT)") }, singleLine = true,
+                        label = { Text(if (isEnglish) "Initial virtual funds (USDT)" else "初始虚拟资金 (USDT)") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(onClick = onCreateAccount, enabled = !busy,
@@ -806,7 +806,7 @@ private fun PaperTradingPage(
             Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("虚拟账户总权益", color = TextMuted, fontSize = 11.sp)
+                        Text(if (isEnglish) "Total account equity" else "虚拟账户总权益", color = TextMuted, fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
                         Text(account.quoteCurrency, color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
@@ -830,7 +830,7 @@ private fun PaperTradingPage(
                     Divider(color = Stroke)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("自动模拟交易", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            Text(if (isEnglish) "Automatic paper trading" else "自动模拟交易", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             Text(
                                 if (account.autoEnabled) "运行中 · " + (account.autoSymbol ?: "BTCUSDT") + " · 每 15 分钟检查"
                                 else if (autoSupported) "开启后按 1h / 4-bar 模型自动模拟买卖"
@@ -847,7 +847,7 @@ private fun PaperTradingPage(
                     OutlinedTextField(
                         value = initialCapital,
                         onValueChange = onInitialCapital,
-                        label = { Text("重置后的初始虚拟资金 (USDT)") },
+                        label = { Text(if (isEnglish) "Reset initial virtual funds (USDT)" else "重置后的初始虚拟资金 (USDT)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !busy
@@ -856,29 +856,29 @@ private fun PaperTradingPage(
                         onClick = { showResetConfirm = true },
                         enabled = !busy,
                         modifier = Modifier.align(Alignment.End)
-                    ) { Text("重置模拟账户", color = Down) }
+                    ) { Text(if (isEnglish) "Reset account" else "重置模拟账户", color = Down) }
                 }
             }
             if (showResetConfirm) {
                 AlertDialog(
                     onDismissRequest = { showResetConfirm = false },
-                    title = { Text("确认重置模拟账户？") },
+                    title = { Text(if (isEnglish) "Reset paper-trading account?" else "确认重置模拟账户？") },
                     text = { Text("将把虚拟资金重设为上方输入的金额，并清空全部持仓、交易、决策、资金费率记录和收益曲线。风险参数会保留，自动交易会关闭。此操作无法撤销。") },
                     confirmButton = {
                         TextButton(onClick = {
                             showResetConfirm = false
                             onResetAccount()
-                        }) { Text("确认重置", color = Down) }
+                        }) { Text(if (isEnglish) "Confirm reset" else "确认重置", color = Down) }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+                        TextButton(onClick = { showResetConfirm = false }) { Text(if (isEnglish) "Cancel" else "取消") }
                     }
                 )
             }
 
             Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("模拟交易风险参数", color = TextMain, fontWeight = FontWeight.SemiBold)
+                    Text(if (isEnglish) "Paper-trading risk settings" else "模拟交易风险参数", color = TextMain, fontWeight = FontWeight.SemiBold)
                     Text("初始保证金预算：${String.format(Locale.US, "%.0f", draftSettings.positionFraction * 100)}% 权益",
                         color = TextMuted, fontSize = 10.sp)
                     Slider(
@@ -897,8 +897,8 @@ private fun PaperTradingPage(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("启用手续费", color = TextMain, fontSize = 11.sp)
-                            Text("开仓和平仓分别计费", color = TextMuted, fontSize = 9.sp)
+                            Text(if (isEnglish) "Enable fees" else "启用手续费", color = TextMain, fontSize = 11.sp)
+                            Text(if (isEnglish) "Separate entry and exit fees" else "开仓和平仓分别计费", color = TextMuted, fontSize = 9.sp)
                         }
                         Switch(
                             checked = draftSettings.feesEnabled,
@@ -927,7 +927,7 @@ private fun PaperTradingPage(
                                 stopLossPercent = if (next.isBlank()) null else next.toDoubleOrNull()
                             )
                         },
-                        label = { Text("止损幅度 (%)，留空关闭") },
+                        label = { Text(if (isEnglish) "Stop-loss distance (%) · blank disables" else "止损幅度 (%)，留空关闭") },
                         singleLine = true,
                         isError = stopLossText.isNotBlank() &&
                             (stopLossText.toDoubleOrNull()?.let { it !in 0.1..99.0 } != false),
@@ -948,13 +948,13 @@ private fun PaperTradingPage(
                                 stopLossText.toDoubleOrNull()?.let { it in 0.1..99.0 } == true),
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)
-                    ) { Text("保存模拟参数") }
+                    ) { Text(if (isEnglish) "Save risk settings" else "保存模拟参数") }
                 }
             }
 
             Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Stroke)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("AI 最新判断", color = TextMain, fontWeight = FontWeight.SemiBold)
+                    Text(if (isEnglish) "Latest AI signal" else "AI 最新判断", color = TextMain, fontWeight = FontWeight.SemiBold)
                     if (forecast == null) {
                         Text("当前周期尚无可用模型预测。请先同步 BTC / ETH 历史数据并训练通过验证的模型。", color = TextMuted, fontSize = 11.sp)
                     } else {
@@ -984,8 +984,8 @@ private fun PaperTradingPage(
                 }
             }
 
-            Text("当前持仓", color = TextMain, fontWeight = FontWeight.SemiBold)
-            if (positions.isEmpty()) Text("目前空仓。", color = TextMuted, fontSize = 11.sp)
+            Text(if (isEnglish) "Open positions" else "当前持仓", color = TextMain, fontWeight = FontWeight.SemiBold)
+            if (positions.isEmpty()) Text(if (isEnglish) "No open positions." else "目前空仓。", color = TextMuted, fontSize = 11.sp)
             positions.forEach { position ->
                 Surface(color = Panel, shape = RoundedCornerShape(10.dp)) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1024,8 +1024,8 @@ private fun PaperTradingPage(
                 }
             }
 
-            Text("最近模拟成交", color = TextMain, fontWeight = FontWeight.SemiBold)
-            if (trades.isEmpty()) Text("暂无成交记录。", color = TextMuted, fontSize = 11.sp)
+            Text(if (isEnglish) "Recent paper trades" else "最近模拟成交", color = TextMain, fontWeight = FontWeight.SemiBold)
+            if (trades.isEmpty()) Text(if (isEnglish) "No trades yet." else "暂无成交记录。", color = TextMuted, fontSize = 11.sp)
             trades.take(20).forEach { trade ->
                 Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(8.dp)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
