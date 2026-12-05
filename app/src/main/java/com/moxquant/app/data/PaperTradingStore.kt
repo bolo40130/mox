@@ -661,19 +661,26 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         db.beginTransaction()
         try {
-            frame.tradeCandles.keys.sorted().forEach { symbol ->
-                val fallbackMark = frame.markCandles.getValue(symbol).close
-                val events = frame.fundingEventsBySymbol[symbol].orEmpty()
+            frame.fundingEventsBySymbol.forEach { (symbol, events) ->
                 require(events.zipWithNext().all { (a, b) -> a.fundingTime < b.fundingTime }) {
                     "Replay funding events must be strictly chronological for $symbol."
                 }
-                require(events.all { it.fundingTime > 0L && it.fundingTime <= frame.closeTime }) {
+                require(events.all { it.fundingTime >= frame.openTime && it.fundingTime <= frame.closeTime }) {
                     "Replay funding event falls outside its frame for $symbol."
                 }
-                // A missing event mark is tolerated only when no position is open;
-                // applyFunding rejects it for an open position rather than guessing.
-                if (events.isNotEmpty()) applyFunding(symbol, events, fallbackMark)
             }
+            // Funding is applied in one exchange-time sequence across all symbols.
+            // This avoids symbol-map iteration order changing ledger event order.
+            // Each event retains its own historical mark; an open position with a
+            // missing event mark is rejected by applyFunding rather than guessed.
+            OfflineReplayPlanner.orderedFundingEvents(frame.fundingEventsBySymbol)
+                .forEach { (symbol, event) ->
+                    applyFunding(
+                        symbol,
+                        listOf(event),
+                        frame.markCandles.getValue(symbol).close
+                    )
+                }
 
             val currentPositions = positions()
             val stopLossPercent = settings().stopLossPercent

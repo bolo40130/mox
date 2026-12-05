@@ -215,6 +215,18 @@ object OfflineReplayPlanner {
      * A zero historical mark is retained as "missing"; the ledger must reject
      * it if a position is open at that funding event.
      */
+    /**
+     * Flattens a frame's per-symbol funding observations into one deterministic
+     * exchange-time sequence. Symbol is the stable tie-breaker when exchanges
+     * report equal timestamps for different contracts.
+     */
+    fun orderedFundingEvents(
+        eventsBySymbol: Map<String, List<FundingObservation>>
+    ): List<Pair<String, FundingObservation>> = eventsBySymbol
+        .flatMap { (symbol, events) -> events.map { symbol to it } }
+        .sortedWith(compareBy<Pair<String, FundingObservation>> { it.second.fundingTime }
+            .thenBy { it.first })
+
     fun attachFundingEvents(
         window: SynchronizedReplayWindow,
         checkpointTime: Long,

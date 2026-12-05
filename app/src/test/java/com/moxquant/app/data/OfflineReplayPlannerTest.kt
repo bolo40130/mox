@@ -17,6 +17,23 @@ class OfflineReplayPlannerTest {
         )
 
     @Test
+    fun fundingEventsAcrossSymbolsAreOrderedByExchangeTimeWithStableTieBreak() {
+        val ordered = OfflineReplayPlanner.orderedFundingEvents(mapOf(
+            "ETHUSDT" to listOf(FundingObservation(180_000L, 0.001, 100.0)),
+            "BTCUSDT" to listOf(
+                FundingObservation(120_000L, 0.001, 50_000.0),
+                FundingObservation(180_000L, -0.001, 50_100.0)
+            )
+        ))
+        assertEquals(
+            listOf("BTCUSDT", "BTCUSDT", "ETHUSDT"),
+            ordered.map { it.first }
+        )
+        assertEquals(listOf(120_000L, 180_000L, 180_000L),
+            ordered.map { it.second.fundingTime })
+    }
+
+    @Test
     fun fundingEventsAreAttachedToTheFrameCoveringTheirExchangeTimestamp() {
         val window = OfflineReplayPlanner.planSynchronized(
             checkpointTime = 59_999L,
