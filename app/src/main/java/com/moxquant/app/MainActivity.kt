@@ -937,7 +937,7 @@ private fun PaperTradingPage(
                         }
                     }
                     if (message != null) Text(message, color = TextMuted, fontSize = 10.sp)
-                    Text("NO EDGE 会尝试平仓；低置信度方向信号保持现有仓位。保证金预算、杠杆和开平仓手续费使用上方保存的参数。", color = TextMuted, fontSize = 9.sp)
+                    Text("NO EDGE 或低置信度方向信号均保持现有仓位；只有明确的退出信号或风控强制退出才会平仓。保证金预算、杠杆和开平仓手续费使用上方保存的参数。", color = TextMuted, fontSize = 9.sp)
                 }
             }
 
