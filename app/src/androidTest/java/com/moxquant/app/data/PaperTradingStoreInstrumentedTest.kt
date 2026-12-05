@@ -67,10 +67,16 @@ class PaperTradingStoreInstrumentedTest {
         store.createAccount(10_000.0)
         store.setAutoEnabled(true, "BTCUSDT")
         val previousGeneration = requireNotNull(store.accountGeneration())
+        val previousCheckpoint = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
 
         store.resetAccount(12_000.0)
 
         assertTrue(requireNotNull(store.accountGeneration()) > previousGeneration)
+        assertFalse(
+            store.advanceReplayCheckpoint(
+                previousCheckpoint, previousCheckpoint + 3_600_000L, previousGeneration
+            )
+        )
         assertFalse(requireNotNull(store.account()).autoEnabled)
         assertEquals(12_000.0, requireNotNull(store.account()).cash, 1e-8)
         assertTrue(store.positions().isEmpty())
