@@ -1157,10 +1157,10 @@ private fun MarketPage(
             if (technical != null) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    MetricCard("RSI 14", String.format(Locale.US, "%.1f", technical.rsi14), Modifier.weight(1f))
-                    MetricCard("MACD HIST", String.format(Locale.US, "%.4f", technical.macdHistogram), Modifier.weight(1f))
-                    MetricCard("ATR %", String.format(Locale.US, "%.2f%%", technical.atrPercent), Modifier.weight(1f))
-                    MetricCard("BB POSITION", String.format(Locale.US, "%.2f", technical.bollingerPosition), Modifier.weight(1f))
+                    MetricCard(if (isEnglish) "RSI 14" else "相对强弱 RSI", String.format(Locale.US, "%.1f", technical.rsi14), Modifier.weight(1f))
+                    MetricCard(if (isEnglish) "MACD HIST" else "MACD 柱", String.format(Locale.US, "%.4f", technical.macdHistogram), Modifier.weight(1f))
+                    MetricCard(if (isEnglish) "ATR %" else "真实波幅 ATR", String.format(Locale.US, "%.2f%%", technical.atrPercent), Modifier.weight(1f))
+                    MetricCard(if (isEnglish) "BB POSITION" else "布林带位置", String.format(Locale.US, "%.2f", technical.bollingerPosition), Modifier.weight(1f))
                 }
             }
         } else if (state.isLoading) {
@@ -1327,7 +1327,7 @@ private fun NewsPage(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(item.assets.ifBlank { "MARKET" }, color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
-                            Text(if (item.sentimentScore > 0) "POSITIVE" else if (item.sentimentScore < 0) "NEGATIVE" else "NEUTRAL",
+                            Text(if (isEnglish) { if (item.sentimentScore > 0) "POSITIVE" else if (item.sentimentScore < 0) "NEGATIVE" else "NEUTRAL" } else { if (item.sentimentScore > 0) "偏积极" else if (item.sentimentScore < 0) "偏消极" else "中性" },
                                 color = sentimentColor, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.height(6.dp))
@@ -1375,7 +1375,7 @@ private fun ForecastPage(
         Spacer(Modifier.height(8.dp))
         Text(if (isEnglish) "Price forecast" else "走势预测", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(5.dp))
-        Text(symbol + " · " + interval + " · local training on this phone", color = TextMuted, fontSize = 10.sp)
+        Text(symbol + " · " + interval + (if (isEnglish) " · local training on this phone" else " · 在本机训练模型"), color = TextMuted, fontSize = 10.sp)
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Forecast horizon · candles" else "预测周期 · K线根数", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
@@ -1393,9 +1393,9 @@ private fun ForecastPage(
             Column(Modifier.padding(13.dp)) {
                 Text(if (isEnglish) "Local market data" else "本地行情数据", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(5.dp))
-                Text(candleCount.toString() + " " + symbol + " candles cached", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(pairedCandleCount.toString() + " " + otherSymbol + " paired candles cached", color = TextMuted, fontSize = 11.sp)
-                Text("Sync both BTC and ETH for this timeframe. This horizon needs at least " + minimumTrainingCandles + " contiguous candles per market.",
+                Text(candleCount.toString() + (if (isEnglish) " " else " 根 ") + symbol + (if (isEnglish) " candles cached" else " 已缓存K线"), color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(pairedCandleCount.toString() + (if (isEnglish) " " else " 根 ") + otherSymbol + (if (isEnglish) " paired candles cached" else " 配对K线已缓存"), color = TextMuted, fontSize = 11.sp)
+                Text(if (isEnglish) "Sync both BTC and ETH for this timeframe. This horizon needs at least " + minimumTrainingCandles + " contiguous candles per market." else "请同步 BTC 和 ETH 的当前周期数据。此预测跨度要求每个市场至少有 " + minimumTrainingCandles + " 根连续K线。",
                     color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
@@ -1406,7 +1406,7 @@ private fun ForecastPage(
             if (isTraining) CircularProgressIndicator(Modifier.size(16.dp), color = Bg, strokeWidth = 2.dp)
             else Icon(Icons.Default.Insights, null, Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
-            Text(if (isTraining) "TRAINING ON DEVICE..." else "TRAIN / REFRESH LOCAL MODEL",
+            Text(if (isEnglish) { if (isTraining) "TRAINING ON DEVICE..." else "TRAIN / REFRESH LOCAL MODEL" } else { if (isTraining) "正在本机训练..." else "训练 / 更新本地模型" },
                 fontWeight = FontWeight.Bold, fontSize = 11.sp)
         }
         if (trainingMessage != null) {
@@ -1426,39 +1426,39 @@ private fun ForecastPage(
                     }, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard("MODEL P(UP)", String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100), Modifier.weight(1f))
-                        MetricCard("EXPECTED RETURN", String.format(Locale.US, "%+.3f%%", forecast.expectedReturn * 100), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "MODEL P(UP)" else "模型上涨概率", String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "EXPECTED RETURN" else "预期收益率", String.format(Locale.US, "%+.3f%%", forecast.expectedReturn * 100), Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard("EXPECTED PRICE", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
-                        MetricCard("HOLDOUT ACCURACY", String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "EXPECTED PRICE" else "预期价格", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "HOLDOUT ACCURACY" else "样本外准确率", String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100), Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard("ATR 14 RANGE", String.format(Locale.US, "%.3f%%", forecast.atrPercent), Modifier.weight(1f))
-                        MetricCard("REALIZED VOL 20", String.format(Locale.US, "%.3f%%", forecast.realizedVolatilityPercent), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "ATR 14 RANGE" else "ATR 14 波幅", String.format(Locale.US, "%.3f%%", forecast.atrPercent), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "REALIZED VOL 20" else "20期已实现波动率", String.format(Locale.US, "%.3f%%", forecast.realizedVolatilityPercent), Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard("MARKET REGIME", forecast.marketRegime, Modifier.weight(1f))
-                        MetricCard("RISK LEVEL", forecast.riskLevel, Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "MARKET REGIME" else "市场状态", forecast.marketRegime, Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "RISK LEVEL" else "风险等级", forecast.riskLevel, Modifier.weight(1f))
                     }
-                    Text("ATR percentile " + String.format(Locale.US, "%.1f%%", forecast.atrPercentile) +
+                    Text((if (isEnglish) "ATR percentile " else "ATR 历史分位数 ") + String.format(Locale.US, "%.1f%%", forecast.atrPercentile) +
                         " · prior support " + (forecast.supportPrice?.let { "$" + formatPrice(it) } ?: "—") +
                         " · resistance " + (forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: "—"),
                         color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
                     if (forecast.contextGateReasons.isNotEmpty()) {
-                        Text("Signal suppressed: " + forecast.contextGateReasons.joinToString(", "),
+                        Text((if (isEnglish) "Signal suppressed: " else "信号已被风险过滤器抑制：") + forecast.contextGateReasons.joinToString(", "),
                             color = Gold, fontSize = 9.sp, lineHeight = 14.sp)
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("ATR and realized volatility describe recent price movement; they are risk context, not a forecast of maximum loss.",
+                    Text(if (isEnglish) "ATR and realized volatility describe recent price movement; they are risk context, not a forecast of maximum loss." else "ATR 和已实现波动率描述近期价格波动，只用于风险背景参考，并不代表最大可能亏损。",
                         color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
                     Spacer(Modifier.height(6.dp))
-                    Text("Empirical residual range: $" + formatPrice(forecast.lowerPrice) + " – $" +
+                    Text((if (isEnglish) "Empirical residual range: $" else "历史残差区间：$") + formatPrice(forecast.lowerPrice) + " – $" +
                         formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
-                    Text("Validation " + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
+                    Text((if (isEnglish) "Validation " else "验证集准确率 ") + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
                         " vs baseline " + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
                         " · Holdout acc " + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
                         " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
@@ -1481,7 +1481,7 @@ private fun ForecastPage(
         }
         Spacer(Modifier.height(12.dp))
         Text(if (isEnglish) "MODEL LIMITATIONS" else "模型限制", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        Text("This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice. A directional signal requires both the validation slice and untouched later holdout to beat their majority-direction and Brier baselines, with balanced accuracy above chance; otherwise the app keeps NO EDGE. A separate lightweight market-context filter also suppresses bias during extreme volatility, an opposing EMA trend or proximity to a prior swing barrier. These filters are descriptive risk controls, not evidence that a trade will succeed. Calibration is not a guarantee. This is not the same ensemble as the Python research pipeline and is not a trading instruction.",
+        Text(if (isEnglish) "This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice. A directional signal requires both the validation slice and untouched later holdout to beat their majority-direction and Brier baselines, with balanced accuracy above chance; otherwise the app keeps NO EDGE. A separate lightweight market-context filter also suppresses bias during extreme volatility, an opposing EMA trend or proximity to a prior swing barrier. These filters are descriptive risk controls, not evidence that a trade will succeed. Calibration is not a guarantee. This is not the same ensemble as the Python research pipeline and is not a trading instruction." else "首版手机模型采用轻量正则化逻辑回归/线性基线，在本机使用技术指标、衍生品、新闻和跨资产特征训练。方向概率通过独立时间切片进行校准。只有验证集和后续未参与训练的样本外数据均优于多数方向及 Brier 基线，且平衡准确率高于随机水平，才允许产生方向信号；否则显示 NO EDGE。另有市场环境过滤器，在极端波动、EMA 趋势冲突或接近前期摆动阻力/支撑时抑制信号。这些过滤器仅用于描述风险，不代表交易一定成功。概率校准不构成保证。本模型不同于 Python 研究流水线中的集成模型，也不是交易建议。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
     }
 }
@@ -1511,14 +1511,14 @@ private fun HistoryPage(
         Text(if (isEnglish) "Forecast history" else "预测历史", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard("RECORDED", records.size.toString(), Modifier.weight(1f))
-            MetricCard("EVALUATED", evaluated.size.toString(), Modifier.weight(1f))
-            MetricCard("DIRECTION ACC.", accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "RECORDED" else "已记录", records.size.toString(), Modifier.weight(1f))
+            MetricCard(if (isEnglish) "EVALUATED" else "已评估", evaluated.size.toString(), Modifier.weight(1f))
+            MetricCard(if (isEnglish) "DIRECTION ACC." else "方向准确率", accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard("REALIZED BRIER", brier?.let { String.format(Locale.US, "%.4f", it) } ?: "—", Modifier.weight(1f))
-            MetricCard("RETURN MAE", returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "REALIZED BRIER" else "实际 Brier 分数", brier?.let { String.format(Locale.US, "%.4f", it) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "RETURN MAE" else "收益率平均绝对误差", returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -1538,17 +1538,17 @@ private fun HistoryPage(
         if (backtest != null) {
             Spacer(Modifier.height(9.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("TRADES", backtest.trades.toString(), Modifier.weight(1f))
-                MetricCard("TOTAL RETURN", String.format(Locale.US, "%+.2f%%", backtest.totalReturn * 100), Modifier.weight(1f))
-                MetricCard("MAX DRAWDOWN", String.format(Locale.US, "%.2f%%", backtest.maxDrawdown * 100), Modifier.weight(1f))
+                MetricCard(if (isEnglish) "TRADES" else "交易次数", backtest.trades.toString(), Modifier.weight(1f))
+                MetricCard(if (isEnglish) "TOTAL RETURN" else "总收益率", String.format(Locale.US, "%+.2f%%", backtest.totalReturn * 100), Modifier.weight(1f))
+                MetricCard(if (isEnglish) "MAX DRAWDOWN" else "最大回撤", String.format(Locale.US, "%.2f%%", backtest.maxDrawdown * 100), Modifier.weight(1f))
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("WIN RATE", String.format(Locale.US, "%.1f%%", backtest.winRate * 100), Modifier.weight(1f))
-                MetricCard("PROFIT FACTOR", String.format(Locale.US, "%.2f", backtest.profitFactor), Modifier.weight(1f))
-                MetricCard("TRADE SHARPE", String.format(Locale.US, "%.2f", backtest.sharpe), Modifier.weight(1f))
+                MetricCard(if (isEnglish) "WIN RATE" else "胜率", String.format(Locale.US, "%.1f%%", backtest.winRate * 100), Modifier.weight(1f))
+                MetricCard(if (isEnglish) "PROFIT FACTOR" else "盈亏比", String.format(Locale.US, "%.2f", backtest.profitFactor), Modifier.weight(1f))
+                MetricCard(if (isEnglish) "TRADE SHARPE" else "交易夏普比率", String.format(Locale.US, "%.2f", backtest.sharpe), Modifier.weight(1f))
             }
-            Text(if (backtest.edgeApproved) "Model passed its majority-baseline gate." else "Model did not pass the independent validation gate; no directional positions were simulated.",
+            Text(if (isEnglish) { if (backtest.edgeApproved) "Model passed its majority-baseline gate." else "Model did not pass the independent validation gate; no directional positions were simulated." } else { if (backtest.edgeApproved) "模型通过多数方向基线门槛。" else "模型未通过独立验证门槛，因此没有模拟方向性仓位。" },
                 color = if (backtest.edgeApproved) Up else Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
         }
         Spacer(Modifier.height(14.dp))
@@ -1571,14 +1571,14 @@ private fun HistoryPage(
                                 else -> Gold
                             }, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
-                            Text(if (record.actualReturn == null) "PENDING" else "EVALUATED",
+                            Text(if (isEnglish) { if (record.actualReturn == null) "PENDING" else "EVALUATED" } else { if (record.actualReturn == null) "待评估" else "已评估" },
                                 color = if (record.actualReturn == null) TextMuted else Up, fontSize = 8.sp)
                         }
                         Spacer(Modifier.height(5.dp))
                         Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
                             .format(java.util.Date(record.sourceOpenTime)) + " · " + record.interval +
                             " · horizon " + record.horizon, color = TextMuted, fontSize = 9.sp)
-                        Text("P(up) " + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
+                        Text((if (isEnglish) "P(up) " else "上涨概率 ") + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
                             " · expected " + String.format(Locale.US, "%+.3f%%", record.expectedReturn * 100) +
                             (record.actualReturn?.let { " · actual " + String.format(Locale.US, "%+.3f%%", it * 100) } ?: ""),
                             color = TextMain, fontSize = 10.sp)
@@ -1587,9 +1587,9 @@ private fun HistoryPage(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text("Backtest assumptions: next-bar open entry, horizon-close exit, configured taker fee/slippage defaults and archived funding events. It does not simulate liquidation, full market impact or exchange fills.",
+        Text(if (isEnglish) "Backtest assumptions: next-bar open entry, horizon-close exit, configured taker fee/slippage defaults and archived funding events. It does not simulate liquidation, full market impact or exchange fills." else "回测假设：下一根K线开盘入场、预测跨度结束时收盘退出，并计入配置的吃单手续费、滑点和已存档资金费率；不模拟强平、完整市场冲击或交易所实际成交。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
-        Text("Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome.",
+        Text(if (isEnglish) "Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome." else "只有找到精确匹配的未来K线时才会评估预测。缺失K线区间会保持待评估，不会伪造结果。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))
     }
 }
