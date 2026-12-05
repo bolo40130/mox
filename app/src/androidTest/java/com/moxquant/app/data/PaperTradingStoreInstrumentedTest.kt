@@ -30,7 +30,7 @@ class PaperTradingStoreInstrumentedTest {
 
     @Test
     fun fundingEventIsBookedOnlyOnceForAnOpenPosition() {
-        val now = System.currentTimeMillis() - 120_000L
+        val now = System.currentTimeMillis() + 1_000L
         store.createAccount(10_000.0)
         store.updateSettings(
             PaperTradingSettings(
