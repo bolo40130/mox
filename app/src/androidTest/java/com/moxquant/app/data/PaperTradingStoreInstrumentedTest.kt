@@ -77,6 +77,14 @@ class PaperTradingStoreInstrumentedTest {
                 previousCheckpoint, previousCheckpoint + 3_600_000L, previousGeneration
             )
         )
+        val staleSettlement = runCatching {
+            store.settleMarketCycle(
+                markPrices = mapOf("BTCUSDT" to 50_000.0),
+                fundingRowsBySymbol = emptyMap(),
+                expectedAccountGeneration = previousGeneration
+            )
+        }.exceptionOrNull()
+        assertTrue(staleSettlement is IllegalStateException)
         assertFalse(requireNotNull(store.account()).autoEnabled)
         assertEquals(12_000.0, requireNotNull(store.account()).cash, 1e-8)
         assertTrue(store.positions().isEmpty())
