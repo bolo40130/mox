@@ -1316,7 +1316,8 @@ private fun NewsPage(
                     else -> TextMuted
                 }
                 Card(
-                    onClick = { if (item.url.startsWith("https://")) runCatching { uriHandler.openUri(item.url) } },
+                    onClick = { if (isSafeNewsUrl(item.url)) runCatching { uriHandler.openUri(item.url) } },
+                    enabled = isSafeNewsUrl(item.url),
                     colors = CardDefaults.cardColors(containerColor = Panel),
                     shape = RoundedCornerShape(9.dp),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)

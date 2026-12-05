@@ -3,6 +3,7 @@ package com.moxquant.app.data
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -19,7 +20,9 @@ data class NewsHeadline(
     val sentimentScore: Double
 )
 
-class NewsApi {
+class NewsApi(
+    private val feedLoader: (String) -> List<NewsHeadline> = { feed -> parseFeed(feed) }
+) {
     private val feeds = listOf(
         "https://www.coindesk.com/arc/outboundfeeds/rss/",
         "https://cointelegraph.com/rss"
@@ -29,8 +32,22 @@ class NewsApi {
 
     fun fetchLatest(): List<NewsHeadline> {
         val all = ArrayList<NewsHeadline>()
+        val failures = ArrayList<Exception>()
+        var successfulFeeds = 0
         feeds.forEach { feed ->
-            runCatching { parseFeed(feed) }.onSuccess { all.addAll(it) }
+            try {
+                all.addAll(feedLoader(feed))
+                successfulFeeds++
+            } catch (error: Exception) {
+                failures.add(error)
+            }
+        }
+        if (successfulFeeds == 0) {
+            throw IllegalStateException(
+                "All configured news feeds failed: " +
+                    failures.joinToString("; ") { it.message ?: it.javaClass.simpleName },
+                failures.firstOrNull()
+            )
         }
         return all.distinctBy { it.id }.sortedByDescending { it.publishedAt }
     }
@@ -132,3 +149,10 @@ class NewsApi {
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 }
+
+
+/** Only allow absolute HTTPS article links with a real host. */
+fun isSafeNewsUrl(value: String): Boolean = runCatching {
+    val uri = URI(value)
+    uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+}.getOrDefault(false)
