@@ -11,6 +11,8 @@ import org.json.JSONObject
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,6 +47,8 @@ class MobileQuantModelTest {
 
         assertTrue(modelFile.isFile)
         assertTrue(result.samples > 1_000)
+        assertEquals(result.edgeApproved, MobileQuantModel.isTradingApproved(modelFile, "BTC", "5m", 4))
+        assertFalse(MobileQuantModel.isTradingApproved(modelFile, "ETH", "5m", 4))
         assertTrue(result.holdoutAccuracy in 0.0..1.0)
         assertTrue(result.brierScore.isFinite())
         val prediction = requireNotNull(forecast)
@@ -82,6 +86,7 @@ class MobileQuantModelTest {
             .put("validationEdgeApproved", true)
             .put("edgeApproved", false)
         modelFile.writeText(holdoutRejected.toString(), Charsets.UTF_8)
+        assertFalse(MobileQuantModel.isTradingApproved(modelFile, "BTC", "5m", 4))
         val gatedBacktest = requireNotNull(MobileQuantModel.backtest(
             candles, 4, modelFile, fundingRows = fundingRows, otherAssetCandles = otherCandles
         ))

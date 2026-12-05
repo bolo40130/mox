@@ -134,6 +134,28 @@ object MobileQuantModel {
         )
     }
 
+    /** True only when a compatible local model passed both validation and holdout gates. */
+    fun isTradingApproved(
+        modelFile: File,
+        asset: String,
+        interval: String,
+        horizon: Int
+    ): Boolean {
+        if (!modelFile.isFile || asset !in setOf("BTC", "ETH") || horizon !in 1..288) return false
+        val intervalMillis = when (interval) {
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "1h" -> 3_600_000L
+            "4h" -> 14_400_000L
+            "1d" -> 86_400_000L
+            else -> return false
+        }
+        val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }
+            .getOrNull() ?: return false
+        return model.asset == asset && model.intervalMillis == intervalMillis &&
+            model.horizon == horizon && model.edgeApproved
+    }
+
     fun train(
         candles: List<Candle>,
         horizon: Int,

@@ -531,7 +531,12 @@ private fun MoxApp() {
                                         check(catchUp.skippedReason == null) {
                                             catchUp.skippedReason ?: "历史结算未完成。"
                                         }
-                                        require(modelFile.isFile) { "请先训练当前市场的 1h / 4-bar 模型。" }
+                                        require(MobileQuantModel.isTradingApproved(
+                                            modelFile, if (symbol == "BTCUSDT") "BTC" else "ETH", "1h", 4
+                                        )) {
+                                            if (isEnglish) "The local model must pass both validation and holdout gates before automatic trading can be enabled."
+                                            else "本地模型必须同时通过验证集和独立样本外测试，才能开启自动交易。"
+                                        }
                                         paperStore.setAutoEnabled(true, symbol)
                                     } else {
                                         // Disabling is always allowed, even if replay is blocked
