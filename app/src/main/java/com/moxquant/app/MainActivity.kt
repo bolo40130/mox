@@ -930,6 +930,8 @@ private fun PaperTradingPage(
                         color = TextMuted, fontSize = 9.sp)
                     Text("200x 是软件模拟上限，不代表所有币种/仓位都能使用。强平按标记价格和简化维持保证金率检查，不等同于币安实时档位、保险基金或交易所强平引擎。",
                         color = Gold, fontSize = 9.sp)
+                    Text("组合净值从历史高点回撤达到 15% 时，会触发回撤保护：停止新增方向仓位，并尝试退出当前自动交易标的仓位；回撤恢复后重新评估。该阈值目前固定为 15%。",
+                        color = Gold, fontSize = 9.sp)
                     Text("强平和止损检查发生在行情刷新和自动任务执行时（自动任务约每 15 分钟），不是实时监控；快速波动可能跳过模拟触发价。请仅用于模拟与压力测试。",
                         color = Down, fontSize = 9.sp)
                     Button(
