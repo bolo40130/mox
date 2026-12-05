@@ -1213,10 +1213,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "Account equity history is invalid; trading stopped."
             }
             val drawdownHalt = equity / highWatermark - 1.0 <= -0.15
-            // Do not infer liquidation from a fixed 0.5% threshold. The exchange-style
-            // bracket, isolated wallet balance and mark price are not yet wired into
-            // this portfolio-level executor, so a guessed trigger would liquidate valid positions.
-            val liquidationTriggered = false
+            // Liquidation is settled by the shared mark-price risk pass before this
+            // executor is called. Signal mapping must not fabricate a second trigger.
             val normalizedSignal = signal.uppercase()
             val alreadyProcessed = db.rawQuery(
                 "SELECT 1 FROM paper_decisions WHERE symbol=? AND source_open_time=? LIMIT 1",
@@ -1226,12 +1224,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 db.setTransactionSuccessful()
                 return PaperExecution("HOLD", false, null, "This closed candle has already been processed.")
             }
-            val direction: Int? = if (drawdownHalt || liquidationTriggered) 0 else when {
-                normalizedSignal in setOf("BULLISH_BIAS", "UP") && probabilityUp >= confidenceThreshold -> 1
-                normalizedSignal in setOf("BEARISH_BIAS", "DOWN") && probabilityUp <= 1.0 - confidenceThreshold -> -1
-                normalizedSignal == "NO_EDGE" || normalizedSignal == "HOLD" -> 0
-                else -> null
-            }
+            val direction: Int? = if (drawdownHalt) 0 else PaperRiskRules.directionForSignal(
+                normalizedSignal, probabilityUp, confidenceThreshold
+            )
             val target = when (direction) {
                 null -> current
                 0 -> 0.0
@@ -1246,7 +1241,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             } else if (delta > 0) "BUY" else "SELL"
 
             val decisionId = UUID.randomUUID().toString()
-            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; leverage=$effectiveLeverage; confidenceThreshold=$confidenceThreshold; drawdownHalt=$drawdownHalt; liquidationTriggered=$liquidationTriggered"
+            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; leverage=$effectiveLeverage; confidenceThreshold=$confidenceThreshold; drawdownHalt=$drawdownHalt"
             db.insertOrThrow("paper_decisions", null, ContentValues().apply {
                 put("id", decisionId); put("symbol", symbol); put("signal", normalizedSignal)
                 put("probability_up", probabilityUp); put("action", action)

@@ -270,6 +270,25 @@ object PaperRiskRules {
     }
 
     /** Funding debits may consume, but never overdraw, an isolated position wallet. */
+    /**
+     * Maps a model signal to a target side. null means preserve the current
+     * position (HOLD/NO_EDGE/low confidence); zero is reserved for explicit exits.
+     */
+    fun directionForSignal(
+        signal: String,
+        probabilityUp: Double,
+        confidenceThreshold: Double
+    ): Int? {
+        require(probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
+        require(confidenceThreshold.isFinite() && confidenceThreshold in 0.5..0.99)
+        return when (signal.uppercase()) {
+            "BULLISH_BIAS", "UP" -> if (probabilityUp >= confidenceThreshold) 1 else null
+            "BEARISH_BIAS", "DOWN" -> if (probabilityUp <= 1.0 - confidenceThreshold) -1 else null
+            "CLOSE", "EXIT", "FLAT" -> 0
+            else -> null
+        }
+    }
+
     fun settleFundingPayment(requestedPayment: Double, isolatedWalletBalance: Double): Double {
         require(requestedPayment.isFinite())
         require(isolatedWalletBalance.isFinite() && isolatedWalletBalance >= 0.0)

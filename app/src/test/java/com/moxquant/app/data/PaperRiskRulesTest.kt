@@ -7,6 +7,19 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PaperRiskRulesTest {
+    @Test fun holdAndNoEdgePreserveExistingPositionInsteadOfClosingIt() {
+        assertNull(PaperRiskRules.directionForSignal("HOLD", 0.50, 0.62))
+        assertNull(PaperRiskRules.directionForSignal("NO_EDGE", 0.50, 0.62))
+        assertNull(PaperRiskRules.directionForSignal("BULLISH_BIAS", 0.55, 0.62))
+    }
+
+    @Test fun directionalSignalsRequireConfidenceAndExplicitExitIsFlat() {
+        assertEquals(1, PaperRiskRules.directionForSignal("UP", 0.70, 0.62))
+        assertEquals(-1, PaperRiskRules.directionForSignal("DOWN", 0.30, 0.62))
+        assertEquals(0, PaperRiskRules.directionForSignal("EXIT", 0.50, 0.62))
+        assertEquals(0, PaperRiskRules.directionForSignal("CLOSE", 0.50, 0.62))
+    }
+
     @Test fun checkpointAdvanceCannotClearBlockedState() {
         assertEquals(false, PaperRiskRules.canAdvanceReplayCheckpoint("BLOCKED", 100L, 100L, 200L))
         assertEquals(true, PaperRiskRules.canAdvanceReplayCheckpoint("READY", 100L, 100L, 200L))
