@@ -1108,19 +1108,19 @@ private fun MarketPage(
                 color = if (ticker.priceChangePercent >= 0) Up else Down,
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 5.dp))
         }
-        Text("24h rolling · Quote volume " + (ticker?.let { "$" + compact(it.quoteVolume) } ?: "—"),
+        Text((if (isEnglish) "24h rolling · Quote volume " else "24小时滚动 · 成交额 ") + (ticker?.let { "$" + compact(it.quoteVolume) } ?: "—"),
             color = TextMuted, fontSize = 10.sp)
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard("24H 最高", ticker?.let { "$" + formatPrice(it.highPrice) } ?: "—", Modifier.weight(1f))
-            MetricCard("24H 最低", ticker?.let { "$" + formatPrice(it.lowPrice) } ?: "—", Modifier.weight(1f))
-            MetricCard("资金费率", ticker?.let { String.format(Locale.US, "%.4f%%", it.fundingRate * 100) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "24H HIGH" else "24H 最高", ticker?.let { "$" + formatPrice(it.highPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "24H LOW" else "24H 最低", ticker?.let { "$" + formatPrice(it.lowPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "FUNDING RATE" else "资金费率", ticker?.let { String.format(Locale.US, "%.4f%%", it.fundingRate * 100) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard("标记价格", ticker?.let { "$" + formatPrice(it.markPrice) } ?: "—", Modifier.weight(1f))
-            MetricCard("持仓量", ticker?.let { compact(it.openInterest) } ?: "—", Modifier.weight(1f))
-            MetricCard("买卖价差", ticker?.spreadBps?.let { String.format(Locale.US, "%.2f bps", it) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "MARK PRICE" else "标记价格", ticker?.let { "$" + formatPrice(it.markPrice) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "OPEN INTEREST" else "持仓量", ticker?.let { compact(it.openInterest) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "BID-ASK SPREAD" else "买卖价差", ticker?.spreadBps?.let { String.format(Locale.US, "%.2f bps", it) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1141,12 +1141,12 @@ private fun MarketPage(
         }
         Spacer(Modifier.height(8.dp))
         if (state.candles.isNotEmpty()) {
-            CandleChart(state.candles.takeLast(110), Modifier.fillMaxWidth().height(270.dp))
+            CandleChart(state.candles.takeLast(110), Modifier.fillMaxWidth().height(270.dp), isEnglish)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("最近 " + state.candles.size + " 根K线 · 当前柱可能尚未收盘", color = TextMuted, fontSize = 9.sp)
+                Text(if (isEnglish) state.candles.size.toString() + " recent candles · latest bar may be open" else "最近 " + state.candles.size + " 根K线 · 当前柱可能尚未收盘", color = TextMuted, fontSize = 9.sp)
                 Text(state.lastUpdated?.let {
-                    "Updated " + java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(java.util.Date(it))
-                } ?: "Cached", color = TextMuted, fontSize = 9.sp)
+                    (if (isEnglish) "Updated " else "更新时间 ") + java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(java.util.Date(it))
+                } ?: if (isEnglish) "Cached" else "缓存数据", color = TextMuted, fontSize = 9.sp)
             }
             if (technical != null) {
                 Spacer(Modifier.height(10.dp))
@@ -1169,7 +1169,7 @@ private fun MarketPage(
         }
         if (state.error != null) {
             Spacer(Modifier.height(8.dp))
-            Text("Connection issue: " + state.error + ". Showing cached data where available.",
+            Text((if (isEnglish) "Connection issue: " else "连接异常：") + state.error + (if (isEnglish) ". Showing cached data where available." else "。可用时显示本地缓存数据。"),
                 color = Down, fontSize = 10.sp)
         }
         Spacer(Modifier.height(12.dp))
@@ -1196,7 +1196,7 @@ private fun MetricCard(label: String, value: String, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
+private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier, isEnglish: Boolean = false) {
     var selectedIndex by remember(candles) { mutableIntStateOf((candles.size - 1).coerceAtLeast(0)) }
     val selected = candles.getOrNull(selectedIndex)
     Column(modifier.background(Bg)) {
@@ -1204,7 +1204,7 @@ private fun CandleChart(candles: List<Candle>, modifier: Modifier = Modifier) {
             val time = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
                 .format(java.util.Date(selected.openTime))
             Text(
-                time + "  开 " + formatPrice(selected.open) + "  高 " + formatPrice(selected.high) + "  低 " + formatPrice(selected.low) + "  收 " + formatPrice(selected.close),
+                time + (if (isEnglish) "  O " else "  开 ") + formatPrice(selected.open) + (if (isEnglish) "  H " else "  高 ") + formatPrice(selected.high) + (if (isEnglish) "  L " else "  低 ") + formatPrice(selected.low) + (if (isEnglish) "  C " else "  收 ") + formatPrice(selected.close),
                 color = TextMain, fontSize = 9.sp, maxLines = 2,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp)
             )
