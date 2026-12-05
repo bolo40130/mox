@@ -609,6 +609,29 @@ private fun MoxApp() {
                                     }.toMap()
                                     val currentTicker = currentTickers[symbol]
                                         ?: throw IllegalStateException("当前交易币种缺少新鲜 Mark Price，已停止手动交易。")
+                                    // Rebuild the manual signal only after catch-up. The forecast shown
+                                    // before the user tapped may belong to an older or still-open candle.
+                                    val closedHistory = localStore.loadAllCandles(symbol, interval)
+                                        .filter { it.closeTime < marketNow }
+                                    val pairedSymbol = if (symbol == "BTCUSDT") "ETHUSDT" else "BTCUSDT"
+                                    val pairedClosedHistory = localStore.loadAllCandles(pairedSymbol, interval)
+                                        .filter { it.closeTime < marketNow }
+                                    val freshPrediction = withContext(Dispatchers.Default) {
+                                        MobileQuantModel.predict(
+                                            closedHistory, horizon, modelFile,
+                                            if (symbol == "BTCUSDT") "BTC" else "ETH",
+                                            localStore.loadFunding(symbol),
+                                            localStore.loadOpenInterest(symbol, "5m"),
+                                            localStore.loadNews(), pairedClosedHistory
+                                        )
+                                    } ?: throw IllegalStateException(
+                                        "最新已收盘 K 线无法生成有效 AI 预测，请同步行情并检查本地模型。"
+                                    )
+                                    val latestClosed = closedHistory.maxByOrNull { it.openTime }
+                                        ?: throw IllegalStateException("没有可用于手动交易的已收盘 K 线。")
+                                    check(freshPrediction.sourceOpenTime == latestClosed.openTime) {
+                                        "AI 预测时间与最新已收盘 K 线不一致，已阻止使用过期信号。"
+                                    }
                                     val currentMarks = currentTickers.mapValues { it.value.markPrice }
                                     val spreads = currentTickers.mapNotNull { (marketSymbol, ticker) ->
                                         ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
@@ -630,9 +653,9 @@ private fun MoxApp() {
                                         )
                                     } else {
                                         paperStore.executeForecast(
-                                            symbol, prediction.signal, prediction.probabilityUp,
+                                            symbol, freshPrediction.signal, freshPrediction.probabilityUp,
                                             currentTicker.markPrice,
-                                            sourceOpenTime = prediction.sourceOpenTime,
+                                            sourceOpenTime = freshPrediction.sourceOpenTime,
                                             spreadBps = spreads[symbol] ?: 0.0,
                                             markPrices = currentMarks
                                         )
