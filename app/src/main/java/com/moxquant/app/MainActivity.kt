@@ -357,9 +357,9 @@ private fun MoxApp() {
                     interval = it
                     historyDays = if (it == "1d") 730 else 180
                 },
-                    { scope.launch { refreshMarket() } }, Modifier.padding(padding))
+                    { scope.launch { refreshMarket() } }, Modifier.padding(padding), isEnglish = isEnglish)
                 1 -> NewsPage(
-                    items = newsItems, isLoading = newsLoading, message = newsMessage,
+                    items = newsItems, isLoading = newsLoading, message = newsMessage, isEnglish = isEnglish,
                     onRefresh = {
                         scope.launch {
                             newsLoading = true
@@ -377,7 +377,7 @@ private fun MoxApp() {
                     }, modifier = Modifier.padding(padding)
                 )
                 2 -> ForecastPage(
-                    symbol = symbol, interval = interval, horizon = horizon, forecast = mobileForecast,
+                    symbol = symbol, interval = interval, horizon = horizon, forecast = mobileForecast, isEnglish = isEnglish,
                     isTraining = isTraining, trainingMessage = trainingMessage,
                     onHorizon = { horizon = it },
                     onRecord = {
@@ -443,7 +443,7 @@ private fun MoxApp() {
                     }, modifier = Modifier.padding(padding)
                 )
                 3 -> HistoryPage(
-                    records = forecastHistory, backtest = mobileBacktest, isBacktesting = isBacktesting,
+                    records = forecastHistory, backtest = mobileBacktest, isBacktesting = isBacktesting, isEnglish = isEnglish,
                     backtestMessage = backtestMessage,
                     onRunBacktest = {
                         if (!isBacktesting) scope.launch {
@@ -486,7 +486,7 @@ private fun MoxApp() {
                     }, modifier = Modifier.padding(padding)
                 )
                 4 -> PaperTradingPage(
-                    account = paperAccount, summary = paperSummary, settings = paperSettings,
+                    account = paperAccount, summary = paperSummary, settings = paperSettings, isEnglish = isEnglish,
                     onSettingsChange = { nextSettings ->
                         if (!paperBusy) scope.launch {
                             paperBusy = true
@@ -764,6 +764,7 @@ private fun PaperTradingPage(
     onCreateAccount: () -> Unit,
     onRunDecision: () -> Unit,
     onRefresh: () -> Unit,
+    isEnglish: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var draftSettings by remember(settings) { mutableStateOf(settings) }
@@ -1070,7 +1071,8 @@ private fun RowScope.PaperMetric(label: String, value: String) {
 private fun MarketPage(
     state: MarketScreenState, symbol: String, interval: String,
     onSymbol: (String) -> Unit, onInterval: (String) -> Unit, onRefresh: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isEnglish: Boolean = false
 ) {
     val technical = remember(state.candles) { MobileQuantModel.technicalSnapshot(state.candles) }
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -1256,6 +1258,7 @@ private fun NewsPage(
     isLoading: Boolean,
     message: String?,
     onRefresh: () -> Unit,
+    isEnglish: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
@@ -1346,6 +1349,7 @@ private fun ForecastPage(
     onHorizon: (Int) -> Unit,
     onRecord: () -> Unit,
     onTrain: () -> Unit,
+    isEnglish: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1480,6 +1484,7 @@ private fun HistoryPage(
     isBacktesting: Boolean,
     backtestMessage: String?,
     onRunBacktest: () -> Unit,
+    isEnglish: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val evaluated = records.filter { it.actualReturn != null && it.actualDirection != null }
