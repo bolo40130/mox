@@ -863,7 +863,7 @@ private fun PaperTradingPage(
                 AlertDialog(
                     onDismissRequest = { showResetConfirm = false },
                     title = { Text(if (isEnglish) "Reset paper-trading account?" else "确认重置模拟账户？") },
-                    text = { Text("将把虚拟资金重设为上方输入的金额，并清空全部持仓、交易、决策、资金费率记录和收益曲线。风险参数会保留，自动交易会关闭。此操作无法撤销。") },
+                    text = { Text(if (isEnglish) "This resets virtual funds to the amount above and clears positions, trades, decisions, funding records and equity history. Risk settings are kept and automatic trading is disabled. This cannot be undone." else "将把虚拟资金重设为上方输入的金额，并清空全部持仓、交易、决策、资金费率记录和收益曲线。风险参数会保留，自动交易会关闭。此操作无法撤销。") },
                     confirmButton = {
                         TextButton(onClick = {
                             showResetConfirm = false
@@ -933,13 +933,13 @@ private fun PaperTradingPage(
                             (stopLossText.toDoubleOrNull()?.let { it !in 0.1..99.0 } != false),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("止损按开仓均价计算；多仓下跌触发、空仓上涨触发。留空表示不启用止损，不会自动套用默认百分比。",
+                    Text(if (isEnglish) "Stops are calculated from average entry: long positions trigger on a fall, shorts on a rise. Blank disables stop-loss; no default percentage is assumed." else "止损按开仓均价计算；多仓下跌触发、空仓上涨触发。留空表示不启用止损，不会自动套用默认百分比。",
                         color = TextMuted, fontSize = 9.sp)
-                    Text("200x 是软件模拟上限，不代表所有币种/仓位都能使用。强平按标记价格和简化维持保证金率检查，不等同于币安实时档位、保险基金或交易所强平引擎。",
+                    Text(if (isEnglish) "200x is a software simulation cap, not guaranteed availability. Liquidation uses mark price and simplified maintenance margin, not Binance tiers, insurance fund or its liquidation engine." else "200x 是软件模拟上限，不代表所有币种/仓位都能使用。强平按标记价格和简化维持保证金率检查，不等同于币安实时档位、保险基金或交易所强平引擎。",
                         color = Gold, fontSize = 9.sp)
-                    Text("组合净值从历史高点回撤达到 15% 时，会触发回撤保护：停止新增方向仓位，并尝试退出当前自动交易标的仓位；回撤恢复后重新评估。该阈值目前固定为 15%。",
+                    Text(if (isEnglish) "A 15% drawdown from the equity high-water mark activates a guard: no new directional exposure is added and the current auto-traded position is exited where possible. Signals are reconsidered if equity recovers. The threshold is fixed at 15%." else "组合净值从历史高点回撤达到 15% 时，会触发回撤保护：停止新增方向仓位，并尝试退出当前自动交易标的仓位；回撤恢复后重新评估。该阈值目前固定为 15%。",
                         color = Gold, fontSize = 9.sp)
-                    Text("强平和止损检查发生在行情刷新和自动任务执行时（自动任务约每 15 分钟），不是实时监控；快速波动可能跳过模拟触发价。请仅用于模拟与压力测试。",
+                    Text(if (isEnglish) "Liquidation and stop-loss checks run on market refresh and background jobs (about every 15 minutes), not continuously. Fast moves may skip simulated trigger prices. Use for simulation and stress testing only." else "强平和止损检查发生在行情刷新和自动任务执行时（自动任务约每 15 分钟），不是实时监控；快速波动可能跳过模拟触发价。请仅用于模拟与压力测试。",
                         color = Down, fontSize = 9.sp)
                     Button(
                         onClick = { onSettingsChange(draftSettings) },
@@ -956,7 +956,7 @@ private fun PaperTradingPage(
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (isEnglish) "Latest AI signal" else "AI 最新判断", color = TextMain, fontWeight = FontWeight.SemiBold)
                     if (forecast == null) {
-                        Text("当前周期尚无可用模型预测。请先同步 BTC / ETH 历史数据并训练通过验证的模型。", color = TextMuted, fontSize = 11.sp)
+                        Text(if (isEnglish) "No valid forecast for this interval. Sync BTC / ETH history and train a model that passes validation." else "当前周期尚无可用模型预测。请先同步 BTC / ETH 历史数据并训练通过验证的模型。", color = TextMuted, fontSize = 11.sp)
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(forecast.signal, color = when (forecast.signal) {
@@ -980,7 +980,7 @@ private fun PaperTradingPage(
                         }
                     }
                     if (message != null) Text(message, color = TextMuted, fontSize = 10.sp)
-                    Text("NO EDGE 或低置信度方向信号均保持现有仓位；只有明确的退出信号或风控强制退出才会平仓。保证金预算、杠杆和开平仓手续费使用上方保存的参数。", color = TextMuted, fontSize = 9.sp)
+                    Text(if (isEnglish) "NO EDGE and low-confidence directional signals preserve the current position. Only an explicit exit signal or risk-control event closes it. Margin budget, leverage and fees use the saved settings above." else "NO EDGE 或低置信度方向信号均保持现有仓位；只有明确的退出信号或风控强制退出才会平仓。保证金预算、杠杆和开平仓手续费使用上方保存的参数。", color = TextMuted, fontSize = 9.sp)
                 }
             }
 
