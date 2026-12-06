@@ -75,7 +75,9 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (runAttemptCount < 3) Result.retry() else Result.failure()
+            // Periodic automation must recover after transient network/data errors;
+            // the ledger remains protected by transactional replay and generation checks.
+            Result.retry()
         }
     }
 }

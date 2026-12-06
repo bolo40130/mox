@@ -886,7 +886,7 @@ private fun PaperTradingPage(
                         Column(Modifier.weight(1f)) {
                             Text(if (isEnglish) "Automatic paper trading" else "自动模拟交易", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             Text(
-                                if (account.autoEnabled) { if (isEnglish) "Active · " + (account.autoSymbol ?: "BTCUSDT") + " · checked every 15 min" else "运行中 · " + (account.autoSymbol ?: "BTCUSDT") + " · 每 15 分钟检查" }
+                                if (account.autoEnabled) { if (isEnglish) "Enabled · " + (account.autoSymbol ?: "BTCUSDT") + " · scheduled every 15 min" else "已启用 · " + (account.autoSymbol ?: "BTCUSDT") + " · 每 15 分钟尝试执行" }
                                 else if (autoSupported) { if (isEnglish) "Uses the 1h / 4-bar model for automatic paper trades" else "开启后按 1h / 4-bar 模型自动模拟买卖" }
                                 else { if (isEnglish) "Automatic mode requires the 1h interval and 4-bar forecast" else "自动模式需要选择 1h 周期并使用 4-bar 预测" },
                                 color = TextMuted, fontSize = 9.sp
