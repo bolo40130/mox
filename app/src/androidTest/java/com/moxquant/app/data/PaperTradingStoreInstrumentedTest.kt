@@ -271,6 +271,42 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun tenPercentEntryAndExitFeeStressRatesAreAppliedToLedger() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 1.0,
+                feesEnabled = true,
+                openFeeRate = 0.10,
+                closeFeeRate = 0.10,
+                drawdownGuardPercent = 1.0
+            )
+        )
+        val openedAt = System.currentTimeMillis() + 1_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 50_000.0, sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L
+        )
+        assertTrue(opened.executed)
+        assertEquals(100.0, store.trades().first().fee, 1e-6)
+
+        val exitTime = openedAt + 3_600_000L
+        val closed = store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 44_000.0, sourceOpenTime = exitTime,
+            markPrices = mapOf("BTCUSDT" to 44_000.0),
+            marketTimeMillis = exitTime + 1L
+        )
+
+        assertTrue(closed.executed)
+        assertEquals(88.0, store.trades().first().fee, 1e-6)
+        assertEquals(188.0, store.trades().sumOf { it.fee }, 1e-6)
+        assertTrue(store.positions().isEmpty())
+    }
+
+    @Test
     fun blockedReplayCheckpointCannotBeAdvancedByGenericWatermarkUpdate() {
         store.createAccount(10_000.0)
         val generation = requireNotNull(store.accountGeneration())
