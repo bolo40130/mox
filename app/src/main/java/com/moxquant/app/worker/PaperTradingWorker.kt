@@ -36,13 +36,15 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 "models/" + symbol + "_1h_4.json"
             )
             val repository = MarketRepository(MarketApi(), local)
-            OfflineReplayCoordinator(repository, paper, local).catchUp(
+            val replay = OfflineReplayCoordinator(repository, paper, local).catchUp(
                 modelFile = modelFile,
                 horizon = 4,
                 expectedAccountGeneration = accountGeneration
             )
-            // A missing model or an explicitly blocked historical checkpoint
-            // prevents new AI entries; current-price risk settlement still runs.
+            // Do not settle a newer mark price on top of an unresolved historical
+            // interval: that would move the ledger past its checkpoint and make a
+            // later replay non-chronological or duplicate a risk exit.
+            if (replay.skippedReason != null) return@withContext Result.retry()
             val now = System.currentTimeMillis()
             val monitoredTickers = listOf("BTCUSDT", "ETHUSDT", symbol).distinct().mapNotNull { marketSymbol ->
                 local.loadTicker(marketSymbol)?.takeIf { ticker ->
@@ -72,8 +74,6 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: IllegalArgumentException) {
-            Result.success()
         } catch (_: Exception) {
             if (runAttemptCount < 3) Result.retry() else Result.failure()
         }

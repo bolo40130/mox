@@ -381,6 +381,26 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun automaticTradingRejectsUnsupportedSymbolAndBlockedReplay() {
+        store.createAccount(10_000.0)
+        val invalidSymbol = runCatching {
+            store.setAutoEnabled(true, "DOGEUSDT")
+        }.exceptionOrNull()
+        assertTrue(invalidSymbol is IllegalArgumentException)
+        assertFalse(requireNotNull(store.account()).autoEnabled)
+
+        val generation = requireNotNull(store.accountGeneration())
+        val checkpoint = requireNotNull(store.replayCheckpoint())
+        assertTrue(store.markReplayBlocked(checkpoint.lastProcessedMarketTime, generation))
+        val blockedStart = runCatching {
+            store.setAutoEnabled(true, "BTCUSDT")
+        }.exceptionOrNull()
+        assertTrue(blockedStart is IllegalStateException)
+        assertFalse(requireNotNull(store.account()).autoEnabled)
+        assertEquals("BLOCKED", requireNotNull(store.replayCheckpoint()).status)
+    }
+
+    @Test
     fun blockedReplayCheckpointCannotBeAdvancedByGenericWatermarkUpdate() {
         store.createAccount(10_000.0)
         val generation = requireNotNull(store.accountGeneration())

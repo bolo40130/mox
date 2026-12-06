@@ -969,11 +969,22 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
 
     fun setAutoEnabled(enabled: Boolean, symbol: String? = null) {
         if (account() == null) return
+        if (enabled) require(symbol in setOf("BTCUSDT", "ETHUSDT")) {
+            "Automatic paper trading requires BTCUSDT or ETHUSDT."
+        }
         initializeReplayCheckpointIfMissing()
         val db = writableDatabase
         val now = System.currentTimeMillis()
         db.beginTransaction()
         try {
+            if (enabled) {
+                val status = db.rawQuery(
+                    "SELECT status FROM offline_replay_checkpoint WHERE id=1", null
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                check(status == "READY") {
+                    "Automatic paper trading cannot start while offline replay is blocked."
+                }
+            }
             db.execSQL(
                 "UPDATE paper_account SET auto_enabled=?,auto_symbol=? WHERE id=1",
                 arrayOf(if (enabled) 1 else 0, if (enabled) symbol else null)
