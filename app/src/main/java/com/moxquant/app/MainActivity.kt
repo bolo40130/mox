@@ -217,9 +217,12 @@ private fun MoxApp() {
 
     // WorkManager persists across process death, but this KEEP reconciliation repairs
     // the rare case where the account says enabled while its unique periodic task is absent.
-    LaunchedEffect(paperAccount?.autoEnabled, paperAccount?.autoSymbol) {
+    LaunchedEffect(paperAccount?.autoEnabled, paperAccount?.autoSymbol, paperWorkInfo?.state) {
         val account = paperAccount
-        if (account?.autoEnabled == true) {
+        val workState = paperWorkInfo?.state
+        if (account?.autoEnabled == true &&
+            (workState == null || workState == WorkInfo.State.CANCELLED || workState == WorkInfo.State.FAILED)
+        ) {
             val request = PeriodicWorkRequestBuilder<PaperTradingWorker>(15, TimeUnit.MINUTES)
                 .setInputData(Data.Builder().putString("symbol", account.autoSymbol).build())
                 .setConstraints(Constraints.Builder()
@@ -320,6 +323,11 @@ private fun MoxApp() {
         }
         workInfos.observe(lifecycleOwner, observer)
         onDispose { workInfos.removeObserver(observer) }
+    }
+    LaunchedEffect(paperWorkInfo?.state, paperWorkInfo?.runAttemptCount) {
+        if (paperAccount?.autoEnabled == true && paperWorkInfo?.state != WorkInfo.State.RUNNING) {
+            runCatching { refreshPaperState() }
+        }
     }
     DisposableEffect(symbol, interval, page, lifecycleOwner) {
         fun startStream() {
