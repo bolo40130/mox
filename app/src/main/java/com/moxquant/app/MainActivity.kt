@@ -194,6 +194,29 @@ private fun MoxApp() {
         paperSummary = withContext(Dispatchers.IO) { paperStore.summary(prices) }
         paperSettings = withContext(Dispatchers.IO) { paperStore.settings() }
     }
+
+    // Load the persisted virtual account on launch so automation can be reconciled
+    // even when the user does not immediately open the paper-trading tab.
+    LaunchedEffect(Unit) {
+        runCatching { refreshPaperState() }
+    }
+
+    // WorkManager persists across process death, but this KEEP reconciliation repairs
+    // the rare case where the account says enabled while its unique periodic task is absent.
+    LaunchedEffect(paperAccount?.autoEnabled, paperAccount?.autoSymbol) {
+        val account = paperAccount
+        if (account?.autoEnabled == true) {
+            val request = PeriodicWorkRequestBuilder<PaperTradingWorker>(15, TimeUnit.MINUTES)
+                .setInputData(Data.Builder().putString("symbol", account.autoSymbol).build())
+                .setConstraints(Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                "mox-paper-trading", ExistingPeriodicWorkPolicy.KEEP, request
+            )
+        }
+    }
     suspend fun runOfflineReplayCatchUp() {
         val hasAccount = withContext(Dispatchers.IO) { paperStore.account() != null }
         if (!hasAccount) return

@@ -41,6 +41,12 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 horizon = 4,
                 expectedAccountGeneration = accountGeneration
             )
+            // The user may disable automation while historical replay is in flight.
+            // Re-read the persisted switch before any live settlement or retry decision.
+            val latestAccount = paper.account()
+            if (latestAccount?.autoEnabled != true) return@withContext Result.success()
+            if (latestAccount.autoSymbol != symbol) return@withContext Result.retry()
+
             // Do not settle a newer mark price on top of an unresolved historical
             // interval: that would move the ledger past its checkpoint and make a
             // later replay non-chronological or duplicate a risk exit.
