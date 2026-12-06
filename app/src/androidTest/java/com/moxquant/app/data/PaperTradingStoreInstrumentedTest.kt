@@ -225,6 +225,52 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun riskReducingCloseRemainsAllowedAfterExposureLimitIsLowered() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.20,
+                leverage = 10.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                maxExposureMultiple = 200.0
+            )
+        )
+        val openedAt = System.currentTimeMillis() + 1_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 50_000.0, sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L
+        )
+        assertTrue(opened.executed)
+        assertEquals(1, store.positions().size)
+
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.20,
+                leverage = 10.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                maxExposureMultiple = 1.0,
+                drawdownGuardPercent = 5.0
+            )
+        )
+        val exitTime = openedAt + 3_600_000L
+        val closed = store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 40_000.0, sourceOpenTime = exitTime,
+            markPrices = mapOf("BTCUSDT" to 40_000.0),
+            marketTimeMillis = exitTime + 1L
+        )
+
+        assertTrue(closed.executed)
+        assertEquals("SELL", closed.action)
+        assertTrue(store.positions().isEmpty())
+    }
+
+    @Test
     fun blockedReplayCheckpointCannotBeAdvancedByGenericWatermarkUpdate() {
         store.createAccount(10_000.0)
         val generation = requireNotNull(store.accountGeneration())

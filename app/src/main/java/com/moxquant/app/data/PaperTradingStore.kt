@@ -1352,8 +1352,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 require(gross.isFinite() && requiredMargin.isFinite()) {
                     "Portfolio risk calculation is invalid; trading stopped."
                 }
-                if (nextEquity <= 0 || gross > nextEquity * saved.maxExposureMultiple + 1e-8 ||
-                    requiredMargin > nextEquity + 1e-8
+                val previousGross = abs(current * symbolMark) + otherRisk.first
+                val increasesPortfolioRisk = gross > previousGross + 1e-8
+                if (nextEquity <= 0 || (increasesPortfolioRisk &&
+                        (gross > nextEquity * saved.maxExposureMultiple + 1e-8 ||
+                            requiredMargin > nextEquity + 1e-8))
                 ) throw IllegalArgumentException(
                     "Order exceeds available virtual margin or the " +
                         saved.maxExposureMultiple + "x portfolio exposure limit."
