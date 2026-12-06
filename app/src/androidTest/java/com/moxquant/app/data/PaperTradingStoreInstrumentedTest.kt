@@ -133,6 +133,98 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun configurableRiskSettingsPersistAndSurviveAccountReset() {
+        store.createAccount(10_000.0)
+        val configured = PaperTradingSettings(
+            positionFraction = 0.25,
+            leverage = 3.0,
+            feesEnabled = true,
+            openFeeRate = 0.10,
+            closeFeeRate = 0.10,
+            stopLossPercent = 2.5,
+            maxExposureMultiple = 4.0,
+            drawdownGuardPercent = 8.0
+        )
+
+        store.updateSettings(configured)
+        assertEquals(configured, store.settings())
+
+        store.resetAccount(12_000.0)
+        assertEquals(configured, store.settings())
+    }
+
+    @Test
+    fun configuredPortfolioExposureLimitBlocksOversizedOrderAtomically() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.20,
+                leverage = 10.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                maxExposureMultiple = 1.0
+            )
+        )
+
+        val failure = runCatching {
+            store.executeForecast(
+                symbol = "BTCUSDT",
+                signal = "UP",
+                probabilityUp = 0.95,
+                price = 50_000.0,
+                sourceOpenTime = System.currentTimeMillis() + 1_000L
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertTrue(store.positions().isEmpty())
+        assertTrue(store.trades().isEmpty())
+    }
+
+    @Test
+    fun configuredDrawdownGuardClosesExistingPositionAtThreshold() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.20,
+                leverage = 2.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                drawdownGuardPercent = 5.0
+            )
+        )
+        val openedAt = System.currentTimeMillis() + 1_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 50_000.0,
+            sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L
+        )
+        assertTrue(opened.executed)
+        assertEquals(1, store.positions().size)
+
+        val closedAt = openedAt + 3_600_000L
+        val closed = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 40_000.0,
+            sourceOpenTime = closedAt,
+            markPrices = mapOf("BTCUSDT" to 40_000.0),
+            marketTimeMillis = closedAt + 1L
+        )
+
+        assertTrue(closed.executed)
+        assertEquals("SELL", closed.action)
+        assertTrue(store.positions().isEmpty())
+        assertEquals(2, store.trades().size)
+    }
+
+    @Test
     fun blockedReplayCheckpointCannotBeAdvancedByGenericWatermarkUpdate() {
         store.createAccount(10_000.0)
         val generation = requireNotNull(store.accountGeneration())
