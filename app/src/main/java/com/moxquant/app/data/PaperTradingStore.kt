@@ -1151,19 +1151,22 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
         require(confidenceThreshold in 0.5..0.99)
         require(feeBps == null || (feeBps.isFinite() && feeBps >= 0.0))
-        val saved = settings()
-        val effectiveTargetFraction = targetFraction ?: saved.positionFraction
-        val effectiveLeverage = leverage ?: saved.leverage
-        val effectiveFeesEnabled = feesEnabled ?: saved.feesEnabled
-        val effectiveOpenFeeRate = openFeeRate ?: feeBps?.div(10_000.0) ?: saved.openFeeRate
-        val effectiveCloseFeeRate = closeFeeRate ?: feeBps?.div(10_000.0) ?: saved.closeFeeRate
-        require(effectiveTargetFraction.isFinite() && effectiveTargetFraction in 0.01..1.0)
-        require(effectiveLeverage.isFinite() && effectiveLeverage in 1.0..200.0)
-        require(effectiveOpenFeeRate.isFinite() && effectiveOpenFeeRate in 0.0..0.10)
-        require(effectiveCloseFeeRate.isFinite() && effectiveCloseFeeRate in 0.0..0.10)
         val db = writableDatabase
         db.beginTransaction()
         try {
+            // Read the risk configuration only after acquiring the ledger write
+            // transaction. This prevents a worker from using stale settings if the
+            // user saves new risk limits concurrently with an execution.
+            val saved = settings()
+            val effectiveTargetFraction = targetFraction ?: saved.positionFraction
+            val effectiveLeverage = leverage ?: saved.leverage
+            val effectiveFeesEnabled = feesEnabled ?: saved.feesEnabled
+            val effectiveOpenFeeRate = openFeeRate ?: feeBps?.div(10_000.0) ?: saved.openFeeRate
+            val effectiveCloseFeeRate = closeFeeRate ?: feeBps?.div(10_000.0) ?: saved.closeFeeRate
+            require(effectiveTargetFraction.isFinite() && effectiveTargetFraction in 0.01..1.0)
+            require(effectiveLeverage.isFinite() && effectiveLeverage in 1.0..200.0)
+            require(effectiveOpenFeeRate.isFinite() && effectiveOpenFeeRate in 0.0..0.10)
+            require(effectiveCloseFeeRate.isFinite() && effectiveCloseFeeRate in 0.0..0.10)
             val account = db.rawQuery(
                 "SELECT initial_cash,cash FROM paper_account WHERE id=1", null
             ).use { cursor ->
