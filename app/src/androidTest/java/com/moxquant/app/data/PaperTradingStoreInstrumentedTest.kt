@@ -334,7 +334,7 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(0.06, position.quantity, 1e-8)
         assertEquals(3.0, position.leverage, 1e-8)
         assertEquals(1_000.0, position.isolatedMargin, 1e-6)
-        assertEquals(3_000.0, abs(position.quantity) * position.averageEntry, 1e-6)
+        assertEquals(3_000.0, position.quantity * position.averageEntry, 1e-6)
     }
 
     @Test
