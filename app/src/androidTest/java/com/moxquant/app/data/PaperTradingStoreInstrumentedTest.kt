@@ -307,6 +307,37 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun savedLeverageAndMarginBudgetDetermineActualOpenedPosition() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 3.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val openedAt = System.currentTimeMillis() + 1_000L
+
+        val execution = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 50_000.0,
+            sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L
+        )
+
+        assertTrue(execution.executed)
+        val position = store.positions().single()
+        assertEquals(0.06, position.quantity, 1e-8)
+        assertEquals(3.0, position.leverage, 1e-8)
+        assertEquals(1_000.0, position.isolatedMargin, 1e-6)
+        assertEquals(3_000.0, abs(position.quantity) * position.averageEntry, 1e-6)
+    }
+
+    @Test
     fun blockedReplayCheckpointCannotBeAdvancedByGenericWatermarkUpdate() {
         store.createAccount(10_000.0)
         val generation = requireNotNull(store.accountGeneration())
