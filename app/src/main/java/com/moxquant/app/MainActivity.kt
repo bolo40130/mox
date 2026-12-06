@@ -109,6 +109,7 @@ private fun MoxApp() {
     var newsMessage by remember { mutableStateOf<String?>(null) }
     var horizon by remember { mutableIntStateOf(4) }
     var isTraining by remember { mutableStateOf(false) }
+    var isRecordingForecast by remember { mutableStateOf(false) }
     var trainingMessage by remember { mutableStateOf<String?>(null) }
     var mobileForecast by remember { mutableStateOf<MobileForecast?>(null) }
     var forecastHistory by remember { mutableStateOf(emptyList<ForecastRecord>()) }
@@ -379,12 +380,13 @@ private fun MoxApp() {
                 )
                 2 -> ForecastPage(
                     symbol = symbol, interval = interval, horizon = horizon, forecast = mobileForecast, isEnglish = isEnglish,
-                    isTraining = isTraining, trainingMessage = trainingMessage,
+                    isTraining = isTraining, isRecordingForecast = isRecordingForecast, trainingMessage = trainingMessage,
                     onHorizon = { horizon = it },
                     onRecord = {
-                        scope.launch {
-                            val prediction = mobileForecast
-                            if (prediction != null) {
+                        val prediction = mobileForecast
+                        if (!isRecordingForecast && prediction != null) scope.launch {
+                            isRecordingForecast = true
+                            try {
                                 val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
                                 val inserted = withContext(Dispatchers.IO) {
                                     localStore.saveForecast(ForecastRecord(
@@ -399,6 +401,11 @@ private fun MoxApp() {
                                 } else {
                                     if (isEnglish) "This candle's forecast is already recorded; its existing evaluation was preserved." else "这根 K 线的预测已记录过，原有评估结果已保留，没有重复覆盖。"
                                 }
+                            } catch (e: Exception) {
+                                trainingMessage = (if (isEnglish) "Could not save forecast: " else "预测保存失败：") +
+                                    (e.message ?: if (isEnglish) "database error" else "数据库错误")
+                            } finally {
+                                isRecordingForecast = false
                             }
                         }
                     },
@@ -1377,6 +1384,7 @@ private fun ForecastPage(
     horizon: Int,
     forecast: MobileForecast?,
     isTraining: Boolean,
+    isRecordingForecast: Boolean = false,
     trainingMessage: String?,
     onHorizon: (Int) -> Unit,
     onRecord: () -> Unit,
@@ -1493,9 +1501,9 @@ private fun ForecastPage(
             }
             if (forecast != null) {
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = onRecord, modifier = Modifier.fillMaxWidth(),
+                OutlinedButton(onClick = onRecord, enabled = !isRecordingForecast, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
-                    Text(if (isEnglish) "RECORD FORECAST TO LOCAL HISTORY" else "保存预测到本地历史", fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    Text(if (isRecordingForecast) { if (isEnglish) "SAVING..." else "正在保存..." } else { if (isEnglish) "RECORD FORECAST TO LOCAL HISTORY" else "保存预测到本地历史" }, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                 }
             }
         } else {
