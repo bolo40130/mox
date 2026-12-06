@@ -1331,6 +1331,7 @@ private fun NewsPage(
 ) {
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var filter by remember { mutableStateOf("ALL") }
+    var linkMessage by remember { mutableStateOf<String?>(null) }
     val visible = items.filter {
         filter == "ALL" || it.assets.split(",").contains(filter)
     }
@@ -1365,6 +1366,10 @@ private fun NewsPage(
             Spacer(Modifier.height(8.dp))
             Text(message, color = TextMuted, fontSize = 10.sp)
         }
+        if (linkMessage != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(linkMessage!!, color = Down, fontSize = 10.sp)
+        }
         Spacer(Modifier.height(10.dp))
         if (visible.isEmpty()) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -1379,7 +1384,16 @@ private fun NewsPage(
                     else -> TextMuted
                 }
                 Card(
-                    onClick = { if (isSafeNewsUrl(item.url)) runCatching { uriHandler.openUri(item.url) } },
+                    onClick = {
+                        if (isSafeNewsUrl(item.url)) {
+                            runCatching { uriHandler.openUri(item.url) }
+                                .onSuccess { linkMessage = null }
+                                .onFailure {
+                                    linkMessage = (if (isEnglish) "Could not open article: " else "无法打开新闻链接：") +
+                                        (it.message ?: if (isEnglish) "unknown error" else "未知错误")
+                                }
+                        }
+                    },
                     enabled = isSafeNewsUrl(item.url),
                     colors = CardDefaults.cardColors(containerColor = Panel),
                     shape = RoundedCornerShape(9.dp),
@@ -1559,6 +1573,14 @@ private fun HistoryPage(
     isEnglish: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    var assetFilter by remember { mutableStateOf("ALL") }
+    var statusFilter by remember { mutableStateOf("ALL") }
+    val visibleRecords = records.filter { record ->
+        (assetFilter == "ALL" || record.symbol.startsWith(assetFilter)) &&
+            (statusFilter == "ALL" ||
+                (statusFilter == "PENDING" && record.actualReturn == null) ||
+                (statusFilter == "EVALUATED" && record.actualReturn != null))
+    }
     val evaluated = records.filter { it.actualReturn != null && it.actualDirection != null }
     val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
         (it.probabilityUp >= .5) == (it.actualDirection == 1)
@@ -1617,13 +1639,55 @@ private fun HistoryPage(
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Forecast records" else "历史预测记录", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("ALL", "BTC", "ETH").forEach { option ->
+                Surface(
+                    onClick = { assetFilter = option },
+                    color = if (assetFilter == option) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(option, Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        color = if (assetFilter == option) Bg else TextMuted, fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("ALL", "PENDING", "EVALUATED").forEach { option ->
+                val label = when (option) {
+                    "PENDING" -> if (isEnglish) "Pending" else "待评估"
+                    "EVALUATED" -> if (isEnglish) "Evaluated" else "已评估"
+                    else -> if (isEnglish) "All statuses" else "全部状态"
+                }
+                Surface(
+                    onClick = { statusFilter = option },
+                    color = if (statusFilter == option) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(label, Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        color = if (statusFilter == option) Bg else TextMuted, fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Text(
+            (if (isEnglish) "Showing " else "当前显示 ") + visibleRecords.size +
+                (if (isEnglish) " of " else " / 共 ") + records.size,
+            color = TextMuted, fontSize = 9.sp, modifier = Modifier.padding(vertical = 6.dp)
+        )
         if (records.isEmpty()) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
                 Text(if (isEnglish) "No forecasts recorded yet. Generate and save a local forecast to start measuring outcomes." else "尚无预测记录。生成并保存本地预测后，才能开始统计实际表现。",
                     Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
             }
+        } else if (visibleRecords.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Text(if (isEnglish) "No records match these filters." else "没有符合当前筛选条件的记录。",
+                    Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp)
+            }
         } else {
-            records.take(60).forEach { record ->
+            visibleRecords.take(60).forEach { record ->
                 Card(colors = CardDefaults.cardColors(containerColor = Panel),
                     shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 7.dp)) {
                     Column(Modifier.padding(11.dp)) {
