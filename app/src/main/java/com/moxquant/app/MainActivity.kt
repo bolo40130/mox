@@ -945,9 +945,7 @@ private fun PaperTradingPage(
                         onValueChange = { draftSettings = draftSettings.copy(leverage = it.toDouble()) },
                         valueRange = 1f..200f, steps = 198
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text((if (isEnglish) "Maximum portfolio exposure: " else "组合最大总敞口：") +
+                    Text((if (isEnglish) "Maximum portfolio exposure: " else "组合最大总敞口：") +
                         String.format(Locale.US, "%.0fx equity", draftSettings.maxExposureMultiple),
                         color = TextMuted, fontSize = 10.sp)
                     Slider(
@@ -963,7 +961,9 @@ private fun PaperTradingPage(
                         onValueChange = { draftSettings = draftSettings.copy(drawdownGuardPercent = it.toDouble()) },
                         valueRange = 1f..90f, steps = 88
                     )
-                    Text(if (isEnglish) "Enable fees" else "启用手续费", color = TextMain, fontSize = 11.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (isEnglish) "Enable fees" else "启用手续费", color = TextMain, fontSize = 11.sp)
                             Text(if (isEnglish) "Separate entry and exit fees" else "开仓和平仓分别计费", color = TextMuted, fontSize = 9.sp)
                         }
                         Switch(
