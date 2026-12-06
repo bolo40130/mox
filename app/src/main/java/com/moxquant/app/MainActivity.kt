@@ -128,6 +128,7 @@ private fun MoxApp() {
     var paperDecisions by remember { mutableStateOf(emptyList<PaperDecision>()) }
     var paperMessage by remember { mutableStateOf<String?>(null) }
     var paperBusy by remember { mutableStateOf(false) }
+    var paperWorkInfo by remember { mutableStateOf<WorkInfo?>(null) }
     var paperInitialCapital by remember { mutableStateOf("10000") }
     var paperLoadedInitialCapital by remember { mutableStateOf<Double?>(null) }
     val modelFile = remember(symbol, interval, horizon) {
@@ -256,6 +257,15 @@ private fun MoxApp() {
 
     val streamClient = remember { MarketStreamClient() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val workInfos = WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWorkLiveData("mox-paper-trading")
+        val observer = androidx.lifecycle.Observer<List<WorkInfo>> { infos ->
+            paperWorkInfo = infos.firstOrNull()
+        }
+        workInfos.observe(lifecycleOwner, observer)
+        onDispose { workInfos.removeObserver(observer) }
+    }
     DisposableEffect(symbol, interval, page, lifecycleOwner) {
         fun startStream() {
             if (page == 0) {
@@ -558,6 +568,8 @@ private fun MoxApp() {
                     initialCapital = paperInitialCapital, onInitialCapital = { paperInitialCapital = it },
                     busy = paperBusy, message = paperMessage,
                     autoSupported = interval == "1h" && horizon == 4,
+                    workInfo = paperWorkInfo,
+                    modelAvailable = paperAccount?.autoSymbol?.let { File(context.filesDir, "models/" + it + "_1h_4.json").isFile } ?: false,
                     onAutoToggle = { enabled ->
                         if (!paperBusy) scope.launch {
                             paperBusy = true
@@ -813,6 +825,8 @@ private fun PaperTradingPage(
     busy: Boolean,
     message: String?,
     autoSupported: Boolean,
+    workInfo: WorkInfo?,
+    modelAvailable: Boolean,
     onAutoToggle: (Boolean) -> Unit,
     onResetAccount: () -> Unit,
     onCreateAccount: () -> Unit,
@@ -891,6 +905,20 @@ private fun PaperTradingPage(
                                 else { if (isEnglish) "Automatic mode requires the 1h interval and 4-bar forecast" else "自动模式需要选择 1h 周期并使用 4-bar 预测" },
                                 color = TextMuted, fontSize = 9.sp
                             )
+                            val automationStatus = when {
+                                !account.autoEnabled -> if (isEnglish) "Automation is off." else "自动交易已关闭。"
+                                !modelAvailable -> if (isEnglish) "AI model file is missing; automatic decisions cannot run." else "本地 AI 模型文件缺失，无法执行自动决策。"
+                                workInfo == null -> if (isEnglish) "Worker is not currently queued." else "自动任务当前未排入队列。"
+                                workInfo.state == WorkInfo.State.RUNNING -> if (isEnglish) "Worker is running now." else "后台任务正在执行。"
+                                workInfo.state == WorkInfo.State.BLOCKED -> if (isEnglish) "Worker is blocked by another task." else "后台任务被其他任务阻塞。"
+                                workInfo.state == WorkInfo.State.FAILED -> if (isEnglish) "Worker failed; automatic trading needs attention." else "后台任务已失败，需要检查自动交易状态。"
+                                workInfo.state == WorkInfo.State.CANCELLED -> if (isEnglish) "Worker was cancelled; check the automation switch." else "后台任务已取消，请检查自动交易开关。"
+                                workInfo.state == WorkInfo.State.ENQUEUED && workInfo.runAttemptCount > 0 ->
+                                    if (isEnglish) "Retry queued · attempts: " + workInfo.runAttemptCount else "执行遇到问题，等待重试 · 已尝试 " + workInfo.runAttemptCount + " 次"
+                                workInfo.state == WorkInfo.State.ENQUEUED -> if (isEnglish) "Scheduled; waiting for the system's next run window." else "已排队，等待系统安排下一次执行窗口。"
+                                else -> if (isEnglish) "Latest worker run completed." else "最近一次后台任务已完成。"
+                            }
+                            Text(automationStatus, color = if (!modelAvailable && account.autoEnabled) Down else TextMuted, fontSize = 9.sp)
                         }
                         Switch(
                             checked = account.autoEnabled,

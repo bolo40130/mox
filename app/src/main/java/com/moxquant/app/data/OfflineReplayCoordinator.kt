@@ -11,6 +11,8 @@ import kotlinx.coroutines.withContext
  * Network retrieval happens before each database batch; only fully validated
  * historical frames are allowed to mutate the paper ledger.
  */
+private class AutomaticReplayDisabledDuringReplayException(message: String) : Exception(message)
+
 data class OfflineReplayResult(
     val framesProcessed: Int,
     val throughTime: Long,
@@ -205,6 +207,7 @@ class OfflineReplayCoordinator(
                 }
             }
 
+            val batchForcedExits = linkedSetOf<String>()
             val through = try {
                 store.applySynchronizedReplayBatch(
                 expectedCheckpointTime = expectedCheckpoint,
@@ -218,7 +221,7 @@ class OfflineReplayCoordinator(
                     frame,
                     recordSnapshot = autoSymbol == null
                 )
-                forcedExits += frameForcedExits
+                batchForcedExits += frameForcedExits
 
                 if (autoSymbol != null && autoSymbol !in frameForcedExits) {
                     val forecast = forecastsByOpenTime[frame.openTime]
@@ -236,14 +239,20 @@ class OfflineReplayCoordinator(
                         marketTimeMillis = frame.closeTime
                     )
                     if (execution.message.startsWith("Automatic trading was disabled")) {
-                        throw IllegalStateException(
-                            "Automatic-trading settings changed during historical replay; batch rolled back."
+                        throw AutomaticReplayDisabledDuringReplayException(
+                            "Automatic trading was disabled during historical replay; the uncommitted batch was rolled back."
                         )
                     }
                 }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (disabled: AutomaticReplayDisabledDuringReplayException) {
+                // A user-requested stop is not corrupted historical data. Keep the
+                // committed checkpoint and leave the replay READY for risk-only catch-up.
+                return OfflineReplayResult(
+                    processed, expectedCheckpoint, forcedExits.toList(), disabled.message
+                )
             } catch (failure: Exception) {
                 // The entire ledger batch has rolled back. Persist a generation- and
                 // watermark-guarded BLOCKED state so repeated workers cannot silently
@@ -251,6 +260,7 @@ class OfflineReplayCoordinator(
                 store.markReplayBlocked(expectedCheckpoint, accountGeneration)
                 throw failure
             }
+            forcedExits += batchForcedExits
             expectedCheckpoint = through
             processed += batch.size
         }
