@@ -110,8 +110,8 @@ interface MarketDao {
     @Query("DELETE FROM open_interest_observations WHERE timestamp < :cutoff")
     suspend fun pruneOpenInterest(cutoff: Long)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putForecast(record: ForecastEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertForecastIfAbsent(record: ForecastEntity): Long
 
     @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval ORDER BY sourceOpenTime DESC LIMIT 200")
     suspend fun recentForecasts(symbol: String, interval: String): List<ForecastEntity>
@@ -331,14 +331,23 @@ class LocalMarketStore(context: Context) {
             OpenInterestObservation(it.timestamp, it.openInterest, it.openInterestValue)
         }
 
-    suspend fun saveForecast(record: ForecastRecord) {
-        dao.putForecast(ForecastEntity(
+    /** Inserts a forecast once; re-saving the same candle must never erase its evaluated outcome. */
+    suspend fun saveForecast(record: ForecastRecord): Boolean {
+        require(record.id.isNotBlank() && record.symbol.isNotBlank())
+        require(record.sourceOpenTime > 0L && record.sourcePrice.isFinite() && record.sourcePrice > 0.0)
+        require(record.probabilityUp.isFinite() && record.probabilityUp in 0.0..1.0)
+        require(record.expectedReturn.isFinite() && record.expectedPrice.isFinite() &&
+            record.lowerPrice.isFinite() && record.upperPrice.isFinite())
+        val inserted = dao.insertForecastIfAbsent(ForecastEntity(
             record.id, record.symbol, record.interval, record.horizon, record.sourceOpenTime,
             record.sourcePrice, record.probabilityUp, record.expectedReturn, record.expectedPrice,
             record.lowerPrice, record.upperPrice, record.signal, record.actualReturn,
             record.actualDirection, record.evaluatedAt
-        ))
-        dao.pruneForecasts(System.currentTimeMillis() - 365L * 24 * 60 * 60 * 1000)
+        )) != -1L
+        if (inserted) {
+            dao.pruneForecasts(System.currentTimeMillis() - 365L * 24 * 60 * 60 * 1000)
+        }
+        return inserted
     }
 
     suspend fun loadForecasts(symbol: String, interval: String): List<ForecastRecord> =

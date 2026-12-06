@@ -386,13 +386,19 @@ private fun MoxApp() {
                             val prediction = mobileForecast
                             if (prediction != null) {
                                 val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
-                                localStore.saveForecast(ForecastRecord(
-                                    recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
-                                    prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
-                                    prediction.lowerPrice, prediction.upperPrice, prediction.signal,
-                                    null, null, null
-                                ))
-                                trainingMessage = (if (isEnglish) "Forecast recorded locally for candle " else "已将预测保存到本地，K线时间：") + prediction.sourceOpenTime
+                                val inserted = withContext(Dispatchers.IO) {
+                                    localStore.saveForecast(ForecastRecord(
+                                        recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
+                                        prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
+                                        prediction.lowerPrice, prediction.upperPrice, prediction.signal,
+                                        null, null, null
+                                    ))
+                                }
+                                trainingMessage = if (inserted) {
+                                    (if (isEnglish) "Forecast saved to local history for candle " else "预测已保存到本地历史，K线时间：") + prediction.sourceOpenTime
+                                } else {
+                                    if (isEnglish) "This candle's forecast is already recorded; its existing evaluation was preserved." else "这根 K 线的预测已记录过，原有评估结果已保留，没有重复覆盖。"
+                                }
                             }
                         }
                     },
