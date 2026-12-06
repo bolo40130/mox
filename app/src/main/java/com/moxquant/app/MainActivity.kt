@@ -319,7 +319,9 @@ private fun MoxApp() {
         val workInfos = WorkManager.getInstance(context)
             .getWorkInfosForUniqueWorkLiveData("mox-paper-trading")
         val observer = androidx.lifecycle.Observer<List<WorkInfo>> { infos ->
-            paperWorkInfo = infos.firstOrNull()
+            paperWorkInfo = infos.firstOrNull {
+                it.state != WorkInfo.State.CANCELLED && it.state != WorkInfo.State.FAILED
+            } ?: infos.firstOrNull()
         }
         workInfos.observe(lifecycleOwner, observer)
         onDispose { workInfos.removeObserver(observer) }
