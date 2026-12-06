@@ -338,6 +338,49 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun riskSettingsAndReplayEffectiveTimeBoundaryCommitAtomically() {
+        store.createAccount(10_000.0)
+        val generation = requireNotNull(store.accountGeneration())
+        val checkpoint = requireNotNull(store.replayCheckpoint())
+        val configured = PaperTradingSettings(
+            positionFraction = 0.30,
+            leverage = 5.0,
+            feesEnabled = true,
+            openFeeRate = 0.01,
+            closeFeeRate = 0.02,
+            stopLossPercent = 3.0,
+            maxExposureMultiple = 8.0,
+            drawdownGuardPercent = 7.0
+        )
+        val boundary = checkpoint.lastProcessedMarketTime + 10_000L
+
+        assertTrue(store.updateSettingsAtReplayBoundary(configured, boundary, generation))
+        assertEquals(configured, store.settings())
+        assertEquals(boundary, requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime)
+    }
+
+    @Test
+    fun riskSettingsCannotChangeWhenReplayIsBlockedOrAccountWasReset() {
+        store.createAccount(10_000.0)
+        val generation = requireNotNull(store.accountGeneration())
+        val checkpoint = requireNotNull(store.replayCheckpoint())
+        val original = store.settings()
+        val changed = original.copy(leverage = 9.0)
+
+        assertTrue(store.markReplayBlocked(checkpoint.lastProcessedMarketTime, generation))
+        assertFalse(store.updateSettingsAtReplayBoundary(
+            changed, checkpoint.lastProcessedMarketTime + 10_000L, generation
+        ))
+        assertEquals(original, store.settings())
+
+        store.resetAccount(11_000.0)
+        assertFalse(store.updateSettingsAtReplayBoundary(
+            changed, System.currentTimeMillis() + 10_000L, generation
+        ))
+        assertEquals(original, store.settings())
+    }
+
+    @Test
     fun blockedReplayCheckpointCannotBeAdvancedByGenericWatermarkUpdate() {
         store.createAccount(10_000.0)
         val generation = requireNotNull(store.accountGeneration())

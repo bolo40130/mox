@@ -296,6 +296,61 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    /**
+     * Applies new risk settings and moves the replay watermark to the same
+     * effective-time boundary in one transaction. A crash can therefore never
+     * leave new settings paired with an old checkpoint (or vice versa).
+     */
+    fun updateSettingsAtReplayBoundary(
+        settings: PaperTradingSettings,
+        eventTime: Long,
+        expectedAccountGeneration: Long
+    ): Boolean {
+        settings.validate()
+        require(eventTime > 0L)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val generation = db.rawQuery(
+                "SELECT created_at FROM paper_account WHERE id=1", null
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+            if (generation != expectedAccountGeneration) return false
+            val checkpoint = db.rawQuery(
+                "SELECT last_processed_market_time,status FROM offline_replay_checkpoint WHERE id=1",
+                null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getLong(0) to cursor.getString(1)
+            } ?: return false
+            if (checkpoint.second != "READY") return false
+            val boundary = maxOf(eventTime, checkpoint.first)
+            db.insertWithOnConflict("paper_settings", null, ContentValues().apply {
+                put("id", 1); put("position_fraction", settings.positionFraction)
+                put("leverage", settings.leverage); put("fees_enabled", if (settings.feesEnabled) 1 else 0)
+                put("open_fee_rate", settings.openFeeRate); put("close_fee_rate", settings.closeFeeRate)
+                if (settings.stopLossPercent == null) putNull("stop_loss_percent")
+                else put("stop_loss_percent", settings.stopLossPercent)
+                put("max_exposure_multiple", settings.maxExposureMultiple)
+                put("drawdown_guard_percent", settings.drawdownGuardPercent)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+            val updated = db.update(
+                "offline_replay_checkpoint",
+                ContentValues().apply {
+                    put("last_processed_market_time", boundary)
+                    put("updated_at", System.currentTimeMillis())
+                },
+                "id=1 AND last_processed_market_time=? AND status='READY'",
+                arrayOf(checkpoint.first.toString())
+            )
+            check(updated == 1) {
+                "Replay checkpoint changed while risk settings were being applied."
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun createAccount(initialCash: Double, currency: String = "USDT") {
         require(initialCash.isFinite() && initialCash > 0.0) { "Initial virtual capital must be positive." }
         val values = ContentValues().apply {

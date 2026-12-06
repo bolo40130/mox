@@ -528,18 +528,22 @@ private fun MoxApp() {
                             runCatching {
                                 withContext(Dispatchers.IO) {
                                     val activeAccount = paperStore.account()
+                                    val activeGeneration = paperStore.accountGeneration()
+                                        ?: throw IllegalStateException(if (isEnglish) "Virtual account generation is unavailable." else "无法读取虚拟账户版本。")
                                     val activeModel = activeAccount?.autoSymbol?.let {
                                         File(context.filesDir, "models/" + it + "_1h_4.json")
                                     }
                                     val catchUp = replayCoordinator.catchUp(
-                                        modelFile = activeModel, horizon = 4
+                                        modelFile = activeModel, horizon = 4,
+                                        expectedAccountGeneration = activeGeneration
                                     )
                                     check(catchUp.skippedReason == null) {
                                         catchUp.skippedReason ?: if (isEnglish) "Historical settlement is incomplete; risk settings cannot be changed yet." else "历史结算未完成，暂不能修改风险参数。"
                                     }
-                                    paperStore.updateSettings(nextSettings)
-                                    check(paperStore.advanceReplayCheckpointTo(System.currentTimeMillis())) {
-                                        if (isEnglish) "Replay state is invalid; risk settings cannot be applied safely." else "历史回放状态异常，无法安全应用新风险参数。"
+                                    check(paperStore.updateSettingsAtReplayBoundary(
+                                        nextSettings, System.currentTimeMillis(), activeGeneration
+                                    )) {
+                                        if (isEnglish) "Account or replay state changed; risk settings were not applied." else "账户或历史回放状态已变化，未应用风险参数。"
                                     }
                                 }
                                 paperSettings = nextSettings
