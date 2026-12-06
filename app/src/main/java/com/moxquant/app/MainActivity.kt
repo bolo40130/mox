@@ -133,6 +133,7 @@ private fun MoxApp() {
     var paperBusy by remember { mutableStateOf(false) }
     var paperWorkInfo by remember { mutableStateOf<WorkInfo?>(null) }
     var networkConnected by remember { mutableStateOf(false) }
+    var paperOpenPositionMarksFresh by remember { mutableStateOf(true) }
     var paperInitialCapital by remember { mutableStateOf("10000") }
     var paperLoadedInitialCapital by remember { mutableStateOf<Double?>(null) }
     val modelFile = remember(symbol, interval, horizon) {
@@ -167,7 +168,7 @@ private fun MoxApp() {
         backtestMessage = null
     }
     suspend fun refreshPaperState() {
-        val prices = withContext(Dispatchers.IO) {
+        val marketSnapshot = withContext(Dispatchers.IO) {
             val marketNow = System.currentTimeMillis()
             val currentTickers = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
                 localStore.loadTicker(marketSymbol)?.takeIf { ticker ->
@@ -175,11 +176,20 @@ private fun MoxApp() {
                         marketNow - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
                 }?.let { marketSymbol to it }
             }.toMap()
+            val positionMarksFresh = paperStore.positions().all { position ->
+                localStore.loadTicker(position.symbol)?.let { ticker ->
+                    val age = marketNow - ticker.updatedAt
+                    ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
+                        age in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                } == true
+            }
             // Dashboard refresh is intentionally read-only: funding, liquidation and
             // equity snapshots are advanced only by an explicit market settlement cycle.
             // Merely opening or refreshing this screen must never mutate the paper ledger.
-            currentTickers.mapValues { it.value.markPrice }
+            currentTickers.mapValues { it.value.markPrice } to positionMarksFresh
         }
+        val prices = marketSnapshot.first
+        paperOpenPositionMarksFresh = marketSnapshot.second
         val snapshot = withContext(Dispatchers.IO) {
             val account = paperStore.account()
             if (account != null) paperStore.initializeReplayCheckpointIfMissing()
@@ -616,13 +626,7 @@ private fun MoxApp() {
                     workInfo = paperWorkInfo,
                     modelAvailable = paperAccount?.autoSymbol?.let { File(context.filesDir, "models/" + it + "_1h_4.json").isFile } ?: false,
                     networkConnected = networkConnected,
-                    openPositionMarksFresh = paperPositions.all { position ->
-                        localStore.loadTicker(position.symbol)?.let { ticker ->
-                            val age = System.currentTimeMillis() - ticker.updatedAt
-                            ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
-                                age in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
-                        } == true
-                    },
+                    openPositionMarksFresh = paperOpenPositionMarksFresh,
                     onAutoToggle = { enabled ->
                         if (!paperBusy) scope.launch {
                             paperBusy = true
