@@ -1578,8 +1578,8 @@ private fun HistoryPage(
     val visibleRecords = records.filter { record ->
         (assetFilter == "ALL" || record.symbol.startsWith(assetFilter)) &&
             (statusFilter == "ALL" ||
-                (statusFilter == "PENDING" && record.actualReturn == null) ||
-                (statusFilter == "EVALUATED" && record.actualReturn != null))
+                (statusFilter == "PENDING" && (record.actualReturn == null || record.actualDirection == null)) ||
+                (statusFilter == "EVALUATED" && record.actualReturn != null && record.actualDirection != null))
     }
     val evaluated = records.filter { it.actualReturn != null && it.actualDirection != null }
     val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
