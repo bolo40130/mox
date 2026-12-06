@@ -97,7 +97,9 @@ private fun MoxApp() {
     var isEnglish by remember { mutableStateOf(uiPreferences.getBoolean("english_ui", false)) }
     var symbol by remember { mutableStateOf("BTCUSDT") }
     var interval by remember { mutableStateOf("1h") }
-    var historyDays by remember { mutableIntStateOf(180) }
+    var historyDays by remember {
+        mutableIntStateOf(uiPreferences.getInt("history_days", 180).coerceIn(30, 1095))
+    }
     var page by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf(MarketScreenState()) }
     var historySyncMessage by remember { mutableStateOf<String?>(null) }
@@ -742,7 +744,17 @@ private fun MoxApp() {
                         isEnglish = english
                         uiPreferences.edit().putBoolean("english_ui", english).apply()
                     }, symbol = symbol, interval = interval,
-                    historyDays = historyDays, onHistoryDays = { historyDays = it },
+                    historyDays = historyDays, onHistoryDays = { days ->
+                        val allowed = when (interval) {
+                            "1d" -> setOf(365, 730, 1095)
+                            "4h" -> setOf(180, 365, 730)
+                            else -> setOf(30, 90, 180, 365)
+                        }
+                        if (days in allowed) {
+                            historyDays = days
+                            uiPreferences.edit().putInt("history_days", days).apply()
+                        }
+                    },
                     syncMessage = historySyncMessage,
                     derivativesMessage = derivativesSyncMessage,
                     isDerivativesSyncing = isDerivativesSyncing,
