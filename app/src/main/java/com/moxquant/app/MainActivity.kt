@@ -1,5 +1,8 @@
 package com.moxquant.app
 
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -129,6 +132,7 @@ private fun MoxApp() {
     var paperMessage by remember { mutableStateOf<String?>(null) }
     var paperBusy by remember { mutableStateOf(false) }
     var paperWorkInfo by remember { mutableStateOf<WorkInfo?>(null) }
+    var networkConnected by remember { mutableStateOf(false) }
     var paperInitialCapital by remember { mutableStateOf("10000") }
     var paperLoadedInitialCapital by remember { mutableStateOf<Double?>(null) }
     val modelFile = remember(symbol, interval, horizon) {
@@ -279,6 +283,24 @@ private fun MoxApp() {
     }
 
     val streamClient = remember { MarketStreamClient() }
+    DisposableEffect(context) {
+        val connectivity = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        fun updateNetworkState() {
+            val network = connectivity.activeNetwork
+            val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
+            networkConnected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = updateNetworkState()
+            override fun onLost(network: Network) = updateNetworkState()
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+                updateNetworkState()
+        }
+        updateNetworkState()
+        connectivity.registerDefaultNetworkCallback(callback)
+        onDispose { runCatching { connectivity.unregisterNetworkCallback(callback) } }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
         val workInfos = WorkManager.getInstance(context)
@@ -593,6 +615,7 @@ private fun MoxApp() {
                     autoSupported = interval == "1h" && horizon == 4,
                     workInfo = paperWorkInfo,
                     modelAvailable = paperAccount?.autoSymbol?.let { File(context.filesDir, "models/" + it + "_1h_4.json").isFile } ?: false,
+                    networkConnected = networkConnected,
                     openPositionMarksFresh = paperPositions.all { position ->
                         localStore.loadTicker(position.symbol)?.let { ticker ->
                             val age = System.currentTimeMillis() - ticker.updatedAt
@@ -858,6 +881,7 @@ private fun PaperTradingPage(
     workInfo: WorkInfo?,
     modelAvailable: Boolean,
     openPositionMarksFresh: Boolean,
+    networkConnected: Boolean,
     onAutoToggle: (Boolean) -> Unit,
     onResetAccount: () -> Unit,
     onCreateAccount: () -> Unit,
@@ -939,6 +963,7 @@ private fun PaperTradingPage(
                             val automationStatus = when {
                                 !account.autoEnabled -> if (isEnglish) "Automation is off." else "自动交易已关闭。"
                                 !modelAvailable -> if (isEnglish) "AI model file is missing; automatic decisions cannot run." else "本地 AI 模型文件缺失，无法执行自动决策。"
+                                !networkConnected -> if (isEnglish) "No validated internet connection; background sync is waiting for network recovery." else "当前没有可用网络，后台同步正在等待网络恢复。"
                                 !openPositionMarksFresh -> if (isEnglish) "Open-position mark prices are stale or missing; risk settlement is paused until fresh data returns." else "持仓标记价格已过期或缺失，等待新行情后才会继续风险结算。"
                                 workInfo == null -> if (isEnglish) "Worker is not currently queued." else "自动任务当前未排入队列。"
                                 workInfo.state == WorkInfo.State.RUNNING -> if (isEnglish) "Worker is running now." else "后台任务正在执行。"
