@@ -947,7 +947,23 @@ private fun PaperTradingPage(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(if (isEnglish) "Enable fees" else "启用手续费", color = TextMain, fontSize = 11.sp)
+                            Text((if (isEnglish) "Maximum portfolio exposure: " else "组合最大总敞口：") +
+                        String.format(Locale.US, "%.0fx equity", draftSettings.maxExposureMultiple),
+                        color = TextMuted, fontSize = 10.sp)
+                    Slider(
+                        value = draftSettings.maxExposureMultiple.toFloat(),
+                        onValueChange = { draftSettings = draftSettings.copy(maxExposureMultiple = it.toDouble()) },
+                        valueRange = 1f..200f, steps = 198
+                    )
+                    Text((if (isEnglish) "Drawdown guard: " else "回撤保护阈值：") +
+                        String.format(Locale.US, "%.0f%%", draftSettings.drawdownGuardPercent),
+                        color = TextMuted, fontSize = 10.sp)
+                    Slider(
+                        value = draftSettings.drawdownGuardPercent.toFloat(),
+                        onValueChange = { draftSettings = draftSettings.copy(drawdownGuardPercent = it.toDouble()) },
+                        valueRange = 1f..90f, steps = 88
+                    )
+                    Text(if (isEnglish) "Enable fees" else "启用手续费", color = TextMain, fontSize = 11.sp)
                             Text(if (isEnglish) "Separate entry and exit fees" else "开仓和平仓分别计费", color = TextMuted, fontSize = 9.sp)
                         }
                         Switch(
@@ -985,10 +1001,8 @@ private fun PaperTradingPage(
                     )
                     Text(if (isEnglish) "Stops are calculated from average entry: long positions trigger on a fall, shorts on a rise. Blank disables stop-loss; no default percentage is assumed." else "止损按开仓均价计算；多仓下跌触发、空仓上涨触发。留空表示不启用止损，不会自动套用默认百分比。",
                         color = TextMuted, fontSize = 9.sp)
-                    Text(if (isEnglish) "200x is a software simulation cap, not guaranteed availability. Liquidation uses mark price and simplified maintenance margin, not Binance tiers, insurance fund or its liquidation engine." else "200x 是软件模拟上限，不代表所有币种/仓位都能使用。强平按标记价格和简化维持保证金率检查，不等同于币安实时档位、保险基金或交易所强平引擎。",
-                        color = Gold, fontSize = 9.sp)
-                    Text(if (isEnglish) "A 15% drawdown from the equity high-water mark activates a guard: no new directional exposure is added and the current auto-traded position is exited where possible. Signals are reconsidered if equity recovers. The threshold is fixed at 15%." else "组合净值从历史高点回撤达到 15% 时，会触发回撤保护：停止新增方向仓位，并尝试退出当前自动交易标的仓位；回撤恢复后重新评估。该阈值目前固定为 15%。",
-                        color = Gold, fontSize = 9.sp)
+                    Text(if (isEnglish) "The portfolio exposure cap is configurable below and is enforced against total marked exposure. 200x is the software maximum, not guaranteed exchange availability." else "组合总敞口上限可在下方设置，并按标记价格对全部持仓合计执行。200x 只是软件上限，不代表交易所实际可用。", color = Gold, fontSize = 9.sp)
+                    Text(if (isEnglish) "The drawdown guard is configurable below. At the selected loss from the equity high-water mark, new directional exposure is blocked and the current auto-traded position is exited where possible." else "回撤保护阈值可在下方设置。组合净值从历史高点回撤达到该比例时，停止新增方向仓位，并尽可能退出当前自动交易标的仓位。", color = Gold, fontSize = 9.sp)
                     Text(if (isEnglish) "Liquidation and stop-loss checks run on market refresh and background jobs (about every 15 minutes), not continuously. Fast moves may skip simulated trigger prices. Use for simulation and stress testing only." else "强平和止损检查发生在行情刷新和自动任务执行时（自动任务约每 15 分钟），不是实时监控；快速波动可能跳过模拟触发价。请仅用于模拟与压力测试。",
                         color = Down, fontSize = 9.sp)
                     Button(

@@ -31,7 +31,9 @@ data class PaperTradingSettings(
     val openFeeRate: Double = 0.0007,
     val closeFeeRate: Double = 0.0007,
     /** Null disables stop-loss; no percentage is assumed for existing accounts. */
-    val stopLossPercent: Double? = null
+    val stopLossPercent: Double? = null,
+    val maxExposureMultiple: Double = 200.0,
+    val drawdownGuardPercent: Double = 15.0
 ) {
     fun validate() {
         require(positionFraction.isFinite() && positionFraction in 0.01..1.0)
@@ -41,6 +43,12 @@ data class PaperTradingSettings(
         require(stopLossPercent == null ||
             (stopLossPercent.isFinite() && stopLossPercent in 0.1..99.0)) {
             "Stop-loss distance must be between 0.1% and 99%, or left blank to disable."
+        }
+        require(maxExposureMultiple.isFinite() && maxExposureMultiple in 1.0..200.0) {
+            "Maximum portfolio exposure must be between 1x and 200x equity."
+        }
+        require(drawdownGuardPercent.isFinite() && drawdownGuardPercent in 1.0..90.0) {
+            "Drawdown guard must be between 1% and 90%."
         }
     }
 }
@@ -99,7 +107,7 @@ data class PaperExecution(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 6
+    context.applicationContext, "mox-paper.db", null, 7
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -202,11 +210,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             fees_enabled INTEGER NOT NULL DEFAULT 1,
             open_fee_rate REAL NOT NULL DEFAULT 0.0007,
             close_fee_rate REAL NOT NULL DEFAULT 0.0007,
-            stop_loss_percent REAL
+            stop_loss_percent REAL,
+            max_exposure_multiple REAL NOT NULL DEFAULT 200.0,
+            drawdown_guard_percent REAL NOT NULL DEFAULT 15.0
         )""")
         db.insertWithOnConflict("paper_settings", null, ContentValues().apply {
             put("id", 1); put("position_fraction", 0.20); put("leverage", 1.0)
             put("fees_enabled", 1); put("open_fee_rate", 0.0007); put("close_fee_rate", 0.0007)
+            put("max_exposure_multiple", 200.0); put("drawdown_guard_percent", 15.0)
         }, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
@@ -254,16 +265,21 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         if (oldVersion < 6) {
             ensureColumn(db, "paper_settings", "stop_loss_percent", "REAL")
         }
+        if (oldVersion < 7) {
+            ensureColumn(db, "paper_settings", "max_exposure_multiple", "REAL NOT NULL DEFAULT 200.0")
+            ensureColumn(db, "paper_settings", "drawdown_guard_percent", "REAL NOT NULL DEFAULT 15.0")
+        }
     }
 
     fun settings(): PaperTradingSettings = readableDatabase.rawQuery(
-        "SELECT position_fraction,leverage,fees_enabled,open_fee_rate,close_fee_rate,stop_loss_percent FROM paper_settings WHERE id=1",
+        "SELECT position_fraction,leverage,fees_enabled,open_fee_rate,close_fee_rate,stop_loss_percent,max_exposure_multiple,drawdown_guard_percent FROM paper_settings WHERE id=1",
         null
     ).use { cursor ->
         if (!cursor.moveToFirst()) PaperTradingSettings() else PaperTradingSettings(
             cursor.getDouble(0), cursor.getDouble(1), cursor.getInt(2) == 1,
             cursor.getDouble(3), cursor.getDouble(4),
-            if (cursor.isNull(5)) null else cursor.getDouble(5)
+            if (cursor.isNull(5)) null else cursor.getDouble(5),
+            cursor.getDouble(6), cursor.getDouble(7)
         )
     }
 
@@ -275,6 +291,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             put("open_fee_rate", settings.openFeeRate); put("close_fee_rate", settings.closeFeeRate)
             if (settings.stopLossPercent == null) putNull("stop_loss_percent")
             else put("stop_loss_percent", settings.stopLossPercent)
+            put("max_exposure_multiple", settings.maxExposureMultiple)
+            put("drawdown_guard_percent", settings.drawdownGuardPercent)
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
@@ -1229,7 +1247,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             require(highWatermark.isFinite() && highWatermark > 0.0) {
                 "Account equity history is invalid; trading stopped."
             }
-            val drawdownHalt = equity / highWatermark - 1.0 <= -0.15
+            val drawdownHalt = equity / highWatermark - 1.0 <= -(saved.drawdownGuardPercent / 100.0)
             // Liquidation is settled by the shared mark-price risk pass before this
             // executor is called. Signal mapping must not fabricate a second trigger.
             val normalizedSignal = signal.uppercase()
@@ -1334,9 +1352,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 require(gross.isFinite() && requiredMargin.isFinite()) {
                     "Portfolio risk calculation is invalid; trading stopped."
                 }
-                if (nextEquity <= 0 || gross > nextEquity * 200.0 + 1e-8 ||
+                if (nextEquity <= 0 || gross > nextEquity * saved.maxExposureMultiple + 1e-8 ||
                     requiredMargin > nextEquity + 1e-8
-                ) throw IllegalArgumentException("Order exceeds available virtual margin or the 200x portfolio exposure limit.")
+                ) throw IllegalArgumentException(
+                    "Order exceeds available virtual margin or the " +
+                        saved.maxExposureMultiple + "x portfolio exposure limit."
+                )
 
                 db.execSQL("UPDATE paper_account SET cash=? WHERE id=1", arrayOf(nextCash))
                 if (abs(nextQuantity) < 1e-12) {

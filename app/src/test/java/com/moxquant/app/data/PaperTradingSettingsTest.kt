@@ -13,6 +13,8 @@ class PaperTradingSettingsTest {
         assertEquals(0.0007, settings.openFeeRate, 0.000001)
         assertEquals(0.0007, settings.closeFeeRate, 0.000001)
         assertEquals(null, settings.stopLossPercent)
+        assertEquals(200.0, settings.maxExposureMultiple, 0.000001)
+        assertEquals(15.0, settings.drawdownGuardPercent, 0.000001)
     }
 
     @Test fun acceptsTwoHundredTimesAsConfiguredMaximum() {
@@ -49,6 +51,23 @@ class PaperTradingSettingsTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             PaperTradingSettings(stopLossPercent = 100.0).validate()
+        }
+    }
+
+    @Test fun portfolioExposureAndDrawdownGuardsValidateTheirRanges() {
+        PaperTradingSettings(maxExposureMultiple = 1.0, drawdownGuardPercent = 1.0).validate()
+        PaperTradingSettings(maxExposureMultiple = 200.0, drawdownGuardPercent = 90.0).validate()
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperTradingSettings(maxExposureMultiple = 0.99).validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperTradingSettings(maxExposureMultiple = 200.01).validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperTradingSettings(drawdownGuardPercent = 0.99).validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperTradingSettings(drawdownGuardPercent = 90.01).validate()
         }
     }
 
