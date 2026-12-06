@@ -593,6 +593,13 @@ private fun MoxApp() {
                     autoSupported = interval == "1h" && horizon == 4,
                     workInfo = paperWorkInfo,
                     modelAvailable = paperAccount?.autoSymbol?.let { File(context.filesDir, "models/" + it + "_1h_4.json").isFile } ?: false,
+                    openPositionMarksFresh = paperPositions.all { position ->
+                        localStore.loadTicker(position.symbol)?.let { ticker ->
+                            val age = System.currentTimeMillis() - ticker.updatedAt
+                            ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
+                                age in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                        } == true
+                    },
                     onAutoToggle = { enabled ->
                         if (!paperBusy) scope.launch {
                             paperBusy = true
@@ -850,6 +857,7 @@ private fun PaperTradingPage(
     autoSupported: Boolean,
     workInfo: WorkInfo?,
     modelAvailable: Boolean,
+    openPositionMarksFresh: Boolean,
     onAutoToggle: (Boolean) -> Unit,
     onResetAccount: () -> Unit,
     onCreateAccount: () -> Unit,
@@ -931,6 +939,7 @@ private fun PaperTradingPage(
                             val automationStatus = when {
                                 !account.autoEnabled -> if (isEnglish) "Automation is off." else "自动交易已关闭。"
                                 !modelAvailable -> if (isEnglish) "AI model file is missing; automatic decisions cannot run." else "本地 AI 模型文件缺失，无法执行自动决策。"
+                                !openPositionMarksFresh -> if (isEnglish) "Open-position mark prices are stale or missing; risk settlement is paused until fresh data returns." else "持仓标记价格已过期或缺失，等待新行情后才会继续风险结算。"
                                 workInfo == null -> if (isEnglish) "Worker is not currently queued." else "自动任务当前未排入队列。"
                                 workInfo.state == WorkInfo.State.RUNNING -> if (isEnglish) "Worker is running now." else "后台任务正在执行。"
                                 workInfo.state == WorkInfo.State.BLOCKED -> if (isEnglish) "Worker is blocked by another task." else "后台任务被其他任务阻塞。"
