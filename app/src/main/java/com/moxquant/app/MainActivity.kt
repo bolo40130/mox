@@ -1690,6 +1690,9 @@ private fun SettingsPage(
             color = TextMuted, fontSize = 11.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(8.dp))
         val historyOptions = if (interval == "1d") listOf(365, 730, 1095) else if (interval == "4h") listOf(180, 365, 730) else listOf(30, 90, 180, 365)
+        LaunchedEffect(interval, historyDays) {
+            if (historyDays !in historyOptions) onHistoryDays(historyOptions.first())
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             historyOptions.forEach { days ->
                 Surface(onClick = { onHistoryDays(days) }, color = if (historyDays == days) Gold else Panel,
