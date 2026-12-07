@@ -296,48 +296,76 @@ private fun MoxApp() {
             mobileForecast = null
             val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
             val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
-            val modelNow = System.currentTimeMillis()
-            val closedHistory = localStore.loadAllCandles(symbol, interval)
-                .filter { it.closeTime < modelNow }
-            val pairedClosedHistory = localStore.loadAllCandles(otherSymbol, interval)
-                .filter { it.closeTime < modelNow }
-            runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
-            val prediction = withContext(Dispatchers.Default) {
-                runCatching {
-                    MobileQuantModel.predict(
-                        closedHistory, horizon, modelFile, asset,
-                        localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"),
-                        localStore.loadNews(), pairedClosedHistory
-                    )
-                }.getOrNull()
+            val refreshDelay = when (interval) {
+                "5m" -> 60_000L
+                "15m" -> 120_000L
+                "1h" -> 300_000L
+                "4h" -> 900_000L
+                "1d" -> 1_800_000L
+                else -> 60_000L
             }
-            mobileForecast = prediction
-            if (prediction != null) {
-                isRecordingForecast = true
-                try {
-                    val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
-                    val inserted = withContext(Dispatchers.IO) {
-                        localStore.saveForecast(ForecastRecord(
-                            recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
-                            prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
-                            prediction.lowerPrice, prediction.upperPrice, prediction.signal,
-                            null, null, null
-                        ))
-                    }
-                    if (inserted) {
-                        trainingMessage = if (isEnglish) {
-                            "Forecast automatically recorded. Its outcome will be evaluated when the exact future candle is available."
+            do {
+                var refreshWarning: String? = null
+                if (page == 2) {
+                    val primaryRefresh = runCatching { repository.refresh(symbol, interval) }
+                    val pairedRefresh = runCatching { repository.refresh(otherSymbol, interval) }
+                    if (primaryRefresh.isFailure || pairedRefresh.isFailure) {
+                        refreshWarning = if (isEnglish) {
+                            "Live candle refresh incomplete; forecast uses only locally cached completed candles."
                         } else {
-                            "预测已自动记录；对应未来K线到齐后会自动评估实际准确率。"
+                            "实时K线刷新不完整；预测仅使用本地已缓存且已收盘的K线。"
                         }
                     }
-                } catch (e: Exception) {
-                    trainingMessage = (if (isEnglish) "Forecast is visible but could not be saved to accuracy history: " else "预测已生成，但未能写入准确率历史：") +
-                        (e.message ?: if (isEnglish) "database error" else "数据库错误")
-                } finally {
-                    isRecordingForecast = false
                 }
-            }
+                val modelNow = System.currentTimeMillis()
+                val closedHistory = localStore.loadAllCandles(symbol, interval)
+                    .filter { it.closeTime < modelNow }
+                val pairedClosedHistory = localStore.loadAllCandles(otherSymbol, interval)
+                    .filter { it.closeTime < modelNow }
+                runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
+                val prediction = withContext(Dispatchers.Default) {
+                    runCatching {
+                        MobileQuantModel.predict(
+                            closedHistory, horizon, modelFile, asset,
+                            localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"),
+                            localStore.loadNews(), pairedClosedHistory
+                        )
+                    }.getOrNull()
+                }
+                mobileForecast = prediction
+                if (prediction != null) {
+                    isRecordingForecast = true
+                    try {
+                        val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
+                        val inserted = withContext(Dispatchers.IO) {
+                            localStore.saveForecast(ForecastRecord(
+                                recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
+                                prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
+                                prediction.lowerPrice, prediction.upperPrice, prediction.signal,
+                                null, null, null
+                            ))
+                        }
+                        if (inserted) {
+                            trainingMessage = if (isEnglish) {
+                                "Forecast automatically recorded. Its outcome will be evaluated when the exact future candle is available."
+                            } else {
+                                "预测已自动记录；对应未来K线到齐后会自动评估实际准确率。"
+                            }
+                        } else if (refreshWarning != null) {
+                            trainingMessage = refreshWarning
+                        }
+                    } catch (e: Exception) {
+                        trainingMessage = (if (isEnglish) "Forecast is visible but could not be saved to accuracy history: " else "预测已生成，但未能写入准确率历史：") +
+                            (e.message ?: if (isEnglish) "database error" else "数据库错误")
+                    } finally {
+                        isRecordingForecast = false
+                    }
+                } else if (refreshWarning != null) {
+                    trainingMessage = refreshWarning
+                }
+                if (page == 4) break
+                kotlinx.coroutines.delay(refreshDelay)
+            } while (true)
         }
     }
 
