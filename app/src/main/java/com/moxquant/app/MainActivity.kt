@@ -323,7 +323,19 @@ private fun MoxApp() {
                 val pairedClosedHistory = localStore.loadAllCandles(otherSymbol, interval)
                     .filter { it.closeTime < modelNow }
                 runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
-                val prediction = withContext(Dispatchers.Default) {
+                val intervalMillis = when (interval) {
+                    "5m" -> 300_000L
+                    "15m" -> 900_000L
+                    "1h" -> 3_600_000L
+                    "4h" -> 14_400_000L
+                    "1d" -> 86_400_000L
+                    else -> 0L
+                }
+                val latestClosed = closedHistory.maxByOrNull { it.openTime }
+                val latestAge = latestClosed?.let { modelNow - it.closeTime }
+                val candleFresh = intervalMillis > 0L && latestAge != null &&
+                    latestAge in 0L..(intervalMillis * 2L)
+                val prediction = if (!candleFresh) null else withContext(Dispatchers.Default) {
                     runCatching {
                         MobileQuantModel.predict(
                             closedHistory, horizon, modelFile, asset,
@@ -333,6 +345,13 @@ private fun MoxApp() {
                     }.getOrNull()
                 }
                 mobileForecast = prediction
+                if (!candleFresh) {
+                    trainingMessage = if (isEnglish) {
+                        "Forecast paused: the latest completed candle is older than two intervals. Refresh market history before relying on a new signal."
+                    } else {
+                        "预测已暂停：最新已收盘K线超过两个周期未更新，请刷新行情后再参考新信号。"
+                    }
+                }
                 if (prediction != null) {
                     isRecordingForecast = true
                     try {
@@ -860,6 +879,18 @@ private fun MoxApp() {
                                     )
                                     val latestClosed = closedHistory.maxByOrNull { it.openTime }
                                         ?: throw IllegalStateException(if (isEnglish) "No closed candle is available for manual trading." else "没有可用于手动交易的已收盘 K 线。")
+                                    val signalIntervalMillis = when (interval) {
+                                        "5m" -> 300_000L
+                                        "15m" -> 900_000L
+                                        "1h" -> 3_600_000L
+                                        "4h" -> 14_400_000L
+                                        "1d" -> 86_400_000L
+                                        else -> 0L
+                                    }
+                                    val signalAge = System.currentTimeMillis() - latestClosed.closeTime
+                                    check(signalIntervalMillis > 0L && signalAge in 0L..(signalIntervalMillis * 2L)) {
+                                        if (isEnglish) "The latest completed candle is stale; manual AI execution was blocked." else "最新已收盘K线已过期，已阻止使用旧行情执行AI模拟交易。"
+                                    }
                                     check(freshPrediction.sourceOpenTime == latestClosed.openTime) {
                                         if (isEnglish) "The AI forecast does not match the latest closed candle; a stale signal was blocked." else "AI 预测时间与最新已收盘 K 线不一致，已阻止使用过期信号。"
                                     }
