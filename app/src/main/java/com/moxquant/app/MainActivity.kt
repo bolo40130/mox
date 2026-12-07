@@ -814,11 +814,28 @@ private fun MoxApp() {
                                     val fundingRowsBySymbol = currentTickers.keys.associateWith {
                                         localStore.loadFunding(it)
                                     }
+                                    // Forecast generation can take long enough for a cached mark to
+                                    // expire after the initial snapshot. Re-check immediately before
+                                    // any ledger mutation so stale prices cannot settle risk or execute
+                                    // a manual AI decision.
+                                    val settlementNow = System.currentTimeMillis()
+                                    check(currentTickers.values.all { ticker ->
+                                        val age = settlementNow - ticker.updatedAt
+                                        ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
+                                            age in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                                    }) {
+                                        if (isEnglish) "A mark price expired while the AI signal was being calculated; no trade or risk settlement was applied. Refresh market data and try again."
+                                        else "AI 计算期间 Mark Price 已过期；本次未执行交易或风险结算。请刷新行情后重试。"
+                                    }
+                                    check(paperStore.positions().all { it.symbol in currentMarks }) {
+                                        if (isEnglish) "A fresh mark price is missing for an open position; settlement was stopped."
+                                        else "现有持仓缺少新鲜标记价格，已停止本次结算。"
+                                    }
                                     val forcedExits = paperStore.settleMarketCycle(
                                         markPrices = currentMarks,
                                         fundingRowsBySymbol = fundingRowsBySymbol,
                                         spreadBpsBySymbol = spreads,
-                                        marketTimeMillis = marketNow
+                                        marketTimeMillis = settlementNow
                                     )
                                     if (symbol in forcedExits) {
                                         PaperExecution(
@@ -834,7 +851,7 @@ private fun MoxApp() {
                                             markPrices = currentMarks
                                         )
                                     }.also {
-                                        check(paperStore.advanceReplayCheckpointTo(marketNow)) {
+                                        check(paperStore.advanceReplayCheckpointTo(settlementNow)) {
                                             if (isEnglish) "Replay state is invalid; the manual-trade checkpoint cannot be advanced safely." else "历史回放状态异常，无法安全更新手动交易时间水位。"
                                         }
                                     }
