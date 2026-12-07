@@ -964,6 +964,9 @@ private fun PaperTradingPage(
                         colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
                         Text(if (busy) { if (isEnglish) "Creating..." else "正在创建..." } else { if (isEnglish) "Create account" else "创建模拟账户" })
                     }
+                    if (message != null) {
+                        Text(message, color = Down, fontSize = 10.sp, lineHeight = 15.sp)
+                    }
                 }
             }
         } else {
