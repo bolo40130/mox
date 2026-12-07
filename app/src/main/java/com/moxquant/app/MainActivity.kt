@@ -635,7 +635,8 @@ private fun MoxApp() {
                     }, modifier = Modifier.padding(padding)
                 )
                 3 -> HistoryPage(
-                    records = forecastHistory, backtest = mobileBacktest, isBacktesting = isBacktesting, isEnglish = isEnglish,
+                    records = forecastHistory, selectedHorizon = horizon,
+                    backtest = mobileBacktest, isBacktesting = isBacktesting, isEnglish = isEnglish,
                     backtestMessage = backtestMessage,
                     onRunBacktest = {
                         if (!isBacktesting) scope.launch {
@@ -1825,6 +1826,7 @@ private fun ForecastPage(
 @Composable
 private fun HistoryPage(
     records: List<ForecastRecord>,
+    selectedHorizon: Int,
     backtest: MobileBacktestResult?,
     isBacktesting: Boolean,
     backtestMessage: String?,
@@ -1834,13 +1836,15 @@ private fun HistoryPage(
 ) {
     var assetFilter by remember { mutableStateOf("ALL") }
     var statusFilter by remember { mutableStateOf("ALL") }
-    val visibleRecords = records.filter { record ->
+    var horizonFilter by remember(selectedHorizon) { mutableIntStateOf(selectedHorizon) }
+    val horizonRecords = records.filter { it.horizon == horizonFilter }
+    val visibleRecords = horizonRecords.filter { record ->
         (assetFilter == "ALL" || record.symbol.startsWith(assetFilter)) &&
             (statusFilter == "ALL" ||
                 (statusFilter == "PENDING" && (record.actualReturn == null || record.actualDirection == null)) ||
                 (statusFilter == "EVALUATED" && record.actualReturn != null && record.actualDirection != null))
     }
-    val evaluated = records.filter { it.actualReturn != null && it.actualDirection != null }
+    val evaluated = horizonRecords.filter { it.actualReturn != null && it.actualDirection != null }
     val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
         (it.probabilityUp >= .5) == (it.actualDirection == 1)
     }.toDouble() / evaluated.size
@@ -1866,7 +1870,27 @@ private fun HistoryPage(
         Text(if (isEnglish) "Performance" else "表现统计", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
         Text(if (isEnglish) "Forecast history" else "预测历史", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(if (isEnglish) "Evaluate each horizon separately" else "按预测跨度分别统计，避免不同周期混算",
+            color = TextMuted, fontSize = 10.sp)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(1, 4, 12, 24, 48).forEach { value ->
+                Surface(
+                    onClick = { horizonFilter = value },
+                    color = if (horizonFilter == value) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(value.toString() + (if (isEnglish) " bars" else "根"),
+                        Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        color = if (horizonFilter == value) Bg else TextMuted,
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Text((if (isEnglish) "Showing " else "当前跨度记录 ") + horizonRecords.size +
+            (if (isEnglish) " forecasts" else " 条"),
+            color = TextMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricCard(if (isEnglish) "RECORDED" else "已记录", records.size.toString(), Modifier.weight(1f))
             MetricCard(if (isEnglish) "EVALUATED" else "已评估", evaluated.size.toString(), Modifier.weight(1f))
