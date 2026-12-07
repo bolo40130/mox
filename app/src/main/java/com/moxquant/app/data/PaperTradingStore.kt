@@ -310,50 +310,90 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         attemptAt: Long?,
         successAt: Long?,
         failures: Int,
-        error: String?
+        error: String?,
+        expectedAccountGeneration: Long? = null
     ) {
-        require(status in setOf("RUNNING", "SUCCEEDED", "RETRYING", "INTERRUPTED"))
+        require(status in setOf("RUNNING", "SUCCEEDED", "RETRYING", "INTERRUPTED", "STOPPED"))
         require(failures >= 0)
-        val values = ContentValues().apply {
-            put("id", 1)
-            put("status", status)
-            if (attemptAt == null) putNull("last_attempt_at") else put("last_attempt_at", attemptAt)
-            if (successAt == null) putNull("last_success_at") else put("last_success_at", successAt)
-            put("consecutive_failures", failures)
-            if (error == null) putNull("last_error") else put("last_error", error.take(1000))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (expectedAccountGeneration != null) {
+                val currentGeneration = db.rawQuery(
+                    "SELECT created_at FROM paper_account WHERE id=1", null
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
+                if (currentGeneration != expectedAccountGeneration) return
+            }
+            val values = ContentValues().apply {
+                put("id", 1)
+                put("status", status)
+                if (attemptAt == null) putNull("last_attempt_at") else put("last_attempt_at", attemptAt)
+                if (successAt == null) putNull("last_success_at") else put("last_success_at", successAt)
+                put("consecutive_failures", failures)
+                if (error == null) putNull("last_error") else put("last_error", error.take(1000))
+            }
+            db.insertWithOnConflict(
+                "paper_automation_status", null, values, SQLiteDatabase.CONFLICT_REPLACE
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        writableDatabase.insertWithOnConflict(
-            "paper_automation_status", null, values, SQLiteDatabase.CONFLICT_REPLACE
-        )
     }
 
-    fun recordAutomationStarted(at: Long = System.currentTimeMillis()) {
+    fun recordAutomationStarted(
+        at: Long = System.currentTimeMillis(),
+        expectedAccountGeneration: Long? = null
+    ) {
         val previous = automationStatus()
         updateAutomationStatus(
             "RUNNING", at, previous?.lastSuccessAt,
-            previous?.consecutiveFailures ?: 0, previous?.lastError
+            previous?.consecutiveFailures ?: 0, previous?.lastError,
+            expectedAccountGeneration
         )
     }
 
-    fun recordAutomationSucceeded(at: Long = System.currentTimeMillis()) {
-        updateAutomationStatus("SUCCEEDED", at, at, 0, null)
+    fun recordAutomationSucceeded(
+        at: Long = System.currentTimeMillis(),
+        expectedAccountGeneration: Long? = null
+    ) {
+        updateAutomationStatus("SUCCEEDED", at, at, 0, null, expectedAccountGeneration)
     }
 
-    fun recordAutomationFailure(message: String, at: Long = System.currentTimeMillis()) {
+    fun recordAutomationFailure(
+        message: String,
+        at: Long = System.currentTimeMillis(),
+        expectedAccountGeneration: Long? = null
+    ) {
         val previous = automationStatus()
         updateAutomationStatus(
             "RETRYING", at, previous?.lastSuccessAt,
             (previous?.consecutiveFailures ?: 0) + 1,
-            message.ifBlank { "Background paper-trading task failed without an error message." }
+            message.ifBlank { "Background paper-trading task failed without an error message." },
+            expectedAccountGeneration
         )
     }
 
-    fun recordAutomationInterrupted(message: String, at: Long = System.currentTimeMillis()) {
+    fun recordAutomationInterrupted(
+        message: String,
+        at: Long = System.currentTimeMillis(),
+        expectedAccountGeneration: Long? = null
+    ) {
         val previous = automationStatus()
         updateAutomationStatus(
             "INTERRUPTED", at, previous?.lastSuccessAt,
             (previous?.consecutiveFailures ?: 0) + 1,
-            message.ifBlank { "Background paper-trading task was interrupted." }
+            message.ifBlank { "Background paper-trading task was interrupted." },
+            expectedAccountGeneration
+        )
+    }
+
+    fun recordAutomationStopped(expectedAccountGeneration: Long? = null) {
+        val previous = automationStatus()
+        updateAutomationStatus(
+            "STOPPED", previous?.lastAttemptAt, previous?.lastSuccessAt,
+            previous?.consecutiveFailures ?: 0, previous?.lastError,
+            expectedAccountGeneration
         )
     }
 

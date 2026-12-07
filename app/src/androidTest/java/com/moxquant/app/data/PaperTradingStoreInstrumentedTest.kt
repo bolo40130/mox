@@ -29,6 +29,22 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun staleWorkerCannotOverwriteStatusAfterAccountReset() {
+        store.createAccount(10_000.0)
+        val oldGeneration = requireNotNull(store.accountGeneration())
+        store.recordAutomationStarted(expectedAccountGeneration = oldGeneration)
+
+        store.resetAccount(12_000.0)
+        store.recordAutomationFailure(
+            "Stale worker failure",
+            expectedAccountGeneration = oldGeneration
+        )
+        store.recordAutomationSucceeded(expectedAccountGeneration = oldGeneration)
+
+        assertEquals(null, store.automationStatus())
+    }
+
+    @Test
     fun automationWorkerStatusPersistsFailureAndClearsAfterSuccess() {
         store.createAccount(10_000.0)
 

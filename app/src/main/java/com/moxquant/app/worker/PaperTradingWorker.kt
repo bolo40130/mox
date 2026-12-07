@@ -22,15 +22,17 @@ import java.io.File
 class PaperTradingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         var paper: PaperTradingStore? = null
+        var workerGeneration: Long? = null
         try {
             val store = PaperTradingStore(applicationContext)
             paper = store
             val accountGeneration = store.accountGeneration()
                 ?: return@withContext Result.success()
             val account = store.account() ?: return@withContext Result.success()
+            workerGeneration = accountGeneration
             if (!account.autoEnabled) return@withContext Result.success()
 
-            store.recordAutomationStarted()
+            store.recordAutomationStarted(expectedAccountGeneration = accountGeneration)
             val symbol = account.autoSymbol?.takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Automatic trading is enabled without a configured symbol.")
             val local = LocalMarketStore(applicationContext)
@@ -47,9 +49,12 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             // The user may disable automation while historical replay is in flight.
             // Re-read the persisted switch before any live settlement or retry decision.
             val latestAccount = store.account()
-            if (latestAccount?.autoEnabled != true) return@withContext Result.success()
+            if (latestAccount?.autoEnabled != true) {
+                store.recordAutomationStopped(expectedAccountGeneration = accountGeneration)
+                return@withContext Result.success()
+            }
             if (latestAccount.autoSymbol != symbol) {
-                store.recordAutomationFailure("Automatic-trading symbol changed while the worker was running.")
+                store.recordAutomationFailure("Automatic-trading symbol changed while the worker was running.", expectedAccountGeneration = accountGeneration)
                 return@withContext Result.retry()
             }
 
@@ -57,7 +62,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             // interval: that would move the ledger past its checkpoint and make a
             // later replay non-chronological or duplicate a risk exit.
             if (replay.skippedReason != null) {
-                store.recordAutomationFailure(replay.skippedReason)
+                store.recordAutomationFailure(replay.skippedReason, expectedAccountGeneration = accountGeneration)
                 return@withContext Result.retry()
             }
             val now = System.currentTimeMillis()
@@ -70,7 +75,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             val markPrices = monitoredTickers.mapValues { it.value.markPrice }
             val openPositionSymbols = store.positions().map { it.symbol }
             if (openPositionSymbols.any { it !in markPrices }) {
-                store.recordAutomationFailure("A fresh mark price is unavailable for one or more open positions.")
+                store.recordAutomationFailure("A fresh mark price is unavailable for one or more open positions.", expectedAccountGeneration = accountGeneration)
                 return@withContext Result.retry()
             }
             if (markPrices.isNotEmpty()) {
@@ -89,16 +94,18 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             }
             // The coordinator owns AI decisions for every fully closed 1h bar.
             // No second live forecast is run for a candle already represented by the replay watermark.
-            store.recordAutomationSucceeded()
+            store.recordAutomationSucceeded(expectedAccountGeneration = accountGeneration)
             Result.success()
         } catch (cancelled: CancellationException) {
             paper?.recordAutomationInterrupted(
-                cancelled.message ?: "Background paper-trading task was cancelled."
+                cancelled.message ?: "Background paper-trading task was cancelled.",
+                expectedAccountGeneration = workerGeneration
             )
             throw cancelled
         } catch (failure: Exception) {
             paper?.recordAutomationFailure(
-                failure.message ?: failure.javaClass.simpleName
+                failure.message ?: failure.javaClass.simpleName,
+                expectedAccountGeneration = workerGeneration
             )
             // Periodic automation must recover after transient network/data errors;
             // the ledger remains protected by transactional replay and generation checks.
