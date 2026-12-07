@@ -133,6 +133,7 @@ private fun MoxApp() {
     var paperBusy by remember { mutableStateOf(false) }
     var paperWorkInfo by remember { mutableStateOf<WorkInfo?>(null) }
     var paperAutomationStatus by remember { mutableStateOf<PaperAutomationStatus?>(null) }
+    var lastPersistedStreamMarkAt by remember { mutableLongStateOf(0L) }
     var networkConnected by remember { mutableStateOf(false) }
     var paperOpenPositionMarksFresh by remember { mutableStateOf(true) }
     var paperModelApproved by remember { mutableStateOf(false) }
@@ -359,28 +360,38 @@ private fun MoxApp() {
                         scope.launch { runCatching { localStore.saveCandles(symbol, interval, listOf(completedCandle)) } }
                     }
                     val current = state.ticker
+                    val markReceivedAt = System.currentTimeMillis()
+                    val updatedTicker = current?.copy(
+                        lastPrice = update.lastPrice ?: current.lastPrice,
+                        priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
+                        highPrice = update.highPrice ?: current.highPrice,
+                        lowPrice = update.lowPrice ?: current.lowPrice,
+                        quoteVolume = update.quoteVolume ?: current.quoteVolume,
+                        markPrice = update.markPrice ?: current.markPrice,
+                        indexPrice = update.indexPrice ?: current.indexPrice,
+                        fundingRate = update.fundingRate ?: current.fundingRate,
+                        // Only a mark-price stream event refreshes mark-price freshness.
+                        // Ticker/kline events must not make an old mark price look current.
+                        updatedAt = if (update.markPrice != null) markReceivedAt else current.updatedAt
+                    )
                     state = state.copy(
-                        ticker = current?.copy(
-                            lastPrice = update.lastPrice ?: current.lastPrice,
-                            priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
-                            highPrice = update.highPrice ?: current.highPrice,
-                            lowPrice = update.lowPrice ?: current.lowPrice,
-                            quoteVolume = update.quoteVolume ?: current.quoteVolume,
-                            markPrice = update.markPrice ?: current.markPrice,
-                            indexPrice = update.indexPrice ?: current.indexPrice,
-                            fundingRate = update.fundingRate ?: current.fundingRate,
-                            // Only a mark-price stream event refreshes mark-price freshness.
-                            // Ticker/kline events must not make an old mark price look current.
-                            updatedAt = if (update.markPrice != null) System.currentTimeMillis() else current.updatedAt
-                        ),
+                        ticker = updatedTicker,
                         candles = update.candle?.let { incoming ->
                             val old = state.candles
                             if (old.lastOrNull()?.openTime == incoming.openTime) old.dropLast(1) + incoming
                             else (old + incoming).takeLast(300)
                         } ?: state.candles,
-                        lastUpdated = System.currentTimeMillis(),
+                        lastUpdated = markReceivedAt,
                         isOffline = false
                     )
+                    // Persist the independently timestamped mark price so the background
+                    // worker and account-risk dashboard can use the same fresh local quote.
+                    if (update.markPrice != null && updatedTicker != null &&
+                        markReceivedAt - lastPersistedStreamMarkAt >= 5_000L
+                    ) {
+                        lastPersistedStreamMarkAt = markReceivedAt
+                        scope.launch { runCatching { localStore.saveTicker(updatedTicker) } }
+                    }
                 }
             }
         }
