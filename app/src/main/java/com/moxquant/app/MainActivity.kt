@@ -135,6 +135,7 @@ private fun MoxApp() {
     var networkConnected by remember { mutableStateOf(false) }
     var paperOpenPositionMarksFresh by remember { mutableStateOf(true) }
     var paperModelApproved by remember { mutableStateOf(false) }
+    var paperReplayReady by remember { mutableStateOf(false) }
     var paperInitialCapital by remember { mutableStateOf("10000") }
     var paperLoadedInitialCapital by remember { mutableStateOf<Double?>(null) }
     val modelFile = remember(symbol, interval, horizon) {
@@ -197,6 +198,9 @@ private fun MoxApp() {
             Triple(account, paperStore.positions(), paperStore.trades(100))
         }
         paperAccount = snapshot.first
+        paperReplayReady = withContext(Dispatchers.IO) {
+            paperStore.replayCheckpoint()?.status == "READY"
+        }
         paperModelApproved = withContext(Dispatchers.IO) {
             val loadedAccount = snapshot.first
             val autoSymbol = loadedAccount?.takeIf { it.autoEnabled }?.autoSymbol
@@ -988,6 +992,7 @@ private fun PaperTradingPage(
                             val automationStatus = when {
                                 !account.autoEnabled -> if (isEnglish) "Automation is off." else "自动交易已关闭。"
                                 !modelAvailable -> if (isEnglish) "AI model is missing or has not passed validation and holdout approval; automatic decisions are paused." else "本地 AI 模型缺失或未通过验证集与样本外审批，自动决策已暂停。"
+                                !paperReplayReady -> if (isEnglish) "Historical replay is BLOCKED; automatic trading is paused until the data or ledger issue is resolved." else "历史回放处于阻塞状态，自动交易已暂停；需先处理行情或账本错误。"
                                 !networkConnected -> if (isEnglish) "No validated internet connection; background sync is waiting for network recovery." else "当前没有可用网络，后台同步正在等待网络恢复。"
                                 !openPositionMarksFresh -> if (isEnglish) "Open-position mark prices are stale or missing; risk settlement is paused until fresh data returns." else "持仓标记价格已过期或缺失，等待新行情后才会继续风险结算。"
                                 workInfo == null -> if (isEnglish) "Worker is not currently queued." else "自动任务当前未排入队列。"
