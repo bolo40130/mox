@@ -486,6 +486,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 arrayOf(initialCash, initialCash, currency.uppercase(), now)
             )
             db.delete("offline_replay_checkpoint", null, null)
+            db.delete("paper_automation_status", null, null)
             listOf(
                 "paper_positions", "paper_trades", "paper_decisions",
                 "paper_snapshots", "paper_funding_cursors", "paper_funding_payments"

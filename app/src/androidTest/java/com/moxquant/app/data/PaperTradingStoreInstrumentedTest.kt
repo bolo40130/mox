@@ -29,6 +29,31 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun automationWorkerStatusPersistsFailureAndClearsAfterSuccess() {
+        store.createAccount(10_000.0)
+
+        store.recordAutomationStarted(1_000L)
+        store.recordAutomationFailure("Historical mark-price data is missing.", 2_000L)
+        val failed = requireNotNull(store.automationStatus())
+        assertEquals("RETRYING", failed.status)
+        assertEquals(1_000L, failed.lastAttemptAt)
+        assertEquals(1, failed.consecutiveFailures)
+        assertEquals("Historical mark-price data is missing.", failed.lastError)
+
+        store.recordAutomationStarted(3_000L)
+        store.recordAutomationSucceeded(4_000L)
+        val recovered = requireNotNull(store.automationStatus())
+        assertEquals("SUCCEEDED", recovered.status)
+        assertEquals(4_000L, recovered.lastSuccessAt)
+        assertEquals(0, recovered.consecutiveFailures)
+        assertEquals(null, recovered.lastError)
+
+        store.recordAutomationFailure("A later retry failed.", 5_000L)
+        store.resetAccount(12_000.0)
+        assertEquals(null, store.automationStatus())
+    }
+
+    @Test
     fun fundingEventIsBookedOnlyOnceForAnOpenPosition() {
         val now = System.currentTimeMillis() + 1_000L
         store.createAccount(10_000.0)
