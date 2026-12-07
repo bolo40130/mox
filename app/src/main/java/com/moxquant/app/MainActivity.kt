@@ -291,6 +291,7 @@ private fun MoxApp() {
         }
     }
     LaunchedEffect(symbol, interval, horizon, page) {
+        trainingMessage = null
         if (page == 2 || page == 4) {
             mobileForecast = null
             val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
@@ -300,7 +301,8 @@ private fun MoxApp() {
                 .filter { it.closeTime < modelNow }
             val pairedClosedHistory = localStore.loadAllCandles(otherSymbol, interval)
                 .filter { it.closeTime < modelNow }
-            mobileForecast = withContext(Dispatchers.Default) {
+            runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
+            val prediction = withContext(Dispatchers.Default) {
                 runCatching {
                     MobileQuantModel.predict(
                         closedHistory, horizon, modelFile, asset,
@@ -309,8 +311,34 @@ private fun MoxApp() {
                     )
                 }.getOrNull()
             }
+            mobileForecast = prediction
+            if (prediction != null) {
+                isRecordingForecast = true
+                try {
+                    val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
+                    val inserted = withContext(Dispatchers.IO) {
+                        localStore.saveForecast(ForecastRecord(
+                            recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
+                            prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
+                            prediction.lowerPrice, prediction.upperPrice, prediction.signal,
+                            null, null, null
+                        ))
+                    }
+                    if (inserted) {
+                        trainingMessage = if (isEnglish) {
+                            "Forecast automatically recorded. Its outcome will be evaluated when the exact future candle is available."
+                        } else {
+                            "预测已自动记录；对应未来K线到齐后会自动评估实际准确率。"
+                        }
+                    }
+                } catch (e: Exception) {
+                    trainingMessage = (if (isEnglish) "Forecast is visible but could not be saved to accuracy history: " else "预测已生成，但未能写入准确率历史：") +
+                        (e.message ?: if (isEnglish) "database error" else "数据库错误")
+                } finally {
+                    isRecordingForecast = false
+                }
+            }
         }
-        trainingMessage = null
     }
 
     val streamClient = remember { MarketStreamClient() }
@@ -1788,6 +1816,19 @@ private fun HistoryPage(
     val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
         (it.probabilityUp >= .5) == (it.actualDirection == 1)
     }.toDouble() / evaluated.size
+    val actionable = evaluated.filter { it.signal == "BULLISH_BIAS" || it.signal == "BEARISH_BIAS" }
+    val actionableAccuracy = if (actionable.isEmpty()) null else actionable.count {
+        (it.signal == "BULLISH_BIAS") == (it.actualDirection == 1)
+    }.toDouble() / actionable.size
+    val confidenceBands = listOf(0.50 to 0.55, 0.55 to 0.60, 0.60 to 0.70, 0.70 to 1.01).map { (lower, upper) ->
+        val bucket = evaluated.filter {
+            val confidence = maxOf(it.probabilityUp, 1.0 - it.probabilityUp)
+            confidence >= lower && confidence < upper
+        }
+        Triple(lower to upper, bucket.size, if (bucket.isEmpty()) null else bucket.count {
+            (it.probabilityUp >= .5) == (it.actualDirection == 1)
+        }.toDouble() / bucket.size)
+    }
     val brier = if (evaluated.isEmpty()) null else evaluated.map {
         val actual = it.actualDirection!!.toDouble()
         (it.probabilityUp - actual) * (it.probabilityUp - actual)
@@ -1805,9 +1846,32 @@ private fun HistoryPage(
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard(if (isEnglish) "REALIZED BRIER" else "实际 Brier 分数", brier?.let { String.format(Locale.US, "%.4f", it) } ?: "—", Modifier.weight(1f))
-            MetricCard(if (isEnglish) "RETURN MAE" else "收益率平均绝对误差", returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—", Modifier.weight(1f))
+            MetricCard(if (isEnglish) "ACTION HIT RATE" else "有效方向信号命中率",
+                actionableAccuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—",
+                Modifier.weight(1f))
+            MetricCard(if (isEnglish) "SIGNALS" else "已评估方向信号", actionable.size.toString(), Modifier.weight(1f))
+            MetricCard(if (isEnglish) "RETURN MAE" else "收益率平均绝对误差",
+                returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—",
+                Modifier.weight(1f))
         }
+        Spacer(Modifier.height(8.dp))
+        Text(if (isEnglish) "Accuracy by forecast confidence" else "不同置信度区间的实际方向准确率",
+            color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        confidenceBands.forEach { (range, count, bucketAccuracy) ->
+            val lower = range.first
+            val upper = range.second
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(String.format(Locale.US, "%.0f–%s", lower * 100,
+                    if (upper > 1.0) "100%" else String.format(Locale.US, "%.0f%%", upper * 100)),
+                    color = TextMuted, fontSize = 10.sp)
+                Text((bucketAccuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                    "  ·  " + count + (if (isEnglish) " samples" else " 条"),
+                    color = TextMain, fontSize = 10.sp)
+            }
+        }
+        Text(if (isEnglish) "Live accuracy uses only forecasts whose exact target candle has closed. Action hit rate counts only BULLISH/BEARISH signals; confidence buckets use max(P(up), P(down)). Small samples are not statistically reliable." else "实际准确率只统计目标K线已经收盘且完成评估的预测。方向信号命中率只统计看多/看空信号；置信度按 max(P上涨, P下跌) 分组。样本量较少时，统计结果不具备可靠的统计意义。",
+            color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
