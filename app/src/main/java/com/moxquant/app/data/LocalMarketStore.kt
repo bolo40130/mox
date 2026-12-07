@@ -120,7 +120,7 @@ interface MarketDao {
     suspend fun pendingForecasts(symbol: String, interval: String): List<ForecastEntity>
 
     @Query("UPDATE forecast_records SET actualReturn = :actualReturn, actualDirection = :actualDirection, evaluatedAt = :evaluatedAt WHERE id = :id AND evaluatedAt IS NULL")
-    suspend fun evaluateForecast(id: String, actualReturn: Double, actualDirection: Int, evaluatedAt: Long)
+    suspend fun evaluateForecast(id: String, actualReturn: Double, actualDirection: Int, evaluatedAt: Long): Int
 
     @Query("DELETE FROM forecast_records WHERE sourceOpenTime < :cutoff")
     suspend fun pruneForecasts(cutoff: Long)
@@ -357,7 +357,12 @@ class LocalMarketStore(context: Context) {
                 it.lowerPrice, it.upperPrice, it.signal, it.actualReturn, it.actualDirection, it.evaluatedAt)
         }
 
-    suspend fun evaluatePendingForecasts(symbol: String, interval: String): Int {
+    suspend fun evaluatePendingForecasts(
+        symbol: String,
+        interval: String,
+        evaluationTimeMillis: Long = System.currentTimeMillis()
+    ): Int {
+        require(evaluationTimeMillis > 0L)
         val intervalMillis = when (interval) {
             "5m" -> 300_000L
             "15m" -> 900_000L
@@ -370,12 +375,22 @@ class LocalMarketStore(context: Context) {
         val pending = dao.pendingForecasts(symbol, interval)
         var evaluated = 0
         pending.forEach { record ->
+            if (record.horizon !in 1..288) return@forEach
             val targetTime = record.sourceOpenTime + intervalMillis * record.horizon
             val target = candles[targetTime] ?: return@forEach
-            if (record.sourcePrice <= 0) return@forEach
+            // Never grade a forecast against a still-forming candle. Require the
+            // exact expected close boundary, not just a matching open timestamp.
+            if (target.closeTime != targetTime + intervalMillis - 1L ||
+                target.closeTime >= evaluationTimeMillis ||
+                !target.close.isFinite() || target.close <= 0.0 ||
+                !record.sourcePrice.isFinite() || record.sourcePrice <= 0.0
+            ) return@forEach
             val actualReturn = target.close / record.sourcePrice - 1.0
-            dao.evaluateForecast(record.id, actualReturn, if (actualReturn > 0) 1 else 0, System.currentTimeMillis())
-            evaluated++
+            if (!actualReturn.isFinite()) return@forEach
+            val updated = dao.evaluateForecast(
+                record.id, actualReturn, if (actualReturn > 0) 1 else 0, evaluationTimeMillis
+            )
+            if (updated > 0) evaluated++
         }
         return evaluated
     }
