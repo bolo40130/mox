@@ -1838,7 +1838,7 @@ private fun ForecastPage(
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = onRecord, enabled = !isRecordingForecast, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
-                    Text(if (isRecordingForecast) { if (isEnglish) "SAVING..." else "正在保存..." } else { if (isEnglish) "RECORD FORECAST TO LOCAL HISTORY" else "保存预测到本地历史" }, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    Text(if (isRecordingForecast) { if (isEnglish) "SAVING..." else "正在保存..." } else { if (isEnglish) "RETRY SAVING THIS FORECAST" else "重试保存当前预测" }, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                 }
             }
         } else {
@@ -2028,7 +2028,7 @@ private fun HistoryPage(
         )
         if (records.isEmpty()) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Text(if (isEnglish) "No forecasts recorded yet. Generate and save a local forecast to start measuring outcomes." else "尚无预测记录。生成并保存本地预测后，才能开始统计实际表现。",
+                Text(if (isEnglish) "No forecasts recorded yet. Open the forecast page; each fresh completed-candle prediction is saved automatically and evaluated after its target candle closes." else "尚无预测记录。进入走势预测页面后，每次新收盘K线产生的预测都会自动保存，并在目标K线收盘后评估准确率。",
                     Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp, lineHeight = 18.sp)
             }
         } else if (visibleRecords.isEmpty()) {
