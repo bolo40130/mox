@@ -1005,7 +1005,11 @@ private fun PaperTradingPage(
                                 workInfo.state == WorkInfo.State.ENQUEUED -> if (isEnglish) "Scheduled; waiting for the system's next run window." else "已排队，等待系统安排下一次执行窗口。"
                                 else -> if (isEnglish) "Latest worker run completed." else "最近一次后台任务已完成。"
                             }
-                            Text(automationStatus, color = if (!modelAvailable && account.autoEnabled) Down else TextMuted, fontSize = 9.sp)
+                            val automationNeedsAttention = account.autoEnabled && (
+                                !modelAvailable || !paperReplayReady || !openPositionMarksFresh ||
+                                    workInfo?.state == WorkInfo.State.FAILED
+                            )
+                            Text(automationStatus, color = if (automationNeedsAttention) Down else TextMuted, fontSize = 9.sp)
                         }
                         Switch(
                             checked = account.autoEnabled,
