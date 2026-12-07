@@ -24,6 +24,14 @@ data class PaperAccount(
     val autoSymbol: String?
 )
 
+data class PaperAutomationStatus(
+    val status: String,
+    val lastAttemptAt: Long?,
+    val lastSuccessAt: Long?,
+    val consecutiveFailures: Int,
+    val lastError: String?
+)
+
 data class PaperTradingSettings(
     val positionFraction: Double = 0.20,
     val leverage: Double = 1.0,
@@ -107,7 +115,7 @@ data class PaperExecution(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 7
+    context.applicationContext, "mox-paper.db", null, 8
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -181,8 +189,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             status TEXT NOT NULL
         )""")
         createSettingsTable(db)
+        createAutomationStatusTable(db)
     }
 
+    private fun createAutomationStatusTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS paper_automation_status (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            status TEXT NOT NULL,
+            last_attempt_at INTEGER,
+            last_success_at INTEGER,
+            consecutive_failures INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT
+        )""")
+    }
 
     private fun createFundingTables(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE IF NOT EXISTS paper_funding_cursors (
@@ -269,6 +288,73 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             ensureColumn(db, "paper_settings", "max_exposure_multiple", "REAL NOT NULL DEFAULT 200.0")
             ensureColumn(db, "paper_settings", "drawdown_guard_percent", "REAL NOT NULL DEFAULT 15.0")
         }
+        if (oldVersion < 8) createAutomationStatusTable(db)
+    }
+
+    fun automationStatus(): PaperAutomationStatus? =
+        readableDatabase.rawQuery(
+            "SELECT status,last_attempt_at,last_success_at,consecutive_failures,last_error FROM paper_automation_status WHERE id=1",
+            null
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null else PaperAutomationStatus(
+                cursor.getString(0),
+                if (cursor.isNull(1)) null else cursor.getLong(1),
+                if (cursor.isNull(2)) null else cursor.getLong(2),
+                cursor.getInt(3),
+                if (cursor.isNull(4)) null else cursor.getString(4)
+            )
+        }
+
+    private fun updateAutomationStatus(
+        status: String,
+        attemptAt: Long?,
+        successAt: Long?,
+        failures: Int,
+        error: String?
+    ) {
+        require(status in setOf("RUNNING", "SUCCEEDED", "RETRYING", "INTERRUPTED"))
+        require(failures >= 0)
+        val values = ContentValues().apply {
+            put("id", 1)
+            put("status", status)
+            if (attemptAt == null) putNull("last_attempt_at") else put("last_attempt_at", attemptAt)
+            if (successAt == null) putNull("last_success_at") else put("last_success_at", successAt)
+            put("consecutive_failures", failures)
+            if (error == null) putNull("last_error") else put("last_error", error.take(1000))
+        }
+        writableDatabase.insertWithOnConflict(
+            "paper_automation_status", null, values, SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    fun recordAutomationStarted(at: Long = System.currentTimeMillis()) {
+        val previous = automationStatus()
+        updateAutomationStatus(
+            "RUNNING", at, previous?.lastSuccessAt,
+            previous?.consecutiveFailures ?: 0, previous?.lastError
+        )
+    }
+
+    fun recordAutomationSucceeded(at: Long = System.currentTimeMillis()) {
+        updateAutomationStatus("SUCCEEDED", at, at, 0, null)
+    }
+
+    fun recordAutomationFailure(message: String, at: Long = System.currentTimeMillis()) {
+        val previous = automationStatus()
+        updateAutomationStatus(
+            "RETRYING", at, previous?.lastSuccessAt,
+            (previous?.consecutiveFailures ?: 0) + 1,
+            message.ifBlank { "Background paper-trading task failed without an error message." }
+        )
+    }
+
+    fun recordAutomationInterrupted(message: String, at: Long = System.currentTimeMillis()) {
+        val previous = automationStatus()
+        updateAutomationStatus(
+            "INTERRUPTED", at, previous?.lastSuccessAt,
+            (previous?.consecutiveFailures ?: 0) + 1,
+            message.ifBlank { "Background paper-trading task was interrupted." }
+        )
     }
 
     fun settings(): PaperTradingSettings = readableDatabase.rawQuery(

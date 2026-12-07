@@ -132,6 +132,7 @@ private fun MoxApp() {
     var paperMessage by remember { mutableStateOf<String?>(null) }
     var paperBusy by remember { mutableStateOf(false) }
     var paperWorkInfo by remember { mutableStateOf<WorkInfo?>(null) }
+    var paperAutomationStatus by remember { mutableStateOf<PaperAutomationStatus?>(null) } }
     var networkConnected by remember { mutableStateOf(false) }
     var paperOpenPositionMarksFresh by remember { mutableStateOf(true) }
     var paperModelApproved by remember { mutableStateOf(false) }
@@ -222,6 +223,7 @@ private fun MoxApp() {
         paperDecisions = withContext(Dispatchers.IO) { paperStore.decisions(100) }
         paperSummary = withContext(Dispatchers.IO) { paperStore.summary(prices) }
         paperSettings = withContext(Dispatchers.IO) { paperStore.settings() }
+        paperAutomationStatus = withContext(Dispatchers.IO) { paperStore.automationStatus() }
     }
 
     // Load the persisted virtual account on launch so automation can be reconciled
@@ -649,6 +651,7 @@ private fun MoxApp() {
                     busy = paperBusy, message = paperMessage,
                     autoSupported = interval == "1h" && horizon == 4,
                     workInfo = paperWorkInfo,
+                    automationRunStatus = paperAutomationStatus,
                     modelAvailable = paperModelApproved,
                     networkConnected = networkConnected,
                     openPositionMarksFresh = paperOpenPositionMarksFresh,
@@ -908,6 +911,7 @@ private fun PaperTradingPage(
     message: String?,
     autoSupported: Boolean,
     workInfo: WorkInfo?,
+    automationRunStatus: PaperAutomationStatus?,
     modelAvailable: Boolean,
     openPositionMarksFresh: Boolean,
     networkConnected: Boolean,
@@ -1010,6 +1014,24 @@ private fun PaperTradingPage(
                                     workInfo?.state == WorkInfo.State.FAILED
                             )
                             Text(automationStatus, color = if (automationNeedsAttention) Down else TextMuted, fontSize = 9.sp)
+                            automationRunStatus?.let { runStatus ->
+                                if (runStatus.consecutiveFailures > 0 && !runStatus.lastError.isNullOrBlank()) {
+                                    Text(
+                                        (if (isEnglish) "Last worker error · " else "后台任务最近错误 · ") +
+                                            runStatus.lastError +
+                                            (if (isEnglish) " · consecutive failures: " else " · 连续失败：") +
+                                            runStatus.consecutiveFailures,
+                                        color = Down, fontSize = 9.sp
+                                    )
+                                }
+                                runStatus.lastSuccessAt?.let { successAt ->
+                                    Text(
+                                        (if (isEnglish) "Last successful run: " else "最近成功执行：") +
+                                            java.text.DateFormat.getDateTimeInstance().format(java.util.Date(successAt)),
+                                        color = TextMuted, fontSize = 9.sp
+                                    )
+                                }
+                            }
                         }
                         Switch(
                             checked = account.autoEnabled,

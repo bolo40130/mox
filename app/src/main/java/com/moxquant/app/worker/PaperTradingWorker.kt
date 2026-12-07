@@ -21,53 +21,65 @@ import java.io.File
  */
 class PaperTradingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        var paper: PaperTradingStore? = null
         try {
-            val paper = PaperTradingStore(applicationContext)
-            val accountGeneration = paper.accountGeneration()
+            val store = PaperTradingStore(applicationContext)
+            paper = store
+            val accountGeneration = store.accountGeneration()
                 ?: return@withContext Result.success()
-            val account = paper.account() ?: return@withContext Result.success()
+            val account = store.account() ?: return@withContext Result.success()
             if (!account.autoEnabled) return@withContext Result.success()
 
+            store.recordAutomationStarted()
             val symbol = account.autoSymbol?.takeIf { it.isNotBlank() }
-                ?: return@withContext Result.success()
+                ?: throw IllegalStateException("Automatic trading is enabled without a configured symbol.")
             val local = LocalMarketStore(applicationContext)
             val modelFile = File(
                 applicationContext.filesDir,
                 "models/" + symbol + "_1h_4.json"
             )
             val repository = MarketRepository(MarketApi(), local)
-            val replay = OfflineReplayCoordinator(repository, paper, local).catchUp(
+            val replay = OfflineReplayCoordinator(repository, store, local).catchUp(
                 modelFile = modelFile,
                 horizon = 4,
                 expectedAccountGeneration = accountGeneration
             )
             // The user may disable automation while historical replay is in flight.
             // Re-read the persisted switch before any live settlement or retry decision.
-            val latestAccount = paper.account()
+            val latestAccount = store.account()
             if (latestAccount?.autoEnabled != true) return@withContext Result.success()
-            if (latestAccount.autoSymbol != symbol) return@withContext Result.retry()
+            if (latestAccount.autoSymbol != symbol) {
+                store.recordAutomationFailure("Automatic-trading symbol changed while the worker was running.")
+                return@withContext Result.retry()
+            }
 
             // Do not settle a newer mark price on top of an unresolved historical
             // interval: that would move the ledger past its checkpoint and make a
             // later replay non-chronological or duplicate a risk exit.
-            if (replay.skippedReason != null) return@withContext Result.retry()
+            if (replay.skippedReason != null) {
+                store.recordAutomationFailure(replay.skippedReason)
+                return@withContext Result.retry()
+            }
             val now = System.currentTimeMillis()
             val monitoredTickers = listOf("BTCUSDT", "ETHUSDT", symbol).distinct().mapNotNull { marketSymbol ->
                 local.loadTicker(marketSymbol)?.takeIf { ticker ->
                     ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
                         now - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
-                }?.let { marketSymbol to it }
+                }?.let { marketSymbol to ticker }
             }.toMap()
             val markPrices = monitoredTickers.mapValues { it.value.markPrice }
-            val openPositionSymbols = paper.positions().map { it.symbol }
-            if (openPositionSymbols.any { it !in markPrices }) return@withContext Result.retry()
+            val openPositionSymbols = store.positions().map { it.symbol }
+            if (openPositionSymbols.any { it !in markPrices }) {
+                store.recordAutomationFailure("A fresh mark price is unavailable for one or more open positions.")
+                return@withContext Result.retry()
+            }
             if (markPrices.isNotEmpty()) {
                 val fundingRowsBySymbol = monitoredTickers.keys.associateWith { local.loadFunding(it) }
                 val spreads = monitoredTickers.mapNotNull { (marketSymbol, ticker) ->
                     ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
                         ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
                 }.toMap()
-                paper.settleMarketCycle(
+                store.settleMarketCycle(
                     markPrices = markPrices,
                     fundingRowsBySymbol = fundingRowsBySymbol,
                     spreadBpsBySymbol = spreads,
@@ -77,10 +89,17 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             }
             // The coordinator owns AI decisions for every fully closed 1h bar.
             // No second live forecast is run for a candle already represented by the replay watermark.
+            store.recordAutomationSucceeded()
             Result.success()
         } catch (cancelled: CancellationException) {
+            paper?.recordAutomationInterrupted(
+                cancelled.message ?: "Background paper-trading task was cancelled."
+            )
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            paper?.recordAutomationFailure(
+                failure.message ?: failure.javaClass.simpleName
+            )
             // Periodic automation must recover after transient network/data errors;
             // the ledger remains protected by transactional replay and generation checks.
             Result.retry()
