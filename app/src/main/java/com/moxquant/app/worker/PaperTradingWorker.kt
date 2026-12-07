@@ -40,7 +40,8 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 applicationContext.filesDir,
                 "models/" + symbol + "_1h_4.json"
             )
-            val repository = MarketRepository(MarketApi(), local)
+            val marketApi = MarketApi()
+            val repository = MarketRepository(marketApi, local)
             val replay = OfflineReplayCoordinator(repository, store, local).catchUp(
                 modelFile = modelFile,
                 horizon = 4,
@@ -64,6 +65,13 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             if (replay.skippedReason != null) {
                 store.recordAutomationFailure(replay.skippedReason, expectedAccountGeneration = accountGeneration)
                 return@withContext Result.retry()
+            }
+            // Refresh current marks directly in this worker instead of assuming the
+            // separate market-sync job has run recently. A failed refresh may still use
+            // a cache that remains inside the explicit freshness window.
+            val symbolsToRefresh = (listOf("BTCUSDT", "ETHUSDT") + store.positions().map { it.symbol }).distinct()
+            symbolsToRefresh.forEach { marketSymbol ->
+                runCatching { local.saveTicker(marketApi.fetchTicker(marketSymbol)) }
             }
             val now = System.currentTimeMillis()
             val monitoredTickers = listOf("BTCUSDT", "ETHUSDT", symbol).distinct().mapNotNull { marketSymbol ->

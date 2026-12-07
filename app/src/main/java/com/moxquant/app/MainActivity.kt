@@ -850,10 +850,22 @@ private fun MoxApp() {
                     onRefresh = {
                         scope.launch {
                             runCatching {
+                                val refreshFailures = withContext(Dispatchers.IO) {
+                                    val api = MarketApi()
+                                    listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->
+                                        runCatching { localStore.saveTicker(api.fetchTicker(marketSymbol)) }
+                                            .exceptionOrNull()?.let { marketSymbol to it }
+                                    }
+                                }
                                 runOfflineReplayCatchUp()
                                 refreshPaperState()
+                                if (refreshFailures.isNotEmpty()) {
+                                    val failedSymbols = refreshFailures.joinToString { it.first }
+                                    paperMessage = (if (isEnglish) "Some live mark prices could not be refreshed: " else "部分实时标记价格刷新失败：") +
+                                        failedSymbols + (if (isEnglish) ". Cached marks are accepted only while fresh." else "。仅在缓存仍处于有效时限内时才会继续使用。")
+                                }
                             }.onFailure {
-                                paperMessage = (if (isEnglish) "Offline settlement incomplete: " else "离线结算未完成：") + (it.message ?: if (isEnglish) "Unknown error" else "未知错误")
+                                paperMessage = (if (isEnglish) "Paper refresh incomplete: " else "模拟账户刷新未完成：") + (it.message ?: if (isEnglish) "Unknown error" else "未知错误")
                             }
                         }
                     },
