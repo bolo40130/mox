@@ -29,7 +29,9 @@ data class MobileTrainingResult(
     val validationAccuracy: Double,
     val validationBaseline: Double,
     val validationBrier: Double,
-    val edgeApproved: Boolean
+    val edgeApproved: Boolean,
+    val validationIndependentSamples: Int,
+    val holdoutIndependentSamples: Int
 )
 
 data class MobileBacktestResult(
@@ -56,6 +58,8 @@ data class MobileForecast(
     val validationAccuracy: Double,
     val validationBaseline: Double,
     val validationBrier: Double,
+    val validationIndependentSamples: Int,
+    val holdoutIndependentSamples: Int,
     val atrPercent: Double,
     val realizedVolatilityPercent: Double,
     val marketRegime: String,
@@ -100,6 +104,8 @@ private data class ModelData(
     val validationBaseline: Double,
     val validationBrier: Double,
     val returnMae: Double,
+    val validationIndependentSamples: Int,
+    val holdoutIndependentSamples: Int,
     val validationEdgeApproved: Boolean,
     val edgeApproved: Boolean
 )
@@ -189,16 +195,35 @@ object MobileQuantModel {
             "Need at least $minimumSamples valid samples for this horizon; sync a longer contiguous history"
         }
 
+        val minimumIndependentRows = 50
+        val minimumSliceSpan = horizon.coerceAtLeast(1) * (minimumIndependentRows + 1)
         val trainEnd = (samples.size * 0.65).toInt().coerceIn(350, samples.size - 250)
-        val calibrationEnd = (samples.size * 0.75).toInt().coerceAtLeast(trainEnd + horizon + 50)
-        val holdoutStart = (samples.size * 0.85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
-        require(holdoutStart < samples.size) { "Not enough data for a chronological holdout" }
-        val trainRows = samples.subList(0, (trainEnd - horizon).coerceAtLeast(1))
-        val calibrationRows = samples.subList(trainEnd, calibrationEnd - horizon)
-        val validationRows = samples.subList(calibrationEnd, holdoutStart - horizon)
-        val holdoutRows = samples.subList(holdoutStart, samples.size)
-        require(trainRows.size >= 250 && calibrationRows.size >= 50 && validationRows.size >= 50 && holdoutRows.size >= 50) {
-            "Not enough data for separate training, calibration, validation and holdout slices"
+        val calibrationEnd = (samples.size * 0.75).toInt()
+            .coerceAtLeast(trainEnd + minimumSliceSpan)
+        val holdoutStart = (samples.size * 0.85).toInt()
+            .coerceAtLeast(calibrationEnd + minimumSliceSpan)
+        require(holdoutStart < samples.size) {
+            "Not enough history for 50 non-overlapping calibration and validation windows plus a final holdout"
+        }
+        // Purge by actual source-candle indices, not sampled-row counts. This remains
+        // correct when buildSamples() thins long histories to bound on-device memory.
+        val calibrationBoundary = samples[calibrationEnd].candleIndex
+        val validationBoundary = samples[holdoutStart].candleIndex
+        val trainRows = samples.subList(0, trainEnd).filter {
+            it.candleIndex + horizon < samples[trainEnd].candleIndex
+        }
+        val calibrationCandidates = samples.subList(trainEnd, calibrationEnd).filter {
+            it.candleIndex + horizon < calibrationBoundary
+        }
+        val validationCandidates = samples.subList(calibrationEnd, holdoutStart).filter {
+            it.candleIndex + horizon < validationBoundary
+        }
+        val calibrationRows = nonOverlappingRows(calibrationCandidates, horizon)
+        val validationRows = nonOverlappingRows(validationCandidates, horizon)
+        val holdoutRows = nonOverlappingRows(samples.subList(holdoutStart, samples.size), horizon)
+        require(trainRows.size >= 250 && calibrationRows.size >= minimumIndependentRows &&
+            validationRows.size >= minimumIndependentRows && holdoutRows.size >= minimumIndependentRows) {
+            "Not enough independent horizon windows: need at least 50 each for calibration, validation and holdout; sync more history"
         }
 
         val means = DoubleArray(featureNames.size)
@@ -336,7 +361,8 @@ object MobileQuantModel {
             means, scales, directionWeights, directionBias, calibrationA, calibrationB, returnWeights, returnBias,
             returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
             accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier,
-            returnMae, validationEdgeApproved, edgeApproved
+            returnMae, validationRows.size, holdoutRows.size,
+            validationEdgeApproved, edgeApproved
         )
         modelFile.parentFile?.mkdirs()
         val temp = File(modelFile.parentFile, modelFile.name + ".tmp")
@@ -351,7 +377,8 @@ object MobileQuantModel {
         }
         if (backup.exists()) backup.delete()
         return MobileTrainingResult(samples.size, accuracy, baseline, brierScore, returnMae,
-            validationAccuracy, validationBaseline, validationBrier, edgeApproved)
+            validationAccuracy, validationBaseline, validationBrier, edgeApproved,
+            validationRows.size, holdoutRows.size)
     }
 
     fun backtest(
@@ -558,6 +585,7 @@ object MobileQuantModel {
                 max(lastPrice * (1.0 + expectedReturn + model.residualLow), 0.01)),
             signal, model.accuracy, model.baseline, model.brier, model.returnMae,
             model.validationAccuracy, model.validationBaseline, model.validationBrier,
+            model.validationIndependentSamples, model.holdoutIndependentSamples,
             xRaw[11] * 100.0, xRaw[13] * 100.0,
             marketContext.regime, marketContext.riskLevel, marketContext.atrPercentile,
             marketContext.support, marketContext.resistance, gateReasons,
@@ -622,6 +650,23 @@ object MobileQuantModel {
             regime, if (highVolatility) "HIGH" else "NORMAL", percentile * 100.0,
             support, resistance, nearSupport, nearResistance
         )
+    }
+
+    /**
+     * Keep at most one scored example per forecast horizon. Consecutive labels otherwise
+     * share most of their future candles and overstate the amount of independent evidence.
+     */
+    private fun nonOverlappingRows(rows: List<Sample>, horizon: Int): List<Sample> {
+        val spacing = horizon.coerceAtLeast(1)
+        var nextAllowedCandle = Int.MIN_VALUE
+        return rows.filter { row ->
+            if (row.candleIndex < nextAllowedCandle) {
+                false
+            } else {
+                nextAllowedCandle = row.candleIndex + spacing
+                true
+            }
+        }
     }
 
     private fun buildSamples(candles: List<Candle>, horizon: Int, context: MobileContextFeatures): List<Sample> {
@@ -856,7 +901,7 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 7)
+        .put("version", 8)
         .put("asset", model.asset)
         .put("horizon", model.horizon)
         .put("intervalMillis", model.intervalMillis)
@@ -880,6 +925,8 @@ object MobileQuantModel {
         .put("validationBaseline", model.validationBaseline)
         .put("validationBrier", model.validationBrier)
         .put("returnMae", model.returnMae)
+        .put("validationIndependentSamples", model.validationIndependentSamples)
+        .put("holdoutIndependentSamples", model.holdoutIndependentSamples)
         .put("validationEdgeApproved", model.validationEdgeApproved)
         .put("edgeApproved", model.edgeApproved)
 
@@ -887,7 +934,7 @@ object MobileQuantModel {
         fun array(name: String) = json.getJSONArray(name).let { values ->
             DoubleArray(values.length()) { values.getDouble(it) }
         }
-        require(json.optInt("version") == 7) { "Unsupported local model version" }
+        require(json.optInt("version") == 8) { "Unsupported local model version" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"
@@ -900,6 +947,7 @@ object MobileQuantModel {
             json.getDouble("accuracy"), json.getDouble("baseline"), json.getDouble("brier"),
             json.getDouble("validationAccuracy"), json.getDouble("validationBaseline"),
             json.getDouble("validationBrier"), json.getDouble("returnMae"),
+            json.getInt("validationIndependentSamples"), json.getInt("holdoutIndependentSamples"),
             json.getBoolean("validationEdgeApproved"), json.getBoolean("edgeApproved")
         ).also { model ->
             require(
@@ -920,6 +968,7 @@ object MobileQuantModel {
             require(scalars.all { value -> value.isFinite() }) { "Local model contains non-finite values" }
             require(
                 model.returnScale > 0.0 && model.returnMae >= 0.0 &&
+                    model.validationIndependentSamples >= 50 && model.holdoutIndependentSamples >= 50 &&
                     model.calibrationA > 0.0 && model.residualLow <= model.residualHigh &&
                     (!model.edgeApproved || model.validationEdgeApproved)
             ) { "Local model calibration or approval state is invalid" }
