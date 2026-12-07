@@ -646,7 +646,11 @@ private fun MoxApp() {
                     },
                     positions = paperPositions,
                     trades = paperTrades, decisions = paperDecisions, forecast = mobileForecast,
-                    markPrice = state.ticker?.markPrice?.takeIf { it > 0.0 } ?: state.candles.lastOrNull()?.close,
+                    markPrice = state.ticker?.markPrice?.takeIf { price ->
+                        val updatedAt = state.lastUpdated
+                        price.isFinite() && price > 0.0 && updatedAt != null &&
+                            System.currentTimeMillis() - updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                    },
                     initialCapital = paperInitialCapital, onInitialCapital = { paperInitialCapital = it },
                     busy = paperBusy, message = paperMessage,
                     autoSupported = interval == "1h" && horizon == 4,
@@ -735,9 +739,10 @@ private fun MoxApp() {
                     onRunDecision = {
                         val prediction = mobileForecast
                         val executionNow = System.currentTimeMillis()
+                        val tickerUpdatedAt = state.lastUpdated
                         val displayedPrice = state.ticker?.markPrice?.takeIf {
-                            it.isFinite() && it > 0.0 &&
-                                executionNow - state.lastUpdated in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                            it.isFinite() && it > 0.0 && tickerUpdatedAt != null &&
+                                executionNow - tickerUpdatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
                         }
                         if (!paperBusy && prediction != null && displayedPrice != null) scope.launch {
                             paperBusy = true
@@ -1181,6 +1186,13 @@ private fun PaperTradingPage(
                         }
                         Text((if (isEnglish) "Reference mark price " else "当前参考价格 ") + (markPrice?.let { formatPrice(it) } ?: "—"),
                             color = TextMuted, fontSize = 10.sp)
+                        if (markPrice == null) {
+                            Text(
+                                if (isEnglish) "A fresh mark price is unavailable. Refresh market data before executing a paper trade."
+                                else "当前没有新鲜的 Mark Price，请先刷新行情，再执行模拟交易。",
+                                color = Down, fontSize = 9.sp
+                            )
+                        }
                         Button(onClick = onRunDecision, enabled = !busy && markPrice != null,
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
