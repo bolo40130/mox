@@ -649,10 +649,11 @@ private fun MoxApp() {
                     },
                     positions = paperPositions,
                     trades = paperTrades, decisions = paperDecisions, forecast = mobileForecast,
-                    markPrice = state.ticker?.markPrice?.takeIf { price ->
-                        val updatedAt = state.ticker.updatedAt
-                        price.isFinite() && price > 0.0 &&
-                            System.currentTimeMillis() - updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                    markPrice = state.ticker?.let { ticker ->
+                        ticker.markPrice.takeIf { price ->
+                            price.isFinite() && price > 0.0 &&
+                                System.currentTimeMillis() - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                        }
                     },
                     initialCapital = paperInitialCapital, onInitialCapital = { paperInitialCapital = it },
                     busy = paperBusy, message = paperMessage,
