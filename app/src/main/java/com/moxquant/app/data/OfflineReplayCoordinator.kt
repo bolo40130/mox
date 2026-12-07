@@ -70,6 +70,13 @@ class OfflineReplayCoordinator(
                     "The on-device AI model for the automatic-trading symbol is unavailable; checkpoint was left unchanged."
                 )
             }
+            val modelAsset = if (autoSymbol == "BTCUSDT") "BTC" else "ETH"
+            if (!MobileQuantModel.isTradingApproved(modelFile, modelAsset, interval, horizon)) {
+                return OfflineReplayResult(
+                    0, checkpoint.lastProcessedMarketTime, emptyList(),
+                    "The on-device AI model has not passed validation and independent holdout approval; checkpoint was left unchanged."
+                )
+            }
         }
 
         val symbols = linkedSetOf<String>().apply {
