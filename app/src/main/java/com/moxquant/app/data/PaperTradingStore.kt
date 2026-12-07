@@ -113,6 +113,11 @@ data class PaperExecution(
     val message: String
 )
 
+data class ManualPaperCycleResult(
+    val forcedExitSymbols: List<String>,
+    val execution: PaperExecution
+)
+
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext, "mox-paper.db", null, 8
@@ -1316,6 +1321,100 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             )
             db.setTransactionSuccessful()
             return liquidated + stopped
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+
+    /**
+     * Executes a user-triggered live paper cycle as one SQLite transaction.
+     * Funding/risk settlement, the AI-derived order, and the replay watermark
+     * either commit together or roll back together.
+     */
+    fun executeManualCycleAtomically(
+        symbol: String,
+        signal: String,
+        probabilityUp: Double,
+        tradePrice: Double,
+        sourceOpenTime: Long,
+        markPrices: Map<String, Double>,
+        markPriceUpdatedAt: Map<String, Long>,
+        fundingRowsBySymbol: Map<String, List<FundingObservation>>,
+        spreadBpsBySymbol: Map<String, Double>,
+        marketTimeMillis: Long,
+        maximumMarkAgeMillis: Long
+    ): ManualPaperCycleResult {
+        require(symbol in setOf("BTCUSDT", "ETHUSDT"))
+        require(marketTimeMillis > 0L && maximumMarkAgeMillis > 0L)
+        require(markPrices.isNotEmpty())
+        require(markPriceUpdatedAt.keys.containsAll(markPrices.keys))
+        markPrices.forEach { (marketSymbol, mark) ->
+            val updatedAt = markPriceUpdatedAt[marketSymbol]
+                ?: throw IllegalStateException("Mark-price timestamp is missing for $marketSymbol.")
+            val age = marketTimeMillis - updatedAt
+            require(mark.isFinite() && mark > 0.0 && age in 0L..maximumMarkAgeMillis) {
+                "Mark price is stale or invalid for $marketSymbol; no paper cycle was applied."
+            }
+        }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val checkpoint = db.rawQuery(
+                "SELECT last_processed_market_time,status FROM offline_replay_checkpoint WHERE id=1",
+                null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getLong(0) to cursor.getString(1)
+            } ?: throw IllegalStateException("Replay checkpoint is missing.")
+            check(checkpoint.second == "READY") {
+                "Replay checkpoint is BLOCKED; manual execution is stopped."
+            }
+            val missingMarks = positions().map { it.symbol }.filterNot { it in markPrices }
+            check(missingMarks.isEmpty()) {
+                "Fresh mark price unavailable for open positions: ${missingMarks.joinToString()}."
+            }
+
+            val forcedExits = settleMarketCycle(
+                markPrices = markPrices,
+                fundingRowsBySymbol = fundingRowsBySymbol,
+                spreadBpsBySymbol = spreadBpsBySymbol,
+                marketTimeMillis = marketTimeMillis
+            )
+            val execution = if (symbol in forcedExits) {
+                PaperExecution(
+                    "RISK_EXIT", false, null,
+                    "This symbol triggered simulated liquidation or stop-loss; no new position was opened."
+                )
+            } else {
+                executeForecast(
+                    symbol = symbol,
+                    signal = signal,
+                    probabilityUp = probabilityUp,
+                    price = tradePrice,
+                    sourceOpenTime = sourceOpenTime,
+                    spreadBps = spreadBpsBySymbol[symbol] ?: 0.0,
+                    markPrices = markPrices,
+                    marketTimeMillis = marketTimeMillis
+                )
+            }
+
+            val nextWatermark = maxOf(checkpoint.first, marketTimeMillis)
+            if (nextWatermark > checkpoint.first) {
+                val updated = db.update(
+                    "offline_replay_checkpoint",
+                    ContentValues().apply {
+                        put("last_processed_market_time", nextWatermark)
+                        put("updated_at", System.currentTimeMillis())
+                    },
+                    "id=1 AND last_processed_market_time=? AND status='READY'",
+                    arrayOf(checkpoint.first.toString())
+                )
+                check(updated == 1) {
+                    "Replay checkpoint changed during manual execution; the entire paper cycle was rolled back."
+                }
+            }
+            db.setTransactionSuccessful()
+            return ManualPaperCycleResult(forcedExits, execution)
         } finally {
             db.endTransaction()
         }

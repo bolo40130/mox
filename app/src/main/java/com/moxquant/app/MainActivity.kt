@@ -807,6 +807,7 @@ private fun MoxApp() {
                                         if (isEnglish) "The AI forecast does not match the latest closed candle; a stale signal was blocked." else "AI 预测时间与最新已收盘 K 线不一致，已阻止使用过期信号。"
                                     }
                                     val currentMarks = currentTickers.mapValues { it.value.markPrice }
+                                    val markUpdatedAt = currentTickers.mapValues { it.value.updatedAt }
                                     val spreads = currentTickers.mapNotNull { (marketSymbol, ticker) ->
                                         ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
                                             ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
@@ -814,47 +815,27 @@ private fun MoxApp() {
                                     val fundingRowsBySymbol = currentTickers.keys.associateWith {
                                         localStore.loadFunding(it)
                                     }
-                                    // Forecast generation can take long enough for a cached mark to
-                                    // expire after the initial snapshot. Re-check immediately before
-                                    // any ledger mutation so stale prices cannot settle risk or execute
-                                    // a manual AI decision.
+                                    // One outer database transaction now covers funding, forced exits,
+                                    // AI order execution and replay checkpoint advancement.
                                     val settlementNow = System.currentTimeMillis()
-                                    check(currentTickers.values.all { ticker ->
-                                        val age = settlementNow - ticker.updatedAt
-                                        ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
-                                            age in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
-                                    }) {
-                                        if (isEnglish) "A mark price expired while the AI signal was being calculated; no trade or risk settlement was applied. Refresh market data and try again."
-                                        else "AI 计算期间 Mark Price 已过期；本次未执行交易或风险结算。请刷新行情后重试。"
-                                    }
-                                    check(paperStore.positions().all { it.symbol in currentMarks }) {
-                                        if (isEnglish) "A fresh mark price is missing for an open position; settlement was stopped."
-                                        else "现有持仓缺少新鲜标记价格，已停止本次结算。"
-                                    }
-                                    val forcedExits = paperStore.settleMarketCycle(
+                                    val cycle = paperStore.executeManualCycleAtomically(
+                                        symbol = symbol,
+                                        signal = freshPrediction.signal,
+                                        probabilityUp = freshPrediction.probabilityUp,
+                                        tradePrice = currentTicker.markPrice,
+                                        sourceOpenTime = freshPrediction.sourceOpenTime,
                                         markPrices = currentMarks,
+                                        markPriceUpdatedAt = markUpdatedAt,
                                         fundingRowsBySymbol = fundingRowsBySymbol,
                                         spreadBpsBySymbol = spreads,
-                                        marketTimeMillis = settlementNow
+                                        marketTimeMillis = settlementNow,
+                                        maximumMarkAgeMillis = PAPER_MARK_PRICE_MAX_AGE_MILLIS
                                     )
-                                    if (symbol in forcedExits) {
-                                        PaperExecution(
-                                            "RISK_EXIT", false, null,
+                                    cycle.execution.copy(
+                                        message = if (cycle.execution.action == "RISK_EXIT") {
                                             if (isEnglish) "This symbol triggered simulated liquidation or stop-loss; no new position will be opened in this cycle." else "该币种仓位已触发模拟强平或止损，本轮不再重新开仓。"
-                                        )
-                                    } else {
-                                        paperStore.executeForecast(
-                                            symbol, freshPrediction.signal, freshPrediction.probabilityUp,
-                                            currentTicker.markPrice,
-                                            sourceOpenTime = freshPrediction.sourceOpenTime,
-                                            spreadBps = spreads[symbol] ?: 0.0,
-                                            markPrices = currentMarks
-                                        )
-                                    }.also {
-                                        check(paperStore.advanceReplayCheckpointTo(settlementNow)) {
-                                            if (isEnglish) "Replay state is invalid; the manual-trade checkpoint cannot be advanced safely." else "历史回放状态异常，无法安全更新手动交易时间水位。"
-                                        }
-                                    }
+                                        } else cycle.execution.message
+                                    )
                                 }
                                 refreshPaperState()
                                 execution
