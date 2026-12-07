@@ -484,7 +484,7 @@ class PaperTradingStoreInstrumentedTest {
 
         // The existing position is now above the deliberately lowered cap.
         // Funding would be booked first, but the attempted add must fail.
-        store.updateSettings(store.settings().copy(maxExposureMultiple = 1.0))
+        store.updateSettings(store.settings().copy(positionFraction = 1.0, leverage = 200.0, maxExposureMultiple = 1.0))
         val beforeCash = requireNotNull(store.account()).cash
         val beforeCheckpoint = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
         val cycleTime = openedAt + 10_000L
@@ -509,7 +509,10 @@ class PaperTradingStoreInstrumentedTest {
         assertTrue(failure is IllegalArgumentException)
         assertEquals(beforeCash, requireNotNull(store.account()).cash, 1e-8)
         assertEquals(beforeCheckpoint, requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime)
-        assertTrue(store.fundingPayments().isEmpty())
+        val paymentCount = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_funding_payments", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(0, paymentCount)
         assertEquals(1, store.trades().size)
         assertEquals(1, store.positions().size)
     }
