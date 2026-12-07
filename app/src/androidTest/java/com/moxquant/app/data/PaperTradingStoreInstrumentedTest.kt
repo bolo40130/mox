@@ -457,4 +457,60 @@ class PaperTradingStoreInstrumentedTest {
         )
         assertEquals("BLOCKED", requireNotNull(store.replayCheckpoint()).status)
     }
+
+    @Test
+    fun manualCycleRollsBackFundingAndLedgerWhenOrderOrCheckpointCannotCommit() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.20,
+                leverage = 10.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                maxExposureMultiple = 200.0
+            )
+        )
+        val openedAt = System.currentTimeMillis() + 1_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 50_000.0,
+            sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L
+        )
+        assertTrue(opened.executed)
+
+        // The existing position is now above the deliberately lowered cap.
+        // Funding would be booked first, but the attempted add must fail.
+        store.updateSettings(store.settings().copy(maxExposureMultiple = 1.0))
+        val beforeCash = requireNotNull(store.account()).cash
+        val beforeCheckpoint = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
+        val cycleTime = openedAt + 10_000L
+        val funding = FundingObservation(cycleTime - 1L, 0.001, 50_000.0)
+
+        val failure = runCatching {
+            store.executeManualCycleAtomically(
+                symbol = "BTCUSDT",
+                signal = "UP",
+                probabilityUp = 0.95,
+                tradePrice = 50_000.0,
+                sourceOpenTime = cycleTime - 2L,
+                markPrices = mapOf("BTCUSDT" to 50_000.0),
+                markPriceUpdatedAt = mapOf("BTCUSDT" to cycleTime),
+                fundingRowsBySymbol = mapOf("BTCUSDT" to listOf(funding)),
+                spreadBpsBySymbol = emptyMap(),
+                marketTimeMillis = cycleTime,
+                maximumMarkAgeMillis = 60_000L
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(beforeCash, requireNotNull(store.account()).cash, 1e-8)
+        assertEquals(beforeCheckpoint, requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime)
+        assertTrue(store.fundingPayments().isEmpty())
+        assertEquals(1, store.trades().size)
+        assertEquals(1, store.positions().size)
+    }
 }
