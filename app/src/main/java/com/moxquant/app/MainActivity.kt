@@ -368,7 +368,10 @@ private fun MoxApp() {
                             quoteVolume = update.quoteVolume ?: current.quoteVolume,
                             markPrice = update.markPrice ?: current.markPrice,
                             indexPrice = update.indexPrice ?: current.indexPrice,
-                            fundingRate = update.fundingRate ?: current.fundingRate
+                            fundingRate = update.fundingRate ?: current.fundingRate,
+                            // Only a mark-price stream event refreshes mark-price freshness.
+                            // Ticker/kline events must not make an old mark price look current.
+                            updatedAt = if (update.markPrice != null) System.currentTimeMillis() else current.updatedAt
                         ),
                         candles = update.candle?.let { incoming ->
                             val old = state.candles
@@ -647,8 +650,8 @@ private fun MoxApp() {
                     positions = paperPositions,
                     trades = paperTrades, decisions = paperDecisions, forecast = mobileForecast,
                     markPrice = state.ticker?.markPrice?.takeIf { price ->
-                        val updatedAt = state.lastUpdated
-                        price.isFinite() && price > 0.0 && updatedAt != null &&
+                        val updatedAt = state.ticker.updatedAt
+                        price.isFinite() && price > 0.0 &&
                             System.currentTimeMillis() - updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
                     },
                     initialCapital = paperInitialCapital, onInitialCapital = { paperInitialCapital = it },
@@ -739,10 +742,10 @@ private fun MoxApp() {
                     onRunDecision = {
                         val prediction = mobileForecast
                         val executionNow = System.currentTimeMillis()
-                        val tickerUpdatedAt = state.lastUpdated
+                        val markUpdatedAt = state.ticker?.updatedAt
                         val displayedPrice = state.ticker?.markPrice?.takeIf {
-                            it.isFinite() && it > 0.0 && tickerUpdatedAt != null &&
-                                executionNow - tickerUpdatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                            it.isFinite() && it > 0.0 && markUpdatedAt != null &&
+                                executionNow - markUpdatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
                         }
                         if (!paperBusy && prediction != null && displayedPrice != null) scope.launch {
                             paperBusy = true
