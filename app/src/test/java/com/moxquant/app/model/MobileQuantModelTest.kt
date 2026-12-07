@@ -36,6 +36,9 @@ class MobileQuantModelTest {
         }
         val directory = Files.createTempDirectory("mox-mobile-model").toFile()
         val modelFile = File(directory, "BTCUSDT_5m_4.json")
+        assertFalse(MobileQuantModel.isTradingApproved(
+            File(directory, "missing-model.json"), "BTC", "5m", 4
+        ))
         val otherCandles = candles.map { it.copy(
             open = it.open * .5, high = it.high * .5, low = it.low * .5, close = it.close * .5
         ) }
@@ -94,6 +97,7 @@ class MobileQuantModelTest {
         val corrupted = JSONObject(modelFile.readText(Charsets.UTF_8))
             .put("directionWeights", JSONArray())
         modelFile.writeText(corrupted.toString(), Charsets.UTF_8)
+        assertFalse(MobileQuantModel.isTradingApproved(modelFile, "BTC", "5m", 4))
         assertNull(MobileQuantModel.predict(candles, 4, modelFile, otherAssetCandles = otherCandles))
 
         directory.deleteRecursively()
