@@ -1028,6 +1028,26 @@ private fun PaperTradingPage(
                             Text(automationStatus, color = if (automationNeedsAttention) Down else TextMuted, fontSize = 9.sp)
                             if (account.autoEnabled) {
                                 automationRunStatus?.let { runStatus ->
+                                    val persistedStatusLabel = when (runStatus.status) {
+                                        "RUNNING" -> if (isEnglish) "Running" else "正在执行"
+                                        "SUCCEEDED" -> if (isEnglish) "Succeeded" else "执行成功"
+                                        "RETRYING" -> if (isEnglish) "Retrying" else "等待重试"
+                                        "INTERRUPTED" -> if (isEnglish) "Interrupted" else "执行中断"
+                                        "STOPPED" -> if (isEnglish) "Stopped" else "已停止"
+                                        else -> runStatus.status
+                                    }
+                                    Text(
+                                        (if (isEnglish) "Persisted worker status: " else "后台持久化状态：") + persistedStatusLabel,
+                                        color = if (runStatus.consecutiveFailures > 0) Down else TextMuted,
+                                        fontSize = 9.sp
+                                    )
+                                    runStatus.lastAttemptAt?.let { attemptAt ->
+                                        Text(
+                                            (if (isEnglish) "Last attempt: " else "最近尝试：") +
+                                                java.text.DateFormat.getDateTimeInstance().format(java.util.Date(attemptAt)),
+                                            color = TextMuted, fontSize = 9.sp
+                                        )
+                                    }
                                     if (runStatus.consecutiveFailures > 0 && !runStatus.lastError.isNullOrBlank()) {
                                         Text(
                                             (if (isEnglish) "Last worker error · " else "后台任务最近错误 · ") +
