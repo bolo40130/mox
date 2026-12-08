@@ -1226,9 +1226,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "SELECT last_funding_time FROM paper_funding_cursors WHERE symbol=?", arrayOf(symbol)
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
             val quantity = position?.quantity ?: 0.0
-            // A position opened or resized after the previous funding cursor must not
-            // receive/pay funding for events that predate its latest position update.
-            var latest = max(cursorTime ?: 0L, position?.updatedAt ?: 0L)
+            // Never advance the funding cursor past an event merely because the
+            // current position was modified later. That silently drops a payment
+            // when an open/add/reduce/close happened after the exchange funding time.
+            // Until the ledger can replay the intervening position mutations in
+            // chronological order, fail closed instead of guessing historical size.
+            var latest = cursorTime ?: 0L
             var total = 0.0
             val baseIsolatedMargin = position?.let {
                 it.isolatedMargin.takeIf { margin -> margin > 0.0 }
@@ -1238,6 +1241,24 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             rows.sortedBy { it.fundingTime }.forEach { event ->
                 require(event.fundingTime > 0L && event.fundingRate.isFinite())
                 if (event.fundingTime <= latest) return@forEach
+                if (position != null && event.fundingTime <= position.updatedAt) {
+                    throw IllegalStateException(
+                        "Funding history for $symbol overlaps a later position change; " +
+                            "chronological position replay is required before settlement."
+                    )
+                }
+                if (position == null) {
+                    val laterTradeExists = db.rawQuery(
+                        "SELECT 1 FROM paper_trades WHERE symbol=? AND created_at>? LIMIT 1",
+                        arrayOf(symbol, event.fundingTime.toString())
+                    ).use { it.moveToFirst() }
+                    if (laterTradeExists) {
+                        throw IllegalStateException(
+                            "Funding history for $symbol overlaps a later trade while the position is now flat; " +
+                                "chronological position replay is required before settlement."
+                        )
+                    }
+                }
                 val mark = PaperRiskRules.resolveFundingMarkPrice(
                     observedMarkPrice = event.markPrice,
                     fallbackMarkPrice = fallbackMark,

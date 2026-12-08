@@ -105,6 +105,57 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun fundingBackfillFailsClosedWhenPositionWasChangedAfterFundingTime() {
+        val openedAt = System.currentTimeMillis() + 1_000L
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 2.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.90,
+            price = 50_000.0,
+            sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+
+        val closed = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "HOLD",
+            probabilityUp = 0.50,
+            price = 50_000.0,
+            sourceOpenTime = openedAt + 4_000L,
+            marketTimeMillis = openedAt + 5_000L,
+            expectedReturn = 0.0
+        )
+        assertTrue(closed.executed)
+        assertTrue(store.positions().isEmpty())
+
+        val cashBefore = requireNotNull(store.account()).cash
+        val event = FundingObservation(openedAt + 3_000L, 0.001, 50_000.0)
+        val failure = runCatching {
+            store.applyFunding("BTCUSDT", listOf(event), 50_000.0)
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertEquals(cashBefore, requireNotNull(store.account()).cash, 1e-8)
+        val paymentCount = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_funding_payments WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(0, paymentCount)
+    }
+
+    @Test
     fun expectedReturnMustAgreeWithSignalDirectionBeforeOpening() {
         store.createAccount(10_000.0)
         store.updateSettings(
