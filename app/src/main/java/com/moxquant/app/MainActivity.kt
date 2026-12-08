@@ -2011,8 +2011,10 @@ private fun HistoryPage(
                     if (range.second > 1.0) "100%" else String.format(Locale.US, "%.0f%%", range.second * 100)),
                     color = TextMuted, fontSize = 10.sp)
                 Text(if (count == 0 || meanProbability == null || observedUp == null) "—  ·  0" else
-                    String.format(Locale.US, "P %.1f%% / 实际 %.1f%%  ·  %d", meanProbability * 100,
-                        observedUp * 100, count),
+                    if (isEnglish) String.format(Locale.US, "P %.1f%% / actual %.1f%%  ·  %d",
+                        meanProbability * 100, observedUp * 100, count)
+                    else String.format(Locale.US, "P %.1f%% / 实际 %.1f%%  ·  %d",
+                        meanProbability * 100, observedUp * 100, count),
                     color = TextMain, fontSize = 10.sp)
             }
         }
