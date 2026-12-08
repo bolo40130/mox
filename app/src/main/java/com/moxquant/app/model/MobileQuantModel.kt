@@ -265,7 +265,6 @@ object MobileQuantModel {
             scales[j] = max(sqrt(variance), 1e-8)
         }
 
-        val trainingUpRate = trainRows.count { it.direction > 0.5 }.toDouble() / trainRows.size
         val calibrationUpRate = calibrationRows.count { it.direction > 0.5 }.toDouble() / calibrationRows.size
         val validationUpRate = validationRows.count { it.direction > 0.5 }.toDouble() / validationRows.size
         val holdoutUpRate = holdoutRows.count { it.direction > 0.5 }.toDouble() / holdoutRows.size
@@ -276,6 +275,8 @@ object MobileQuantModel {
         var directionBias = 0.0
         val stride = max(1, trainRows.size / 16_000)
         val usedRows = (0 until trainRows.size step stride).toList()
+        // Report the exact class mix consumed by the optimizer after deterministic thinning.
+        val trainingUpRate = usedRows.count { trainRows[it].direction > 0.5 }.toDouble() / usedRows.size
         val positiveWeight = usedRows.size / (2.0 * usedRows.count { trainRows[it].direction > .5 }.coerceAtLeast(1))
         val negativeWeight = usedRows.size / (2.0 * usedRows.count { trainRows[it].direction <= .5 }.coerceAtLeast(1))
         val trainingX = Array(usedRows.size) { row -> normalize(trainRows[usedRows[row]].x, means, scales) }
