@@ -112,6 +112,60 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun fundingBeforeFirstOpenKeepsTheHistoricalFundingSnapshotFlat() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 2.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val fundingTime = System.currentTimeMillis() + 10_000L
+        val openTime = fundingTime + 1_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.90,
+            price = 50_000.0,
+            sourceOpenTime = fundingTime - 3_600_000L,
+            marketTimeMillis = openTime,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+
+        val payment = store.applyFunding(
+            "BTCUSDT",
+            listOf(FundingObservation(fundingTime, 0.001, 50_000.0)),
+            50_000.0,
+            eventOrder = 10
+        )
+        assertEquals(0.0, payment, 1e-8)
+        assertTrue(store.positions().single().accumulatedFunding == 0.0)
+
+        val fundingSnapshot = store.readableDatabase.rawQuery(
+            "SELECT quantity FROM paper_position_events " +
+                "WHERE symbol='BTCUSDT' AND event_time=? AND event_type='FUNDING'",
+            arrayOf(fundingTime.toString())
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            cursor.getDouble(0)
+        }
+        assertEquals(0.0, fundingSnapshot, 1e-12)
+        val openSnapshot = store.readableDatabase.rawQuery(
+            "SELECT quantity FROM paper_position_events " +
+                "WHERE symbol='BTCUSDT' AND event_time=? AND event_type='OPEN'",
+            arrayOf(openTime.toString())
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            cursor.getDouble(0)
+        }
+        assertTrue(openSnapshot > 0.0)
+    }
+
+    @Test
     fun closeBoundaryStopLossIsOrderedBeforeFundingAtSameTimestamp() {
         store.createAccount(10_000.0)
         store.updateSettings(
