@@ -70,6 +70,48 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun versionEightMigrationSeedsOnlyTheCurrentPositionSnapshot() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 2.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val openedAt = System.currentTimeMillis() + 1_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.90,
+            price = 50_000.0,
+            sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+
+        store.writableDatabase.execSQL("DROP TABLE paper_position_events")
+        store.writableDatabase.setVersion(8)
+        store.close()
+        store = PaperTradingStore(context)
+
+        val snapshot = store.readableDatabase.rawQuery(
+            "SELECT event_type,event_time,quantity FROM paper_position_events WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            Triple(cursor.getString(0), cursor.getLong(1), cursor.getDouble(2))
+        }
+        assertEquals("MIGRATION_SNAPSHOT", snapshot.first)
+        assertEquals(openedAt + 1L, snapshot.second)
+        assertTrue(snapshot.third > 0.0)
+    }
+
+    @Test
     fun fundingEventIsBookedOnlyOnceForAnOpenPosition() {
         val now = System.currentTimeMillis() + 1_000L
         store.createAccount(10_000.0)
