@@ -354,8 +354,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 symbol,event_time,event_type,quantity,average_entry,leverage,
                 isolated_margin,accumulated_funding
             )
-            SELECT symbol,updated_at,'MIGRATION_SNAPSHOT',quantity,average_entry,
-                leverage,isolated_margin,accumulated_funding
+            SELECT symbol,
+                MAX(updated_at,COALESCE(
+                    (SELECT MAX(funding_time) FROM paper_funding_payments p
+                     WHERE p.symbol=paper_positions.symbol),
+                    updated_at
+                )),
+                'MIGRATION_SNAPSHOT',quantity,average_entry,leverage,
+                isolated_margin,accumulated_funding
             FROM paper_positions""")
         }
         if (oldVersion < 10) {
