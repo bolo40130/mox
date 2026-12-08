@@ -1905,6 +1905,13 @@ private data class RegimeForecastStats(
     val brier: Double?
 )
 
+private data class ReturnForecastDiagnostics(
+    val count: Int,
+    val meanBias: Double?,
+    val intervalCoverage: Double?,
+    val meanIntervalWidth: Double?
+)
+
 private data class TemporalForecastStats(
     val period: String,
     val count: Int,
@@ -2053,6 +2060,27 @@ private fun HistoryPage(
         (it.probabilityUp - actual) * (it.probabilityUp - actual)
     }.average()
     val returnMae = if (evaluated.isEmpty()) null else evaluated.map { kotlin.math.abs(it.expectedReturn - it.actualReturn!!) }.average()
+    // Evaluate prediction intervals against subsequently realized closing prices.
+    // Invalid or inverted bounds are excluded rather than silently counted as misses.
+    val intervalRecords = evaluated.filter { record ->
+        record.sourcePrice.isFinite() && record.sourcePrice > 0.0 &&
+            record.lowerPrice.isFinite() && record.upperPrice.isFinite() &&
+            record.lowerPrice > 0.0 && record.upperPrice >= record.lowerPrice &&
+            record.actualReturn?.isFinite() == true
+    }
+    val returnDiagnostics = ReturnForecastDiagnostics(
+        count = intervalRecords.size,
+        meanBias = if (intervalRecords.isEmpty()) null else intervalRecords.map {
+            it.expectedReturn - it.actualReturn!!
+        }.average(),
+        intervalCoverage = if (intervalRecords.isEmpty()) null else intervalRecords.count { record ->
+            val actualPrice = record.sourcePrice * (1.0 + record.actualReturn!!)
+            actualPrice.isFinite() && actualPrice in record.lowerPrice..record.upperPrice
+        }.toDouble() / intervalRecords.size,
+        meanIntervalWidth = if (intervalRecords.isEmpty()) null else intervalRecords.map {
+            (it.upperPrice - it.lowerPrice) / it.sourcePrice
+        }.average()
+    )
     // Chronological thirds expose drift that a lifetime aggregate can hide.
     // These are descriptive slices, not independent validation or approval gates.
     val orderedEvaluated = evaluated.sortedBy { it.sourceOpenTime }
@@ -2118,6 +2146,23 @@ private fun HistoryPage(
                 Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
+        Text(if (isEnglish) "Return forecast diagnostics · realized outcomes" else "收益预测诊断 · 对照后续实际结果",
+            color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            (if (isEnglish) "Mean bias (predicted − actual) " else "平均预测偏差（预测 − 实际）") +
+                (returnDiagnostics.meanBias?.let { String.format(Locale.US, "%+.3f%%", it * 100) } ?: "—") +
+                "  ·  " + (if (isEnglish) "interval coverage " else "区间覆盖率 ") +
+                (returnDiagnostics.intervalCoverage?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                "  ·  " + (if (isEnglish) "mean width " else "平均区间宽度 ") +
+                (returnDiagnostics.meanIntervalWidth?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—"),
+            color = TextMain, fontSize = 9.sp, lineHeight = 14.sp)
+        Text(
+            (if (isEnglish) "Valid interval samples N=" else "有效区间样本 N=") + returnDiagnostics.count +
+                (if (returnDiagnostics.count in 1..29) (if (isEnglish) " · small sample" else " · 样本偏少") else ""),
+            color = if (returnDiagnostics.count in 1..29) Gold else TextMuted, fontSize = 8.sp)
+        Text(if (isEnglish) "Coverage is the share of later closes inside the model's empirical residual range; it is not a guaranteed confidence interval or a maximum-loss bound." else
+            "覆盖率表示后续实际收盘价落入模型历史残差区间的比例；该区间不是有保证的统计置信区间，也不是最大亏损边界。",
+            color = TextMuted, fontSize = 8.sp, lineHeight = 12.sp)
         Text(if (isEnglish) "Chronological stability · early / middle / recent" else "时间稳定性 · 早期 / 中期 / 近期",
             color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
         temporalStats.forEach { stats ->
