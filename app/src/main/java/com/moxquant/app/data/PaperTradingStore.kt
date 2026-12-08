@@ -1240,7 +1240,27 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             var fundingBalance = position?.accumulatedFunding ?: 0.0
             rows.sortedBy { it.fundingTime }.forEach { event ->
                 require(event.fundingTime > 0L && event.fundingRate.isFinite())
-                if (event.fundingTime <= latest) return@forEach
+                if (event.fundingTime <= latest) {
+                    val paymentWasRecorded = db.rawQuery(
+                        "SELECT 1 FROM paper_funding_payments WHERE symbol=? AND funding_time=? LIMIT 1",
+                        arrayOf(symbol, event.fundingTime.toString())
+                    ).use { it.moveToFirst() }
+                    val overlapsUnreconciledPosition = position != null &&
+                        event.fundingTime <= position.updatedAt
+                    val overlapsUnreconciledFlatTrade = position == null && db.rawQuery(
+                        "SELECT 1 FROM paper_trades WHERE symbol=? AND created_at>=? LIMIT 1",
+                        arrayOf(symbol, event.fundingTime.toString())
+                    ).use { it.moveToFirst() }
+                    if (!paymentWasRecorded &&
+                        (overlapsUnreconciledPosition || overlapsUnreconciledFlatTrade)
+                    ) {
+                        throw IllegalStateException(
+                            "Funding cursor for $symbol passed an event without a payment record; " +
+                                "historical ledger reconciliation is required."
+                        )
+                    }
+                    return@forEach
+                }
                 if (position != null && event.fundingTime <= position.updatedAt) {
                     throw IllegalStateException(
                         "Funding history for $symbol overlaps a later position change; " +

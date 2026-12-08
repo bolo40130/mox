@@ -156,6 +156,58 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun fundingCursorCannotHideAnUnrecordedEventBehindPositionUpdatedAt() {
+        val openedAt = System.currentTimeMillis() + 1_000L
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 2.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.90,
+            price = 50_000.0,
+            sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+        val positionUpdatedAt = store.readableDatabase.rawQuery(
+            "SELECT updated_at FROM paper_positions WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) }
+        store.writableDatabase.insertWithOnConflict(
+            "paper_funding_cursors",
+            null,
+            android.content.ContentValues().apply {
+                put("symbol", "BTCUSDT")
+                put("last_funding_time", positionUpdatedAt)
+            },
+            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+        )
+
+        val cashBefore = requireNotNull(store.account()).cash
+        val event = FundingObservation(positionUpdatedAt, 0.001, 50_000.0)
+        val failure = runCatching {
+            store.applyFunding("BTCUSDT", listOf(event), 50_000.0)
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertEquals(cashBefore, requireNotNull(store.account()).cash, 1e-8)
+        val paymentCount = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_funding_payments WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(0, paymentCount)
+    }
+
+    @Test
     fun expectedReturnMustAgreeWithSignalDirectionBeforeOpening() {
         store.createAccount(10_000.0)
         store.updateSettings(
