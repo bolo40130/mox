@@ -1249,7 +1249,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
                 if (position == null) {
                     val laterTradeExists = db.rawQuery(
-                        "SELECT 1 FROM paper_trades WHERE symbol=? AND created_at>? LIMIT 1",
+                        "SELECT 1 FROM paper_trades WHERE symbol=? AND created_at>=? LIMIT 1",
                         arrayOf(symbol, event.fundingTime.toString())
                     ).use { it.moveToFirst() }
                     if (laterTradeExists) {
