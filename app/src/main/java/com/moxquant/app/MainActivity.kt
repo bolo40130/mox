@@ -1905,6 +1905,14 @@ private data class RegimeForecastStats(
     val brier: Double?
 )
 
+private data class TemporalForecastStats(
+    val period: String,
+    val count: Int,
+    val accuracy: Double?,
+    val brier: Double?,
+    val returnMae: Double?
+)
+
 private data class ConfidenceForecastStats(
     val lower: Double,
     val upper: Double,
@@ -2045,6 +2053,27 @@ private fun HistoryPage(
         (it.probabilityUp - actual) * (it.probabilityUp - actual)
     }.average()
     val returnMae = if (evaluated.isEmpty()) null else evaluated.map { kotlin.math.abs(it.expectedReturn - it.actualReturn!!) }.average()
+    // Chronological thirds expose drift that a lifetime aggregate can hide.
+    // These are descriptive slices, not independent validation or approval gates.
+    val temporalStats = evaluated.sortedBy { it.sourceOpenTime }
+        .chunked(((evaluated.size + 2) / 3).coerceAtLeast(1))
+        .take(3)
+        .mapIndexed { index, bucket ->
+            TemporalForecastStats(
+                period = listOf("EARLY", "MID", "RECENT").getOrElse(index) { "PERIOD" },
+                count = bucket.size,
+                accuracy = if (bucket.isEmpty()) null else bucket.count {
+                    (it.probabilityUp >= .5) == (it.actualDirection == 1)
+                }.toDouble() / bucket.size,
+                brier = if (bucket.isEmpty()) null else bucket.map {
+                    val actual = it.actualDirection!!.toDouble()
+                    (it.probabilityUp - actual) * (it.probabilityUp - actual)
+                }.average(),
+                returnMae = if (bucket.isEmpty()) null else bucket.map {
+                    kotlin.math.abs(it.expectedReturn - it.actualReturn!!)
+                }.average()
+            )
+        }
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text(if (isEnglish) "Performance" else "表现统计", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
@@ -2088,6 +2117,34 @@ private fun HistoryPage(
                 Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
+        Text(if (isEnglish) "Chronological stability · early / middle / recent" else "时间稳定性 · 早期 / 中期 / 近期",
+            color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        temporalStats.forEach { stats ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        when (stats.period) {
+                            "EARLY" -> if (isEnglish) "Early" else "早期"
+                            "MID" -> if (isEnglish) "Middle" else "中期"
+                            else -> if (isEnglish) "Recent" else "近期"
+                        },
+                        color = TextMain, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text((if (isEnglish) "N=" else "样本 ") + stats.count +
+                        if (stats.count in 1..29) (if (isEnglish) " · small sample" else " · 样本偏少") else "",
+                        color = if (stats.count in 1..29) Gold else TextMuted, fontSize = 9.sp)
+                }
+                Text(
+                    (if (isEnglish) "Accuracy " else "方向准确率 ") +
+                        (stats.accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                        "  ·  Brier " + (stats.brier?.let { String.format(Locale.US, "%.4f", it) } ?: "—") +
+                        "  ·  " + (if (isEnglish) "return MAE " else "收益误差 ") +
+                        (stats.returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—"),
+                    color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+            }
+        }
+        Text(if (isEnglish) "Slices are chronological diagnostics, not separate model approvals; small samples are unstable and do not establish future performance." else
+            "时间分段仅用于观察模型是否随时间退化，不代表独立模型审批；小样本结果不稳定，也不能保证未来表现。",
+            color = TextMuted, fontSize = 8.sp, lineHeight = 12.sp)
         Text(if (isEnglish) "Probability reliability · predicted P(up) vs observed up-rate" else "概率可靠性 · 预测上涨概率 vs 实际上涨比例",
             color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
         probabilityBands.forEach { (band, observedUp, confidenceInterval) ->
