@@ -161,6 +161,17 @@ object MobileQuantModel {
         }
     }
 
+    internal fun fundingReturnCost(
+        fundingQuoteAmountPerUnit: Double,
+        entryPrice: Double,
+        direction: Int
+    ): Double {
+        if (!fundingQuoteAmountPerUnit.isFinite() || !entryPrice.isFinite() ||
+            entryPrice <= 0.0 || direction !in setOf(-1, 1)
+        ) return Double.NaN
+        return fundingQuoteAmountPerUnit / entryPrice * direction
+    }
+
     internal fun rebaseExpectedReturnForEntry(
         sourceClose: Double,
         expectedReturnFromSourceClose: Double,
@@ -569,7 +580,8 @@ object MobileQuantModel {
             !hasRegularIntervals(otherAssetCandles)) return null
         if (fundingRows.any {
                 it.fundingTime <= 0L || !it.fundingRate.isFinite() ||
-                    !it.markPrice.isFinite() || it.markPrice < 0.0
+                    !it.markPrice.isFinite() || it.markPrice <= 0.0 ||
+                    !(it.fundingRate * it.markPrice).isFinite()
             }) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
@@ -594,9 +606,14 @@ object MobileQuantModel {
             )) return null
         val fundingEvents = fundingRows.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
         val fundingTimes = LongArray(fundingEvents.size) { fundingEvents[it].fundingTime }
+        // Funding is paid on mark-price notional, not as a flat return
+        // percentage on entry notional. Store quote-currency funding per unit
+        // quantity, then normalize by each trade's actual entry price.
         val fundingPrefix = DoubleArray(fundingEvents.size + 1)
         for (i in fundingEvents.indices) {
-            fundingPrefix[i + 1] = fundingPrefix[i] + fundingEvents[i].fundingRate
+            fundingPrefix[i + 1] = fundingPrefix[i] +
+                fundingEvents[i].fundingRate * fundingEvents[i].markPrice
+            if (!fundingPrefix[i + 1].isFinite()) return null
         }
         val netReturns = ArrayList<Double>()
         var index = holdoutStart
@@ -643,7 +660,10 @@ object MobileQuantModel {
                     // candle-open execution and funding settlement ordering is ambiguous.
                     val fundingStart = lowerBound(fundingTimes, entry.openTime)
                     val fundingEnd = upperBound(fundingTimes, exit.closeTime)
-                    val fundingCost = (fundingPrefix[fundingEnd] - fundingPrefix[fundingStart]) * position
+                    val fundingCost = fundingReturnCost(
+                        fundingPrefix[fundingEnd] - fundingPrefix[fundingStart],
+                        entryPrice, position
+                    )
                     val costs = 2.0 * (feeBps + slippageBps) / 10_000.0
                     netReturns.add((marketReturn - costs - fundingCost).coerceAtLeast(-1.0))
                     nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)

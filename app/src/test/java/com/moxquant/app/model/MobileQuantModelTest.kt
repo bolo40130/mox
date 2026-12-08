@@ -45,6 +45,14 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun fundingCostUsesFundingTimeMarkNotionalRelativeToEntryNotional() {
+        assertEquals(0.0012, MobileQuantModel.fundingReturnCost(0.12, 100.0, 1), 1e-12)
+        assertEquals(-0.0012, MobileQuantModel.fundingReturnCost(0.12, 100.0, -1), 1e-12)
+        assertEquals(0.0006, MobileQuantModel.fundingReturnCost(0.12, 200.0, 1), 1e-12)
+        assertTrue(MobileQuantModel.fundingReturnCost(0.12, 0.0, 1).isNaN())
+    }
+
+    @Test
     fun expectedReturnIsRebasedFromSignalCloseToNextBarEntryPrice() {
         assertEquals(110.0 / 105.0 - 1.0,
             MobileQuantModel.rebaseExpectedReturnForEntry(100.0, 0.10, 105.0), 1e-12)
