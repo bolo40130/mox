@@ -570,4 +570,40 @@ class PaperRiskRulesTest {
     }
 
 
+
+
+    @Test fun zeroPersistedIsolatedMarginIsNotReconstructedDuringLiquidationChecks() {
+        assertEquals(true, PaperRiskRules.isLiquidationBreached(
+            quantity = 1.0,
+            entryPrice = 100.0,
+            markPrice = 100.0,
+            leverage = 10.0,
+            maintenanceMarginRate = 0.005,
+            isolatedMargin = 0.0
+        ))
+    }
+
+    @Test fun zeroPersistedIsolatedMarginCanProduceLiquidationPriceEstimate() {
+        val price = PaperRiskRules.estimateLiquidationPrice(
+            quantity = 1.0,
+            entryPrice = 100.0,
+            isolatedMargin = 0.0,
+            accumulatedFunding = 0.0
+        )
+        assertNotNull(price)
+        org.junit.Assert.assertEquals(100.5025, price!!, 0.001)
+    }
+
+    @Test fun liquidationFeeSumOverflowIsRejectedBeforeSettlement() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.settleIsolatedLiquidation(
+                grossRealizedPnl = 0.0,
+                closingFee = Double.MAX_VALUE,
+                liquidationFee = Double.MAX_VALUE,
+                isolatedWalletBalance = 100.0
+            )
+        }
+    }
+
+
 }

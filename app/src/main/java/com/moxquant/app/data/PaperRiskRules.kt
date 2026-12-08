@@ -354,6 +354,7 @@ object PaperRiskRules {
         require(liquidationFee.isFinite() && liquidationFee >= 0.0)
         require(isolatedWalletBalance.isFinite() && isolatedWalletBalance >= 0.0)
         val requestedFees = closingFee + liquidationFee
+        require(requestedFees.isFinite()) { "Liquidation fee total overflowed; settlement was rejected." }
         val netPnl = maxOf(grossRealizedPnl - requestedFees, -isolatedWalletBalance)
         val chargedFees = (grossRealizedPnl - netPnl).coerceAtLeast(0.0)
         return netPnl to chargedFees
@@ -434,7 +435,7 @@ object PaperRiskRules {
         require(markPrice.isFinite() && markPrice > 0.0)
         require(leverage.isFinite() && leverage in 1.0..200.0)
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
-        require(isolatedMargin == null || (isolatedMargin.isFinite() && isolatedMargin > 0.0))
+        require(isolatedMargin == null || (isolatedMargin.isFinite() && isolatedMargin >= 0.0))
         require(accumulatedFunding.isFinite())
         require(maintenanceAmount.isFinite() && maintenanceAmount >= 0.0)
         val marginBalance = isolatedMargin ?: abs(quantity * entryPrice) / leverage
@@ -457,7 +458,7 @@ object PaperRiskRules {
     ): Double? {
         require(quantity.isFinite() && quantity != 0.0)
         require(entryPrice.isFinite() && entryPrice > 0.0)
-        require(isolatedMargin.isFinite() && isolatedMargin > 0.0)
+        require(isolatedMargin.isFinite() && isolatedMargin >= 0.0)
         require(accumulatedFunding.isFinite())
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
         require(maintenanceAmount.isFinite() && maintenanceAmount >= 0.0)

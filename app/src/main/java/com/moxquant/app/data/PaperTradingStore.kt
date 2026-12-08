@@ -1443,8 +1443,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val unrealizedAtFunding = if (snapshot == null) 0.0
                     else quantity * (mark - snapshot.averageEntry)
                 val isolatedWallet = if (snapshot == null) 0.0 else {
-                    val baseMargin = snapshot.isolatedMargin.takeIf { it > 0.0 }
-                        ?: abs(quantity * snapshot.averageEntry) / snapshot.leverage.coerceIn(1.0, 200.0)
+                    val baseMargin = snapshot.isolatedMargin
                     baseMargin + snapshot.accumulatedFunding + unrealizedAtFunding
                 }
                 val payment = PaperRiskRules.settleFundingPayment(
@@ -1741,9 +1740,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 if (!cursor.moveToFirst()) 0.0 to 0.0
                 else cursor.getDouble(0) to cursor.getDouble(1)
             }
-            val existingMargin = existingLedger.first.takeIf { it > 0.0 }
-                ?: if (current == 0.0) 0.0 else abs(current * existing.second) /
-                    existing.third.coerceIn(1.0, 200.0)
+            val existingMargin = existingLedger.first
             val existingFunding = existingLedger.second
             require(
                 current.isFinite() && existing.second.isFinite() &&
@@ -2157,8 +2154,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 ) { "Stored position values are invalid; liquidation stopped." }
                 val quantity = position.quantity
                 val notional = abs(quantity * mark)
-                val isolatedMargin = position.isolatedMargin.takeIf { it > 0.0 }
-                    ?: abs(quantity * position.averageEntry) / position.leverage.coerceIn(1.0, 200.0)
+                val isolatedMargin = position.isolatedMargin
                 val unrealized = quantity * (mark - position.averageEntry)
                 val isolatedEquity = isolatedMargin + position.accumulatedFunding + unrealized
                 require(
