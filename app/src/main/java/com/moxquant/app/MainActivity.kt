@@ -1937,6 +1937,22 @@ private fun HistoryPage(
             (it.probabilityUp >= .5) == (it.actualDirection == 1)
         }.toDouble() / bucket.size)
     }
+    // Reliability bins compare the probability the model actually published with
+    // the observed up-frequency. These are deliberately based on P(up), not max(P, 1-P).
+    val probabilityBands = listOf(0.0 to 0.40, 0.40 to 0.50, 0.50 to 0.60, 0.60 to 0.70, 0.70 to 1.000001).map { (lower, upper) ->
+        val bucket = evaluated.filter { it.probabilityUp >= lower && it.probabilityUp < upper }
+        Triple(lower to upper, bucket.size, if (bucket.isEmpty()) null else bucket.map { it.probabilityUp }.average()) to
+            (if (bucket.isEmpty()) null else bucket.count { it.actualDirection == 1 }.toDouble() / bucket.size)
+    }
+    val probabilityCalibrationError = probabilityBands.sumOf { (band, observedUp) ->
+        if (band.second == 0 || observedUp == null || band.third == null) 0.0
+        else band.second.toDouble() / evaluated.size * kotlin.math.abs(band.third!! - observedUp)
+    }.takeIf { evaluated.isNotEmpty() }
+    val regimeCalibration = listOf("TREND_UP", "TREND_DOWN", "RANGE", "HIGH_VOLATILITY", "UNKNOWN").map { regime ->
+        val bucket = evaluated.filter { it.marketRegime == regime }
+        Triple(regime, bucket.size, if (bucket.isEmpty()) null else bucket.map { it.probabilityUp }.average()) to
+            (if (bucket.isEmpty()) null else bucket.count { it.actualDirection == 1 }.toDouble() / bucket.size)
+    }
     val brier = if (evaluated.isEmpty()) null else evaluated.map {
         val actual = it.actualDirection!!.toDouble()
         (it.probabilityUp - actual) * (it.probabilityUp - actual)
@@ -1977,10 +1993,41 @@ private fun HistoryPage(
             MetricCard(if (isEnglish) "ACTION HIT RATE" else "有效方向信号命中率",
                 actionableAccuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—",
                 Modifier.weight(1f))
-            MetricCard(if (isEnglish) "SIGNALS" else "已评估方向信号", actionable.size.toString(), Modifier.weight(1f))
-            MetricCard(if (isEnglish) "RETURN MAE" else "收益率平均绝对误差",
-                returnMae?.let { String.format(Locale.US, "%.3f%%", it * 100) } ?: "—",
+            MetricCard(if (isEnglish) "BRIER SCORE" else "Brier 概率误差",
+                brier?.let { String.format(Locale.US, "%.4f", it) } ?: "—",
                 Modifier.weight(1f))
+            MetricCard(if (isEnglish) "CALIBRATION GAP" else "概率校准偏差",
+                probabilityCalibrationError?.let { String.format(Locale.US, "%.1f pp", it * 100) } ?: "—",
+                Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(if (isEnglish) "Probability reliability · predicted P(up) vs observed up-rate" else "概率可靠性 · 预测上涨概率 vs 实际上涨比例",
+            color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        probabilityBands.forEach { (band, observedUp) ->
+            val (range, count, meanProbability) = band
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(String.format(Locale.US, "%.0f–%s", range.first * 100,
+                    if (range.second > 1.0) "100%" else String.format(Locale.US, "%.0f%%", range.second * 100)),
+                    color = TextMuted, fontSize = 10.sp)
+                Text(if (count == 0 || meanProbability == null || observedUp == null) "—  ·  0" else
+                    String.format(Locale.US, "P %.1f%% / 实际 %.1f%%  ·  %d", meanProbability * 100,
+                        observedUp * 100, count),
+                    color = TextMain, fontSize = 10.sp)
+            }
+        }
+        Text(if (isEnglish) "Calibration by market regime (mean P(up) / observed up-rate)" else "不同市场状态的概率校准（平均预测上涨概率 / 实际上涨比例）",
+            color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 6.dp))
+        regimeCalibration.filter { it.first.second > 0 }.forEach { (group, observedUp) ->
+            val (regime, count, meanProbability) = group
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(regimeLabel(regime, isEnglish), color = TextMuted, fontSize = 10.sp)
+                Text(if (meanProbability == null || observedUp == null) "—" else
+                    String.format(Locale.US, "%.1f%% / %.1f%%  ·  %d", meanProbability * 100, observedUp * 100, count),
+                    color = TextMain, fontSize = 10.sp)
+            }
         }
         Spacer(Modifier.height(8.dp))
         Text(if (isEnglish) "Accuracy by market regime at forecast time" else "按预测发出时的市场状态统计",
@@ -2024,7 +2071,7 @@ private fun HistoryPage(
                     color = TextMain, fontSize = 10.sp)
             }
         }
-        Text(if (isEnglish) "Live accuracy uses only fully closed target candles and non-overlapping forecast windows (one sample per horizon span). Action hit rate counts only BULLISH/BEARISH signals; confidence buckets use max(P(up), P(down)). Small samples are not statistically reliable." else "实际准确率只统计目标K线已收盘的预测，并按预测跨度剔除相互重叠的结果窗口（每个跨度只计一个样本）。方向信号命中率只统计看多/看空信号；置信度按 max(P上涨, P下跌) 分组。样本量较少时，统计结果不具备可靠的统计意义.",
+        Text(if (isEnglish) "All live metrics use fully closed target candles and non-overlapping outcome windows. Reliability compares mean predicted P(up) with the observed up frequency; calibration gap is a sample-weighted absolute gap across probability bins. Confidence accuracy uses max(P(up), P(down)). Small samples are not statistically reliable." else "所有实时指标只统计目标K线已收盘且结果窗口互不重叠的样本。概率可靠性比较区间平均预测上涨概率与实际上涨比例；校准偏差为各概率区间绝对偏差的样本加权平均。置信度准确率按 max(P上涨, P下跌) 分组。样本量较少时，统计结果不具备可靠的统计意义.",
             color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
