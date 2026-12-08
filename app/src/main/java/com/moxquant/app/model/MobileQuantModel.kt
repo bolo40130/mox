@@ -34,6 +34,8 @@ data class MobileTrainingResult(
     val holdoutIndependentSamples: Int,
     val validationAccuracyLower95: Double,
     val validationAccuracyUpper95: Double,
+    val validationCalibrationError: Double,
+    val holdoutCalibrationError: Double,
     val holdoutAccuracyLower95: Double,
     val holdoutAccuracyUpper95: Double
 )
@@ -62,6 +64,8 @@ data class MobileForecast(
     val validationAccuracy: Double,
     val validationBaseline: Double,
     val validationBrier: Double,
+    val validationCalibrationError: Double,
+    val holdoutCalibrationError: Double,
     val validationIndependentSamples: Int,
     val holdoutIndependentSamples: Int,
     val atrPercent: Double,
@@ -113,6 +117,8 @@ private data class ModelData(
     val validationAccuracy: Double,
     val validationBaseline: Double,
     val validationBrier: Double,
+    val validationCalibrationError: Double,
+    val holdoutCalibrationError: Double,
     val returnMae: Double,
     val validationIndependentSamples: Int,
     val holdoutIndependentSamples: Int,
@@ -310,6 +316,7 @@ object MobileQuantModel {
         var validationTruePositive = 0
         var validationTrueNegative = 0
         var validationBrierSum = 0.0
+        val validationCalibrationPoints = ArrayList<Pair<Double, Double>>(validationRows.size)
         validationRows.forEach { row ->
             val x = normalize(row.x, means, scales)
             val rawLogit = dot(directionWeights, x) + directionBias
@@ -320,7 +327,9 @@ object MobileQuantModel {
             if (predictedUp && actualUp) validationTruePositive++
             if (!predictedUp && !actualUp) validationTrueNegative++
             validationBrierSum += (probability - row.direction) * (probability - row.direction)
+            validationCalibrationPoints.add(probability to row.direction)
         }
+        val validationCalibrationError = expectedCalibrationError(validationCalibrationPoints)
         val validationAccuracy = validationCorrect.toDouble() / validationRows.size
         val validationAccuracyInterval = wilsonInterval(validationCorrect, validationRows.size)
         val validationBrier = validationBrierSum / validationRows.size
@@ -342,6 +351,7 @@ object MobileQuantModel {
         var brier = 0.0
         var absoluteError = 0.0
         val residuals = ArrayList<Double>(holdoutRows.size)
+        val holdoutCalibrationPoints = ArrayList<Pair<Double, Double>>(holdoutRows.size)
         holdoutRows.forEach { row ->
             val x = normalize(row.x, means, scales)
             val rawLogit = dot(directionWeights, x) + directionBias
@@ -353,12 +363,14 @@ object MobileQuantModel {
             if (predictedUp && actualUp) truePositive++
             if (!predictedUp && !actualUp) trueNegative++
             brier += (probability - row.direction) * (probability - row.direction)
+            holdoutCalibrationPoints.add(probability to row.direction)
             absoluteError += abs(predictedReturn - row.futureReturn)
             residuals.add(row.futureReturn - predictedReturn)
         }
         val accuracy = correct.toDouble() / holdoutRows.size
         val holdoutAccuracyInterval = wilsonInterval(correct, holdoutRows.size)
         val brierScore = brier / holdoutRows.size
+        val holdoutCalibrationError = expectedCalibrationError(holdoutCalibrationPoints)
         val returnMae = absoluteError / holdoutRows.size
         val holdoutPositive = holdoutRows.count { it.direction > .5 }.toDouble() / holdoutRows.size
         val holdoutNegative = 1.0 - holdoutPositive
@@ -380,6 +392,7 @@ object MobileQuantModel {
             returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
             accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier,
             returnMae, validationRows.size, holdoutRows.size,
+            validationCalibrationError, holdoutCalibrationError,
             validationEdgeApproved, edgeApproved
         )
         modelFile.parentFile?.mkdirs()
@@ -398,7 +411,8 @@ object MobileQuantModel {
             validationAccuracy, validationBaseline, validationBrier, edgeApproved,
             validationRows.size, holdoutRows.size,
             validationAccuracyInterval.first, validationAccuracyInterval.second,
-            holdoutAccuracyInterval.first, holdoutAccuracyInterval.second)
+            holdoutAccuracyInterval.first, holdoutAccuracyInterval.second,
+            validationCalibrationError, holdoutCalibrationError)
     }
 
     fun backtest(
@@ -605,6 +619,7 @@ object MobileQuantModel {
                 max(lastPrice * (1.0 + expectedReturn + model.residualLow), 0.01)),
             signal, model.accuracy, model.baseline, model.brier, model.returnMae,
             model.validationAccuracy, model.validationBaseline, model.validationBrier,
+            model.validationCalibrationError, model.holdoutCalibrationError,
             model.validationIndependentSamples, model.holdoutIndependentSamples,
             xRaw[11] * 100.0, xRaw[13] * 100.0,
             marketContext.regime, marketContext.riskLevel, marketContext.atrPercentile,
@@ -670,6 +685,29 @@ object MobileQuantModel {
             regime, if (highVolatility) "HIGH" else "NORMAL", percentile * 100.0,
             support, resistance, nearSupport, nearResistance
         )
+    }
+
+    /**
+     * Ten equal-width probability bins. ECE is the sample-weighted absolute gap
+     * between mean predicted probability and observed frequency; it is descriptive,
+     * not a guarantee and not used as a standalone approval threshold.
+     */
+    private fun expectedCalibrationError(points: List<Pair<Double, Double>>): Double {
+        if (points.isEmpty()) return 1.0
+        var weightedGap = 0.0
+        for (bin in 0 until 10) {
+            val lower = bin / 10.0
+            val upper = (bin + 1) / 10.0
+            val bucket = points.filter { (probability, _) ->
+                probability >= lower && (probability < upper || (bin == 9 && probability <= 1.0))
+            }
+            if (bucket.isNotEmpty()) {
+                val meanProbability = bucket.sumOf { it.first } / bucket.size
+                val observedRate = bucket.sumOf { it.second } / bucket.size
+                weightedGap += bucket.size.toDouble() / points.size * abs(meanProbability - observedRate)
+            }
+        }
+        return weightedGap.coerceIn(0.0, 1.0)
     }
 
     /** Wilson 95% interval: uncertainty diagnostic, never a promise of future accuracy. */
@@ -956,7 +994,7 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 8)
+        .put("version", 9)
         .put("asset", model.asset)
         .put("horizon", model.horizon)
         .put("intervalMillis", model.intervalMillis)
@@ -980,6 +1018,8 @@ object MobileQuantModel {
         .put("validationAccuracy", model.validationAccuracy)
         .put("validationBaseline", model.validationBaseline)
         .put("validationBrier", model.validationBrier)
+        .put("validationCalibrationError", model.validationCalibrationError)
+        .put("holdoutCalibrationError", model.holdoutCalibrationError)
         .put("returnMae", model.returnMae)
         .put("validationIndependentSamples", model.validationIndependentSamples)
         .put("holdoutIndependentSamples", model.holdoutIndependentSamples)
@@ -990,7 +1030,7 @@ object MobileQuantModel {
         fun array(name: String) = json.getJSONArray(name).let { values ->
             DoubleArray(values.length()) { values.getDouble(it) }
         }
-        require(json.optInt("version") == 8) { "Unsupported local model version" }
+        require(json.optInt("version") == 9) { "Unsupported local model version" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"
@@ -1004,6 +1044,7 @@ object MobileQuantModel {
             json.getDouble("accuracy"), json.getDouble("baseline"), json.getDouble("brier"),
             json.getDouble("validationAccuracy"), json.getDouble("validationBaseline"),
             json.getDouble("validationBrier"), json.getDouble("returnMae"),
+            json.getDouble("validationCalibrationError"), json.getDouble("holdoutCalibrationError"),
             json.getInt("validationIndependentSamples"), json.getInt("holdoutIndependentSamples"),
             json.getBoolean("validationEdgeApproved"), json.getBoolean("edgeApproved")
         ).also { model ->
@@ -1025,12 +1066,13 @@ object MobileQuantModel {
             require(scalars.all { value -> value.isFinite() }) { "Local model contains non-finite values" }
             require(
                 model.returnScale > 0.0 && model.returnMae >= 0.0 &&
-                    model.validationIndependentSamples >= 50 && model.holdoutIndependentSamples >= 50 &&
+                    model.validationIndependentSamples >= 100 && model.holdoutIndependentSamples >= 100 &&
                     model.calibrationA > 0.0 && model.residualLow <= model.residualHigh &&
                     (!model.edgeApproved || (model.validationEdgeApproved && model.calibrationFitSucceeded))
             ) { "Local model calibration or approval state is invalid" }
             require(listOf(model.accuracy, model.baseline, model.brier, model.validationAccuracy,
-                model.validationBaseline, model.validationBrier).all { it in 0.0..1.0 }) {
+                model.validationBaseline, model.validationBrier,
+                model.validationCalibrationError, model.holdoutCalibrationError).all { it in 0.0..1.0 }) {
                 "Local model evaluation metrics are outside valid ranges"
             }
         }

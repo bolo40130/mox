@@ -66,6 +66,8 @@ class MobileQuantModelTest {
         assertTrue(result.holdoutAccuracyLower95 in 0.0..1.0)
         assertTrue(result.holdoutAccuracyUpper95 in 0.0..1.0)
         assertTrue(result.holdoutAccuracyLower95 <= result.holdoutAccuracyUpper95)
+        assertTrue(result.validationCalibrationError in 0.0..1.0)
+        assertTrue(result.holdoutCalibrationError in 0.0..1.0)
         val prediction = requireNotNull(forecast)
         assertEquals(result.validationIndependentSamples, prediction.validationIndependentSamples)
         assertEquals(result.holdoutIndependentSamples, prediction.holdoutIndependentSamples)
