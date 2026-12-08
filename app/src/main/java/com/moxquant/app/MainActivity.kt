@@ -634,7 +634,7 @@ private fun MoxApp() {
                                             " · validation " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
                                             " vs baseline " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
                                             " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
-                                            " · 95% CI validation " +
+                                            " · 95% Wilson CI validation " +
                                             String.format(Locale.US, "%.1f–%.1f%%", result.validationAccuracyLower95 * 100, result.validationAccuracyUpper95 * 100) +
                                             " · holdout " +
                                             String.format(Locale.US, "%.1f–%.1f%%", result.holdoutAccuracyLower95 * 100, result.holdoutAccuracyUpper95 * 100) +
@@ -644,7 +644,7 @@ private fun MoxApp() {
                                             " · 验证集 " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
                                             "（基线 " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
                                             "）· 样本外 " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
-                                            " · 95%区间 验证 " +
+                                            " · 95% Wilson区间 验证 " +
                                             String.format(Locale.US, "%.1f–%.1f%%", result.validationAccuracyLower95 * 100, result.validationAccuracyUpper95 * 100) +
                                             " · 样本外 " +
                                             String.format(Locale.US, "%.1f–%.1f%%", result.holdoutAccuracyLower95 * 100, result.holdoutAccuracyUpper95 * 100) +

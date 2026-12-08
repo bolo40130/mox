@@ -216,7 +216,7 @@ object MobileQuantModel {
         val holdoutStart = (samples.size * 0.85).toInt()
             .coerceAtLeast(calibrationEnd + minimumSliceSpan)
         require(holdoutStart < samples.size) {
-            "Not enough history for 50 non-overlapping calibration and validation windows plus a final holdout"
+            "Not enough history for 100 non-overlapping calibration and validation windows plus a final holdout"
         }
         // Purge by actual source-candle indices, not sampled-row counts. This remains
         // correct when buildSamples() thins long histories to bound on-device memory.
@@ -672,10 +672,6 @@ object MobileQuantModel {
         )
     }
 
-    /**
-     * Keep at most one scored example per forecast horizon. Consecutive labels otherwise
-     * share most of their future candles and overstate the amount of independent evidence.
-     */
     /** Wilson 95% interval: uncertainty diagnostic, never a promise of future accuracy. */
     private fun wilsonInterval(successes: Int, total: Int): Pair<Double, Double> {
         if (total <= 0) return 0.0 to 1.0
@@ -688,6 +684,10 @@ object MobileQuantModel {
         return (center - margin).coerceIn(0.0, 1.0) to (center + margin).coerceIn(0.0, 1.0)
     }
 
+    /**
+     * Keep at most one scored example per forecast horizon. Consecutive labels otherwise
+     * share most of their future candles and overstate the amount of independent evidence.
+     */
     private fun nonOverlappingRows(rows: List<Sample>, horizon: Int): List<Sample> {
         val spacing = horizon.coerceAtLeast(1)
         var nextAllowedCandle = Int.MIN_VALUE
