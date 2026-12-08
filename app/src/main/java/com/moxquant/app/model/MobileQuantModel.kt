@@ -391,8 +391,8 @@ object MobileQuantModel {
             returnWeights, returnBias,
             returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
             accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier,
-            returnMae, validationRows.size, holdoutRows.size,
-            validationCalibrationError, holdoutCalibrationError,
+            validationCalibrationError, holdoutCalibrationError, returnMae,
+            validationRows.size, holdoutRows.size,
             validationEdgeApproved, edgeApproved
         )
         modelFile.parentFile?.mkdirs()
@@ -411,8 +411,8 @@ object MobileQuantModel {
             validationAccuracy, validationBaseline, validationBrier, edgeApproved,
             validationRows.size, holdoutRows.size,
             validationAccuracyInterval.first, validationAccuracyInterval.second,
-            holdoutAccuracyInterval.first, holdoutAccuracyInterval.second,
-            validationCalibrationError, holdoutCalibrationError)
+            validationCalibrationError, holdoutCalibrationError,
+            holdoutAccuracyInterval.first, holdoutAccuracyInterval.second)
     }
 
     fun backtest(
@@ -1043,8 +1043,9 @@ object MobileQuantModel {
             json.getDouble("returnScale"), json.getDouble("residualLow"), json.getDouble("residualHigh"),
             json.getDouble("accuracy"), json.getDouble("baseline"), json.getDouble("brier"),
             json.getDouble("validationAccuracy"), json.getDouble("validationBaseline"),
-            json.getDouble("validationBrier"), json.getDouble("returnMae"),
+            json.getDouble("validationBrier"),
             json.getDouble("validationCalibrationError"), json.getDouble("holdoutCalibrationError"),
+            json.getDouble("returnMae"),
             json.getInt("validationIndependentSamples"), json.getInt("holdoutIndependentSamples"),
             json.getBoolean("validationEdgeApproved"), json.getBoolean("edgeApproved")
         ).also { model ->
