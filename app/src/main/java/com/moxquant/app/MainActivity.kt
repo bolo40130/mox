@@ -2380,7 +2380,7 @@ private fun HistoryPage(
                 MetricCard(if (isEnglish) "PROFIT FACTOR" else "盈亏比", String.format(Locale.US, "%.2f", backtest.profitFactor), Modifier.weight(1f))
                 MetricCard(if (isEnglish) "TRADE SHARPE" else "交易夏普比率", String.format(Locale.US, "%.2f", backtest.sharpe), Modifier.weight(1f))
             }
-            Text(if (isEnglish) { if (backtest.edgeApproved) "Model passed its majority-baseline gate." else "Model did not pass the independent validation gate; no directional positions were simulated." } else { if (backtest.edgeApproved) "模型通过多数方向基线门槛。" else "模型未通过独立验证门槛，因此没有模拟方向性仓位。" },
+            Text(if (isEnglish) { if (backtest.edgeApproved) "Model passed independent direction and return-forecast approval gates." else "Model did not pass both independent approval gates; no directional positions were simulated." } else { if (backtest.edgeApproved) "模型通过方向预测与收益预测的独立审批门槛。" else "模型未同时通过方向与收益预测审批，因此没有模拟方向性仓位。" },
                 color = if (backtest.edgeApproved) Up else Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
         }
         Spacer(Modifier.height(14.dp))
