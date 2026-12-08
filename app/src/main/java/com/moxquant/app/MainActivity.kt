@@ -1742,7 +1742,7 @@ private fun ForecastPage(
     val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
     // Keep enough contiguous history for at least 100 non-overlapping outcome windows
     // in each calibration, validation and holdout slice.
-    val minimumTrainingCandles = maxOf(1_250 + horizon, 1_100 * horizon + 150)
+    val minimumTrainingCandles = maxOf(1_300 + horizon, 1_101 * horizon + 150)
     LaunchedEffect(symbol, interval) {
         candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0)
         pairedCandleCount = runCatching { store.loadAllCandles(otherSymbol, interval).size }.getOrDefault(0)

@@ -183,7 +183,7 @@ object MobileQuantModel {
         otherAssetCandles: List<Candle> = emptyList()
     ): MobileTrainingResult {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
-        val minimumCandles = max(1_250 + horizon, 1_100 * horizon + 150)
+        val minimumCandles = max(1_300 + horizon, 1_101 * horizon + 150)
         require(candles.size >= minimumCandles) { "At least $minimumCandles candles are required for this horizon and separate validation slices" }
         require(otherAssetCandles.size >= minimumCandles) { "Sync at least $minimumCandles paired BTC/ETH candles for cross-asset context" }
         require(asset in setOf("BTC", "ETH")) { "Asset must be BTC or ETH" }
