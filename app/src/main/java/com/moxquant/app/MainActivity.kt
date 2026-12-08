@@ -2107,7 +2107,7 @@ private fun HistoryPage(
                     color = TextMain, fontSize = 10.sp)
             }
         }
-        Text(if (isEnglish) "All live metrics use fully closed target candles and non-overlapping outcome windows. Reliability compares mean predicted P(up) with observed up frequency. The 95% Wilson interval shows uncertainty in the observed rate; it is not a guarantee of future performance. Calibration gap is the sample-weighted absolute gap across probability bins. Small samples remain uncertain." else "所有实时指标只统计目标K线已收盘且结果窗口互不重叠的样本。概率可靠性比较区间平均预测上涨概率与实际上涨比例。95% Wilson 区间表示实际上涨比例的统计不确定性，并不保证未来表现。校准偏差为各概率区间绝对偏差的样本加权平均；小样本仍有较大不确定性.",
+        Text(if (isEnglish) "All live metrics use fully closed target candles and non-overlapping outcome windows. Reliability compares mean predicted P(up) with observed up frequency. The 95% Wilson interval describes uncertainty in the observed rate, not future performance. It assumes approximately independent outcomes; non-overlapping windows reduce overlap but cannot remove market serial dependence. Calibration gap is the sample-weighted absolute gap across probability bins." else "所有实时指标只统计目标K线已收盘且结果窗口互不重叠的样本。概率可靠性比较区间平均预测上涨概率与实际上涨比例。95% Wilson 区间描述实际比例的不确定性，不代表未来表现保证。该区间假设结果近似独立；剔除重叠窗口能减少重复，但无法消除市场序列相关性。校准偏差为各概率区间绝对偏差的样本加权平均.",
             color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
