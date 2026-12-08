@@ -1289,8 +1289,6 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
 
                 data class PositionSnapshot(
-                    val id: Long,
-                    val eventTime: Long,
                     val quantity: Double,
                     val averageEntry: Double,
                     val leverage: Double,
@@ -1298,17 +1296,15 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     val accumulatedFunding: Double
                 )
                 val previous = db.rawQuery(
-                    """SELECT id,event_time,quantity,average_entry,leverage,
-                        isolated_margin,accumulated_funding
+                    """SELECT quantity,average_entry,leverage,isolated_margin,accumulated_funding
                     FROM paper_position_events
                     WHERE symbol=? AND event_time<?
                     ORDER BY event_time DESC,id DESC LIMIT 1""".trimIndent(),
                     arrayOf(symbol, event.fundingTime.toString())
                 ).use { cursor ->
                     if (!cursor.moveToFirst()) null else PositionSnapshot(
-                        cursor.getLong(0), cursor.getLong(1), cursor.getDouble(2),
-                        cursor.getDouble(3), cursor.getDouble(4), cursor.getDouble(5),
-                        cursor.getDouble(6)
+                        cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2),
+                        cursor.getDouble(3), cursor.getDouble(4)
                     )
                 }
                 val sameTimeMutation = db.rawQuery(
