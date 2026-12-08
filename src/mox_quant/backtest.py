@@ -79,7 +79,14 @@ def simulate_directional_strategy(
     volatility_lookback: int = 48,
     max_exposure: float = 1.0,
 ) -> dict:
-    """Next-bar execution with costs and forced liquidation of the terminal position."""
+    """Simulate close-derived signals filled at the next bar open.
+
+    Existing exposure earns the prior-close-to-current-open gap. The position
+    selected from the previous close earns only current-open-to-current-close.
+    This prevents a newly opened position from receiving a gap move that
+    occurred before its entry. Funding is assigned to the candle in which its
+    settlement timestamp occurs and charged to the position held in that bar.
+    """
     if interval not in INTERVAL_MS:
         raise ValueError(f"Unsupported interval: {interval}")
     if not 0.5 < entry_threshold < 1:
@@ -90,6 +97,8 @@ def simulate_directional_strategy(
         raise ValueError("frame and probability_up must have equal length")
     if frame.empty:
         raise ValueError("Cannot backtest an empty frame.")
+    if not {"open", "close"}.issubset(frame.columns):
+        raise ValueError("Backtest requires both open and close prices for next-bar-open execution.")
     if not np.isfinite([fee_bps, slippage_bps]).all() or fee_bps < 0 or slippage_bps < 0:
         raise ValueError("Fees and slippage must be finite, non-negative basis points.")
     if not np.isfinite(max_exposure) or not 0 < max_exposure <= 1:
@@ -101,14 +110,15 @@ def simulate_directional_strategy(
     if volatility_lookback < 2:
         raise ValueError("volatility_lookback must be >= 2.")
 
+    opens = pd.to_numeric(frame["open"], errors="coerce").to_numpy(dtype=float)
     close = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=float)
-    if not np.isfinite(close).all() or (close <= 0).any():
-        raise ValueError("Close prices must be finite and positive.")
+    if not np.isfinite(opens).all() or not np.isfinite(close).all() or (opens <= 0).any() or (close <= 0).any():
+        raise ValueError("Open and close prices must be finite and positive.")
     probabilities = probability_up.to_numpy(dtype=float)
     if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
         raise ValueError("Probabilities must be finite values between 0 and 1.")
 
-    data = pd.DataFrame({"close": close}, index=frame.index)
+    data = pd.DataFrame({"open": opens, "close": close}, index=frame.index)
     desired = np.zeros(len(data), dtype=float)
     state = 0.0
     for i, p_up in enumerate(probabilities):
@@ -129,38 +139,54 @@ def simulate_directional_strategy(
                 state = 0.0
         desired[i] = state
 
-    # Decisions from candle t are executed from candle t+1 onward.
-    base_position = pd.Series(desired, index=data.index).shift(1).fillna(0)
-    market_return = data.close.pct_change().fillna(0)
+    # A decision made with candle t's completed close is first executable at
+    # candle t+1's open. No position is assumed before the first supplied bar.
+    position = pd.Series(desired, index=data.index).shift(1).fillna(0.0)
+    previous_position = position.shift(1).fillna(0.0)
+    previous_close = data.close.shift(1)
+    gap_return = (data.open / previous_close - 1.0).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    intrabar_return = data.close / data.open - 1.0
+    # Sequentially compound the gap earned by the carried position and the
+    # intrabar move earned by the position after the next-open rebalance.
+    strategy_gross = (
+        (1.0 + previous_position * gap_return) *
+        (1.0 + position * intrabar_return) - 1.0
+    )
+
     bars_per_year = 365.25 * 24 * 60 * 60 * 1000 / INTERVAL_MS[interval]
     if target_annual_volatility is None:
         risk_scale = pd.Series(1.0, index=data.index)
     else:
-        # Volatility available at bar t uses returns only through bar t-1.
-        realized_volatility = market_return.rolling(
+        close_return = data.close.pct_change().fillna(0)
+        realized_volatility = close_return.rolling(
             volatility_lookback, min_periods=volatility_lookback
         ).std(ddof=1).shift(1)
         annualized_volatility = realized_volatility * np.sqrt(bars_per_year)
         risk_scale = (target_annual_volatility / annualized_volatility.replace(0, np.nan))
         risk_scale = risk_scale.replace([np.inf, -np.inf], np.nan).fillna(0.0)
         risk_scale = risk_scale.clip(lower=0.0, upper=max_exposure)
-    position = base_position * risk_scale
+        # Reapply sizing to both legs consistently; the scale is known before
+        # the current bar opens because it is lagged by one completed candle.
+        position = position * risk_scale
+        previous_position = previous_position * risk_scale.shift(1).fillna(0.0)
+        strategy_gross = (
+            (1.0 + previous_position * gap_return) *
+            (1.0 + position * intrabar_return) - 1.0
+        )
+
     turnover = position.diff().abs().fillna(position.abs())
-    # The reported equity curve is a closed-trade result, not an open mark-to-market
-    # snapshot. Charge the final exit at the last available close so terminal exposure
-    # cannot avoid its closing fee and slippage.
+    # The terminal position is liquidated at the final close; include its
+    # closing cost even though no subsequent bar exists.
     turnover.iloc[-1] += abs(float(position.iloc[-1]))
     costs = turnover * ((fee_bps + slippage_bps) / 10_000)
-    funding = pd.Series(0.0, index=data.index)
-    if funding_rate is not None:
-        funding_values = pd.to_numeric(funding_rate, errors="coerce")
+    if funding_rate is None:
+        funding = pd.Series(0.0, index=data.index)
+    else:
+        funding_values = pd.to_numeric(funding_rate, errors="coerce").reindex(data.index)
         if not np.isfinite(funding_values.to_numpy(dtype=float)).all():
-            raise ValueError("Funding rates must be finite; clean missing or invalid observations first.")
-        funding = funding_values.reindex(data.index)
-        if funding.isna().any():
-            raise ValueError("Funding rates must align with the backtest index; missing rows are not assumed to be zero.")
-        funding = funding * position
-    strategy_return = position * market_return - costs - funding
+            raise ValueError("Funding rates must align with the backtest index and be finite; missing rows are not assumed to be zero.")
+        funding = funding_values * position
+    strategy_return = strategy_gross - costs - funding
     equity = (1 + strategy_return).cumprod()
     drawdown = equity / equity.cummax() - 1
     std = strategy_return.std(ddof=1)
@@ -179,5 +205,6 @@ def simulate_directional_strategy(
         "average_abs_position": float(position.abs().mean()),
         "max_abs_position": float(position.abs().max()),
         "risk_sizing_enabled": target_annual_volatility is not None,
+        "execution_model": "signal_at_close_next_bar_open",
         "equity_curve": equity,
     }
