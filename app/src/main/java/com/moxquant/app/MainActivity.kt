@@ -1865,6 +1865,18 @@ private fun regimeLabel(regime: String, isEnglish: Boolean): String = when (regi
     else -> if (isEnglish) "Legacy / unknown" else "旧记录/未知"
 }
 
+private fun wilsonInterval(successes: Int, total: Int): Pair<Double, Double>? {
+    if (total <= 0 || successes !in 0..total) return null
+    val z = 1.959963984540054
+    val n = total.toDouble()
+    val p = successes.toDouble() / n
+    val z2 = z * z
+    val denominator = 1.0 + z2 / n
+    val center = (p + z2 / (2.0 * n)) / denominator
+    val margin = z * kotlin.math.sqrt((p * (1.0 - p) / n) + z2 / (4.0 * n * n)) / denominator
+    return (center - margin).coerceIn(0.0, 1.0) to (center + margin).coerceIn(0.0, 1.0)
+}
+
 @Composable
 private fun HistoryPage(
     records: List<ForecastRecord>,
@@ -1941,17 +1953,21 @@ private fun HistoryPage(
     // the observed up-frequency. These are deliberately based on P(up), not max(P, 1-P).
     val probabilityBands = listOf(0.0 to 0.40, 0.40 to 0.50, 0.50 to 0.60, 0.60 to 0.70, 0.70 to 1.000001).map { (lower, upper) ->
         val bucket = evaluated.filter { it.probabilityUp >= lower && it.probabilityUp < upper }
-        Triple(lower to upper, bucket.size, if (bucket.isEmpty()) null else bucket.map { it.probabilityUp }.average()) to
-            (if (bucket.isEmpty()) null else bucket.count { it.actualDirection == 1 }.toDouble() / bucket.size)
+        val successes = bucket.count { it.actualDirection == 1 }
+        Triple(Triple(lower to upper, bucket.size, if (bucket.isEmpty()) null else bucket.map { it.probabilityUp }.average()),
+            if (bucket.isEmpty()) null else successes.toDouble() / bucket.size,
+            wilsonInterval(successes, bucket.size))
     }
-    val probabilityCalibrationError = probabilityBands.sumOf { (band, observedUp) ->
+    val probabilityCalibrationError = probabilityBands.sumOf { (band, observedUp, _) ->
         if (band.second == 0 || observedUp == null || band.third == null) 0.0
         else band.second.toDouble() / evaluated.size * kotlin.math.abs(band.third!! - observedUp)
     }.takeIf { evaluated.isNotEmpty() }
     val regimeCalibration = listOf("TREND_UP", "TREND_DOWN", "RANGE", "HIGH_VOLATILITY", "UNKNOWN").map { regime ->
         val bucket = evaluated.filter { it.marketRegime == regime }
+        val successes = bucket.count { it.actualDirection == 1 }
         Triple(regime, bucket.size, if (bucket.isEmpty()) null else bucket.map { it.probabilityUp }.average()) to
-            (if (bucket.isEmpty()) null else bucket.count { it.actualDirection == 1 }.toDouble() / bucket.size)
+            (if (bucket.isEmpty()) null else successes.toDouble() / bucket.size) to
+            wilsonInterval(successes, bucket.size)
     }
     val brier = if (evaluated.isEmpty()) null else evaluated.map {
         val actual = it.actualDirection!!.toDouble()
@@ -2003,32 +2019,50 @@ private fun HistoryPage(
         Spacer(Modifier.height(8.dp))
         Text(if (isEnglish) "Probability reliability · predicted P(up) vs observed up-rate" else "概率可靠性 · 预测上涨概率 vs 实际上涨比例",
             color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-        probabilityBands.forEach { (band, observedUp) ->
+        probabilityBands.forEach { (band, observedUp, confidenceInterval) ->
             val (range, count, meanProbability) = band
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(String.format(Locale.US, "%.0f–%s", range.first * 100,
-                    if (range.second > 1.0) "100%" else String.format(Locale.US, "%.0f%%", range.second * 100)),
-                    color = TextMuted, fontSize = 10.sp)
-                Text(if (count == 0 || meanProbability == null || observedUp == null) "—  ·  0" else
-                    if (isEnglish) String.format(Locale.US, "P %.1f%% / actual %.1f%%  ·  %d",
-                        meanProbability * 100, observedUp * 100, count)
-                    else String.format(Locale.US, "P %.1f%% / 实际 %.1f%%  ·  %d",
-                        meanProbability * 100, observedUp * 100, count),
-                    color = TextMain, fontSize = 10.sp)
+            Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(String.format(Locale.US, "%.0f–%s", range.first * 100,
+                        if (range.second > 1.0) "100%" else String.format(Locale.US, "%.0f%%", range.second * 100)),
+                        color = TextMuted, fontSize = 10.sp)
+                    Text(if (count == 0 || meanProbability == null || observedUp == null) "—  ·  0" else
+                        if (isEnglish) String.format(Locale.US, "P %.1f%% / actual %.1f%%  ·  %d",
+                            meanProbability * 100, observedUp * 100, count)
+                        else String.format(Locale.US, "P %.1f%% / 实际 %.1f%%  ·  %d",
+                            meanProbability * 100, observedUp * 100, count),
+                        color = TextMain, fontSize = 10.sp)
+                }
+                if (confidenceInterval != null) {
+                    Text((if (isEnglish) "95% Wilson CI: " else "95% Wilson 置信区间：") +
+                        String.format(Locale.US, "%.1f–%.1f%%", confidenceInterval.first * 100, confidenceInterval.second * 100),
+                        color = TextMuted, fontSize = 8.sp)
+                }
             }
         }
         Text(if (isEnglish) "Calibration by market regime (mean P(up) / observed up-rate)" else "不同市场状态的概率校准（平均预测上涨概率 / 实际上涨比例）",
             color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 6.dp))
-        regimeCalibration.filter { it.first.second > 0 }.forEach { (group, observedUp) ->
+        regimeCalibration.filter { it.first.first.second > 0 }.forEach { (calibration, confidenceInterval) ->
+            val (group, observedUp) = calibration
             val (regime, count, meanProbability) = group
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(regimeLabel(regime, isEnglish), color = TextMuted, fontSize = 10.sp)
-                Text(if (meanProbability == null || observedUp == null) "—" else
-                    String.format(Locale.US, "%.1f%% / %.1f%%  ·  %d", meanProbability * 100, observedUp * 100, count),
-                    color = TextMain, fontSize = 10.sp)
+            Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(regimeLabel(regime, isEnglish), color = TextMuted, fontSize = 10.sp)
+                    Text(if (meanProbability == null || observedUp == null) "—" else
+                        if (isEnglish) String.format(Locale.US, "%.1f%% / %.1f%%  ·  %d",
+                            meanProbability * 100, observedUp * 100, count)
+                        else String.format(Locale.US, "%.1f%% / %.1f%%  ·  %d",
+                            meanProbability * 100, observedUp * 100, count),
+                        color = TextMain, fontSize = 10.sp)
+                }
+                if (confidenceInterval != null) {
+                    Text((if (isEnglish) "95% Wilson CI: " else "95% Wilson 置信区间：") +
+                        String.format(Locale.US, "%.1f–%.1f%%", confidenceInterval.first * 100, confidenceInterval.second * 100),
+                        color = TextMuted, fontSize = 8.sp)
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -2073,7 +2107,7 @@ private fun HistoryPage(
                     color = TextMain, fontSize = 10.sp)
             }
         }
-        Text(if (isEnglish) "All live metrics use fully closed target candles and non-overlapping outcome windows. Reliability compares mean predicted P(up) with the observed up frequency; calibration gap is a sample-weighted absolute gap across probability bins. Confidence accuracy uses max(P(up), P(down)). Small samples are not statistically reliable." else "所有实时指标只统计目标K线已收盘且结果窗口互不重叠的样本。概率可靠性比较区间平均预测上涨概率与实际上涨比例；校准偏差为各概率区间绝对偏差的样本加权平均。置信度准确率按 max(P上涨, P下跌) 分组。样本量较少时，统计结果不具备可靠的统计意义.",
+        Text(if (isEnglish) "All live metrics use fully closed target candles and non-overlapping outcome windows. Reliability compares mean predicted P(up) with observed up frequency. The 95% Wilson interval shows uncertainty in the observed rate; it is not a guarantee of future performance. Calibration gap is the sample-weighted absolute gap across probability bins. Small samples remain uncertain." else "所有实时指标只统计目标K线已收盘且结果窗口互不重叠的样本。概率可靠性比较区间平均预测上涨概率与实际上涨比例。95% Wilson 区间表示实际上涨比例的统计不确定性，并不保证未来表现。校准偏差为各概率区间绝对偏差的样本加权平均；小样本仍有较大不确定性.",
             color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
