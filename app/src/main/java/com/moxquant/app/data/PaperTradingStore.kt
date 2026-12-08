@@ -541,7 +541,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 if (!cursor.moveToFirst()) null else cursor.getLong(0) to cursor.getString(1)
             } ?: return false
             if (checkpoint.second != "READY") return false
-            val boundary = maxOf(eventTime, checkpoint.first)
+            // Settings may only become effective at an already-settled market
+            // boundary. Advancing this watermark here would silently skip the
+            // candles between the old checkpoint and the requested effective time,
+            // including funding, stop-loss and liquidation checks for open positions.
+            if (eventTime != checkpoint.first) return false
             db.insertWithOnConflict("paper_settings", null, ContentValues().apply {
                 put("id", 1); put("position_fraction", settings.positionFraction)
                 put("leverage", settings.leverage); put("fees_enabled", if (settings.feesEnabled) 1 else 0)
@@ -553,10 +557,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             }, SQLiteDatabase.CONFLICT_REPLACE)
             val updated = db.update(
                 "offline_replay_checkpoint",
-                ContentValues().apply {
-                    put("last_processed_market_time", boundary)
-                    put("updated_at", System.currentTimeMillis())
-                },
+                ContentValues().apply { put("updated_at", System.currentTimeMillis()) },
                 "id=1 AND last_processed_market_time=? AND status='READY'",
                 arrayOf(checkpoint.first.toString())
             )

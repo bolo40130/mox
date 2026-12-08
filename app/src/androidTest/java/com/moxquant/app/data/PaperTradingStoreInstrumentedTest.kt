@@ -926,11 +926,29 @@ class PaperTradingStoreInstrumentedTest {
             maxExposureMultiple = 8.0,
             drawdownGuardPercent = 7.0
         )
-        val boundary = checkpoint.lastProcessedMarketTime + 10_000L
+        val boundary = checkpoint.lastProcessedMarketTime
 
         assertTrue(store.updateSettingsAtReplayBoundary(configured, boundary, generation))
         assertEquals(configured, store.settings())
         assertEquals(boundary, requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime)
+    }
+
+    @Test
+    fun riskSettingsCannotAdvanceCheckpointPastUnreplayedMarketTime() {
+        store.createAccount(10_000.0)
+        val generation = requireNotNull(store.accountGeneration())
+        val checkpoint = requireNotNull(store.replayCheckpoint())
+        val original = store.settings()
+        val changed = original.copy(leverage = 12.0)
+
+        assertFalse(store.updateSettingsAtReplayBoundary(
+            changed, checkpoint.lastProcessedMarketTime + 30L * 60L * 1000L, generation
+        ))
+        assertEquals(original, store.settings())
+        assertEquals(
+            checkpoint.lastProcessedMarketTime,
+            requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
+        )
     }
 
     @Test
