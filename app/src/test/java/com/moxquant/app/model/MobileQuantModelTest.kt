@@ -36,6 +36,21 @@ class MobileQuantModelTest {
         assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, false, 5.0, 2.0))
         assertEquals(0, MobileQuantModel.backtestPosition(.50, .01, true, 5.0, 2.0))
         assertEquals(0, MobileQuantModel.backtestPosition(Double.NaN, .01, true, 5.0, 2.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, true, 5.0, 2.0, "TREND_DOWN"))
+        assertEquals(0, MobileQuantModel.backtestPosition(.20, -.01, true, 5.0, 2.0, "TREND_UP"))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, true, 5.0, 2.0, "RANGE", "HIGH"))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, true, 5.0, 2.0, nearResistance = true))
+        assertEquals(0, MobileQuantModel.backtestPosition(.20, -.01, true, 5.0, 2.0, nearSupport = true))
+        assertEquals(1, MobileQuantModel.backtestPosition(.80, .01, true, 5.0, 2.0, "TREND_UP"))
+    }
+
+    @Test
+    fun fundingEventAtEntryTimestampIsIncludedConservatively() {
+        val times = longArrayOf(100L, 200L, 300L)
+        assertEquals(0, MobileQuantModel.lowerBoundForTest(times, 100L))
+        assertEquals(1, MobileQuantModel.lowerBoundForTest(times, 150L))
+        assertEquals(1, MobileQuantModel.lowerBoundForTest(times, 200L))
+        assertEquals(3, MobileQuantModel.lowerBoundForTest(times, 400L))
     }
 
     @Test

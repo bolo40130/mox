@@ -172,7 +172,11 @@ object MobileQuantModel {
         expectedReturn: Double,
         modelApproved: Boolean,
         feeBps: Double,
-        slippageBps: Double
+        slippageBps: Double,
+        marketRegime: String = "RANGE",
+        marketRiskLevel: String = "NORMAL",
+        nearSupport: Boolean = false,
+        nearResistance: Boolean = false
     ): Int {
         if (!modelApproved || !probabilityUp.isFinite() || probabilityUp !in 0.0..1.0 ||
             !expectedReturn.isFinite() || expectedReturn !in -0.95..0.95 ||
@@ -187,6 +191,13 @@ object MobileQuantModel {
         if (direction == 0) return 0
         val signal = if (direction > 0) "UP" else "DOWN"
         if (!returnDirectionConsistent(signal, expectedReturn)) return 0
+        // Match live forecast context gates using only information available
+        // at the signal candle; never calculate this from the full future series.
+        if (marketRiskLevel == "HIGH") return 0
+        if (direction > 0 && marketRegime == "TREND_DOWN") return 0
+        if (direction < 0 && marketRegime == "TREND_UP") return 0
+        if (direction > 0 && nearResistance) return 0
+        if (direction < 0 && nearSupport) return 0
         val estimatedRoundTripCost = 2.0 * (feeBps + slippageBps) / 10_000.0
         if (direction * expectedReturn <= estimatedRoundTripCost) return 0
         return direction
@@ -280,6 +291,7 @@ object MobileQuantModel {
         val intervalMillis = inferIntervalMillis(ordered)
             ?: throw IllegalArgumentException("Could not infer a valid candle interval")
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
+        val marketContexts = mobileMarketContexts(ordered)
         val samples = buildSamples(ordered, horizon, context)
         require(
             hasPairedCandleAt(ordered[samples.first().candleIndex].openTime, otherAssetCandles, intervalMillis) &&
@@ -591,10 +603,13 @@ object MobileQuantModel {
             ).coerceIn(-0.95, 0.95)
             // The live path requires both direction and return-head approval,
             // directional agreement, and positive expected return after costs.
+            val marketContext = marketContexts[candleIndex]
             val position = backtestPosition(
                 probability, expectedReturn,
                 model.edgeApproved && model.returnForecastApproved,
-                feeBps, slippageBps
+                feeBps, slippageBps,
+                marketContext.regime, marketContext.riskLevel,
+                marketContext.nearSupport, marketContext.nearResistance
             )
             if (position != 0) {
                 val entry = ordered[entryIndex]
@@ -603,7 +618,9 @@ object MobileQuantModel {
                 val exitPrice = exit.close
                 if (entryPrice > 0 && exitPrice > 0) {
                     val marketReturn = if (position > 0) exitPrice / entryPrice - 1.0 else (entryPrice - exitPrice) / entryPrice
-                    val fundingStart = upperBound(fundingTimes, entry.openTime)
+                    // Include a funding event exactly at entry time conservatively:
+                    // candle-open execution and funding settlement ordering is ambiguous.
+                    val fundingStart = lowerBound(fundingTimes, entry.openTime)
                     val fundingEnd = upperBound(fundingTimes, exit.closeTime)
                     val fundingCost = (fundingPrefix[fundingEnd] - fundingPrefix[fundingStart]) * position
                     val costs = 2.0 * (feeBps + slippageBps) / 10_000.0
@@ -639,6 +656,18 @@ object MobileQuantModel {
             netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe,
             model.edgeApproved
         )
+    }
+
+    internal fun lowerBoundForTest(values: LongArray, target: Long): Int = lowerBound(values, target)
+
+    private fun lowerBound(values: LongArray, target: Long): Int {
+        var low = 0
+        var high = values.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (values[middle] < target) low = middle + 1 else high = middle
+        }
+        return low
     }
 
     private fun upperBound(values: LongArray, target: Long): Int {
@@ -751,54 +780,62 @@ object MobileQuantModel {
         val nearResistance: Boolean
     )
 
-    private fun mobileMarketContext(candles: List<Candle>): MobileMarketContext {
-        val ordered = candles.sortedBy { it.openTime }
-        val close = DoubleArray(ordered.size) { ordered[it].close }
+    private fun mobileMarketContext(candles: List<Candle>): MobileMarketContext =
+        mobileMarketContexts(candles).last()
+
+    /**
+     * One-pass historical context snapshots. Each index is computed only from
+     * candles at or before that index, preventing future candles from influencing
+     * backtest volatility, trend, support, or resistance filters.
+     */
+    private fun mobileMarketContexts(candles: List<Candle>): List<MobileMarketContext> {
+        if (candles.isEmpty()) return emptyList()
+        val close = DoubleArray(candles.size) { candles[it].close }
         val ema12 = ema(close, 12)
         val ema26 = ema(close, 26)
         val ema50 = ema(close, 50)
-        val atr = DoubleArray(ordered.size)
-        for (i in 14 until ordered.size) {
+        val atr = DoubleArray(candles.size)
+        for (i in 14 until candles.size) {
             var total = 0.0
             for (j in i - 13..i) {
                 val previous = close[j - 1]
-                total += max(ordered[j].high - ordered[j].low,
-                    max(abs(ordered[j].high - previous), abs(ordered[j].low - previous)))
+                total += max(candles[j].high - candles[j].low,
+                    max(abs(candles[j].high - previous), abs(candles[j].low - previous)))
             }
             atr[i] = total / 14.0
         }
-        val last = ordered.lastIndex
-        val start = max(14, last - 95)
-        val trailing = (start..last).map { atr[it] / max(close[it], 1e-12) }
-            .filter { it.isFinite() && it >= 0.0 }
-        val currentAtrPercent = atr[last] / max(close[last], 1e-12)
-        val percentile = if (trailing.isEmpty()) 0.0 else
-            trailing.count { it < currentAtrPercent }.toDouble() / trailing.size
-        val volatilityThreshold = trailing.sorted().getOrNull(((trailing.size - 1) * 0.90).toInt()) ?: 0.0
-        val highVolatility = trailing.size >= 24 && currentAtrPercent > volatilityThreshold
-        val emaSpread = abs(ema12[last] - ema50[last]) / max(close[last], 1e-12)
-        // Keep directional trend and volatility as orthogonal dimensions.
-        // A high-volatility market can still be trending up, down, or ranging.
-        val regime = when {
-            emaSpread >= 0.001 && ema12[last] > ema26[last] && ema26[last] > ema50[last] -> "TREND_UP"
-            emaSpread >= 0.001 && ema12[last] < ema26[last] && ema26[last] < ema50[last] -> "TREND_DOWN"
-            else -> "RANGE"
+        return candles.indices.map { last ->
+            val start = max(14, last - 95)
+            val trailing = (start..last).map { atr[it] / max(close[it], 1e-12) }
+                .filter { it.isFinite() && it >= 0.0 }
+            val currentAtrPercent = atr[last] / max(close[last], 1e-12)
+            val percentile = if (trailing.isEmpty()) 0.0 else
+                trailing.count { it < currentAtrPercent }.toDouble() / trailing.size
+            val volatilityThreshold = trailing.sorted()
+                .getOrNull(((trailing.size - 1) * 0.90).toInt()) ?: 0.0
+            val highVolatility = trailing.size >= 24 && currentAtrPercent > volatilityThreshold
+            val emaSpread = abs(ema12[last] - ema50[last]) / max(close[last], 1e-12)
+            val regime = when {
+                emaSpread >= 0.001 && ema12[last] > ema26[last] && ema26[last] > ema50[last] -> "TREND_UP"
+                emaSpread >= 0.001 && ema12[last] < ema26[last] && ema26[last] < ema50[last] -> "TREND_DOWN"
+                else -> "RANGE"
+            }
+            val priorStart = max(0, last - 50)
+            val priorIndices = priorStart until last
+            val priorHighs = priorIndices.map { candles[it].high }.filter { it >= close[last] }
+            val priorLows = priorIndices.map { candles[it].low }.filter { it <= close[last] }
+            val resistance = priorHighs.minOrNull()
+            val support = priorLows.maxOrNull()
+            val atrPrice = atr[last]
+            val nearResistance = resistance != null && atrPrice > 0.0 &&
+                resistance - close[last] <= 0.5 * atrPrice
+            val nearSupport = support != null && atrPrice > 0.0 &&
+                close[last] - support <= 0.5 * atrPrice
+            MobileMarketContext(
+                regime, if (highVolatility) "HIGH" else "NORMAL", percentile * 100.0,
+                support, resistance, nearSupport, nearResistance
+            )
         }
-        val priorStart = max(0, last - 50)
-        val priorIndices = priorStart until last
-        val priorHighs = priorIndices.map { ordered[it].high }.filter { it >= close[last] }
-        val priorLows = priorIndices.map { ordered[it].low }.filter { it <= close[last] }
-        val resistance = priorHighs.minOrNull()
-        val support = priorLows.maxOrNull()
-        val atrPrice = atr[last]
-        val nearResistance = resistance != null && atrPrice > 0.0 &&
-            resistance - close[last] <= 0.5 * atrPrice
-        val nearSupport = support != null && atrPrice > 0.0 &&
-            close[last] - support <= 0.5 * atrPrice
-        return MobileMarketContext(
-            regime, if (highVolatility) "HIGH" else "NORMAL", percentile * 100.0,
-            support, resistance, nearSupport, nearResistance
-        )
     }
 
     /**
