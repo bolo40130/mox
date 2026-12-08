@@ -127,7 +127,7 @@ def test_backtest_charges_terminal_liquidation_cost_for_open_position():
     result = simulate_directional_strategy(
         frame, probs, fee_bps=100.0, slippage_bps=0.0
     )
-    # One 1% entry charge and one 1% terminal exit charge.
+    # One 1% next-close entry charge and one 1% terminal exit charge.
     assert np.isclose(result["total_return"], (1.0 - 0.01) ** 2 - 1.0)
     assert result["trades"] == 2
 
@@ -142,7 +142,7 @@ def test_backtest_does_not_add_terminal_exit_cost_when_already_flat():
     assert result["trades"] == 0
 
 
-def test_new_position_does_not_receive_pre_entry_opening_gap():
+def test_new_position_does_not_receive_return_before_next_close_entry():
     frame = pd.DataFrame({
         "open": [100.0, 200.0, 200.0],
         "close": [100.0, 200.0, 200.0],
@@ -153,7 +153,7 @@ def test_new_position_does_not_receive_pre_entry_opening_gap():
     assert np.isclose(result["total_return"], 0.0)
 
 
-def test_existing_position_receives_gap_return_before_next_open_rebalance():
+def test_carried_position_receives_close_to_close_return_before_next_close_rebalance():
     frame = pd.DataFrame({
         "open": [100.0, 100.0, 110.0],
         "close": [100.0, 100.0, 110.0],
@@ -164,7 +164,7 @@ def test_existing_position_receives_gap_return_before_next_open_rebalance():
     assert np.isclose(result["total_return"], 0.10)
 
 
-def test_backtest_requires_open_price_for_realistic_next_open_fill():
+def test_backtest_requires_execution_price_columns():
     frame = pd.DataFrame({"close": [100.0, 101.0]})
     with pytest.raises(ValueError, match="open and close"):
         simulate_directional_strategy(frame, pd.Series([0.9, 0.9]))
