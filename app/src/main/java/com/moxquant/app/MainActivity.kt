@@ -1949,12 +1949,16 @@ private fun HistoryPage(
     // Forecasts for H candles overlap the next H-1 outcome windows.
     // Count only non-overlapping live windows to avoid overstating evidence.
     val independentSpacingMillis = (intervalMillisForStats * horizonFilter).coerceAtLeast(1L)
-    val evaluated = buildList {
-        var nextAllowedSourceTime = Long.MIN_VALUE
-        evaluatedCandidates.sortedBy { it.sourceOpenTime }.forEach { record ->
-            if (record.sourceOpenTime >= nextAllowedSourceTime) {
-                add(record)
-                nextAllowedSourceTime = record.sourceOpenTime + independentSpacingMillis
+    // Apply the non-overlap rule independently per asset. A BTC forecast must
+    // never suppress an ETH forecast merely because both share the same candle time.
+    val evaluated = evaluatedCandidates.groupBy { it.symbol }.toSortedMap().values.flatMap { assetRecords ->
+        buildList {
+            var nextAllowedSourceTime = Long.MIN_VALUE
+            assetRecords.sortedBy { it.sourceOpenTime }.forEach { record ->
+                if (record.sourceOpenTime >= nextAllowedSourceTime) {
+                    add(record)
+                    nextAllowedSourceTime = record.sourceOpenTime + independentSpacingMillis
+                }
             }
         }
     }
