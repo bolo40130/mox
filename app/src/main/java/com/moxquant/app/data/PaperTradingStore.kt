@@ -1511,19 +1511,21 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 )
             }
             markPrices.forEach { (symbol, mark) ->
-                applyFunding(symbol, fundingRowsBySymbol[symbol].orEmpty(), mark)
+                applyFunding(symbol, fundingRowsBySymbol[symbol].orEmpty(), mark, eventOrder = 10)
             }
             val liquidated = liquidateBreachedPositions(
                 markPrices = markPrices,
                 spreadBpsBySymbol = spreadBpsBySymbol,
                 marketTimeMillis = marketTimeMillis,
-                recordSnapshot = false
+                recordSnapshot = false,
+                positionEventOrder = 20
             )
             val stopped = closeStopLossPositions(
                 markPrices = markPrices,
                 spreadBpsBySymbol = spreadBpsBySymbol,
                 marketTimeMillis = marketTimeMillis,
-                recordSnapshot = false
+                recordSnapshot = false,
+                positionEventOrder = 20
             )
             recordMarkToMarketSnapshot(
                 markPrices, minimumIntervalMillis = 0L, marketTimeMillis = marketTimeMillis
@@ -1606,6 +1608,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     spreadBps = spreadBpsBySymbol[symbol] ?: 0.0,
                     markPrices = markPrices,
                     marketTimeMillis = marketTimeMillis,
+                    positionEventOrder = 40,
                     expectedReturn = expectedReturn
                 )
             }
