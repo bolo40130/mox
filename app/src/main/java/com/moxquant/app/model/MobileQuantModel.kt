@@ -291,7 +291,6 @@ object MobileQuantModel {
         val intervalMillis = inferIntervalMillis(ordered)
             ?: throw IllegalArgumentException("Could not infer a valid candle interval")
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
-        val marketContexts = mobileMarketContexts(ordered)
         val samples = buildSamples(ordered, horizon, context)
         require(
             hasPairedCandleAt(ordered[samples.first().candleIndex].openTime, otherAssetCandles, intervalMillis) &&
@@ -561,6 +560,7 @@ object MobileQuantModel {
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (model.asset != asset || model.horizon != horizon || model.intervalMillis != intervalMillis) return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
+        val marketContexts = mobileMarketContexts(ordered)
         val samples = buildSamples(ordered, horizon, context)
         if (samples.isEmpty() ||
             !hasPairedCandleAt(ordered[samples.first().candleIndex].openTime, otherAssetCandles, intervalMillis) ||
@@ -598,25 +598,34 @@ object MobileQuantModel {
             val x = normalize(samples[index].x, model.means, model.scales)
             val rawLogit = dot(model.directionWeights, x) + model.directionBias
             val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
-            val expectedReturn = (
+            val expectedReturnFromSignalClose = (
                 (dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean
             ).coerceIn(-0.95, 0.95)
-            // The live path requires both direction and return-head approval,
-            // directional agreement, and positive expected return after costs.
+            val entry = ordered[entryIndex]
+            val exit = ordered[exitIndex]
+            val entryPrice = entry.open
+            val exitPrice = exit.close
+            // The model forecasts from the signal candle close, while the
+            // backtest enters at the next candle open. Rebase the predicted
+            // target price onto the actual simulated entry price before applying
+            // the live-style cost gate; this accounts for the opening gap.
+            val expectedTargetPrice = ordered[candleIndex].close * (1.0 + expectedReturnFromSignalClose)
+            val expectedReturnFromEntry = if (entryPrice > 0.0) {
+                expectedTargetPrice / entryPrice - 1.0
+            } else {
+                Double.NaN
+            }
+            // The live path requires both model approvals, matching context
+            // gates, directional agreement, and positive expected net return.
             val marketContext = marketContexts[candleIndex]
             val position = backtestPosition(
-                probability, expectedReturn,
+                probability, expectedReturnFromEntry,
                 model.edgeApproved && model.returnForecastApproved,
                 feeBps, slippageBps,
                 marketContext.regime, marketContext.riskLevel,
                 marketContext.nearSupport, marketContext.nearResistance
             )
-            if (position != 0) {
-                val entry = ordered[entryIndex]
-                val exit = ordered[exitIndex]
-                val entryPrice = entry.open
-                val exitPrice = exit.close
-                if (entryPrice > 0 && exitPrice > 0) {
+            if (position != 0 && entryPrice > 0.0 && exitPrice > 0.0) {
                     val marketReturn = if (position > 0) exitPrice / entryPrice - 1.0 else (entryPrice - exitPrice) / entryPrice
                     // Include a funding event exactly at entry time conservatively:
                     // candle-open execution and funding settlement ordering is ambiguous.
@@ -626,7 +635,6 @@ object MobileQuantModel {
                     val costs = 2.0 * (feeBps + slippageBps) / 10_000.0
                     netReturns.add((marketReturn - costs - fundingCost).coerceAtLeast(-1.0))
                     nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
-                }
             }
             index++
         }
@@ -654,7 +662,7 @@ object MobileQuantModel {
         }
         return MobileBacktestResult(
             netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe,
-            model.edgeApproved
+            model.edgeApproved && model.returnForecastApproved
         )
     }
 
