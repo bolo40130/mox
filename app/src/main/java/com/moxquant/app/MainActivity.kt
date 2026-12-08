@@ -1840,6 +1840,10 @@ private fun ForecastPage(
                         listOf(forecast.trainingUpRate, forecast.calibrationUpRate, forecast.validationUpRate, forecast.holdoutUpRate)
                             .joinToString("/") { String.format(Locale.US, "%.1f%%", it * 100) },
                         color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+                    Text((if (isEnglish) "Holdout minus train up-rate: " else "样本外相对训练集上涨占比变化：") +
+                        String.format(Locale.US, "%+.1f pp",
+                            (forecast.holdoutUpRate - forecast.trainingUpRate) * 100.0),
+                        color = TextMuted, fontSize = 9.sp)
                     Text((if (isEnglish) "Validation " else "验证集准确率 ") + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
                         (if (isEnglish) " vs baseline " else " · 基线 ") + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
                         (if (isEnglish) " · Holdout acc " else " · 样本外准确率 ") + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
