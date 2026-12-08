@@ -112,6 +112,70 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun closeBoundaryStopLossIsOrderedBeforeFundingAtSameTimestamp() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 2.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                stopLossPercent = 1.0
+            )
+        )
+        val openedAt = System.currentTimeMillis() + 1_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.90,
+            price = 50_000.0,
+            sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+
+        val fundingTime = openedAt + 3_600_000L
+        val stopped = store.closeStopLossPositions(
+            markPrices = mapOf("BTCUSDT" to 49_000.0),
+            marketTimeMillis = fundingTime,
+            forcedStopPrices = mapOf("BTCUSDT" to 49_000.0),
+            recordSnapshot = false,
+            positionEventOrder = 10
+        )
+        assertEquals(listOf("BTCUSDT"), stopped)
+        assertTrue(store.positions().isEmpty())
+
+        val payment = store.applyFunding(
+            "BTCUSDT",
+            listOf(FundingObservation(fundingTime, 0.001, 49_000.0)),
+            49_000.0,
+            eventOrder = 20
+        )
+        assertEquals(0.0, payment, 1e-8)
+        val bookedQuantity = store.readableDatabase.rawQuery(
+            "SELECT position_quantity FROM paper_funding_payments " +
+                "WHERE symbol='BTCUSDT' AND funding_time=?",
+            arrayOf(fundingTime.toString())
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            cursor.getDouble(0)
+        }
+        assertEquals(0.0, bookedQuantity, 1e-12)
+        val orderedEvents = store.readableDatabase.rawQuery(
+            "SELECT event_type,event_order FROM paper_position_events " +
+                "WHERE symbol='BTCUSDT' AND event_time=? ORDER BY event_order,id",
+            arrayOf(fundingTime.toString())
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getInt(1))
+            }
+        }
+        assertEquals(listOf("STOP_LOSS" to 10, "FUNDING" to 20), orderedEvents)
+    }
+
+    @Test
     fun fundingEventIsBookedOnlyOnceForAnOpenPosition() {
         val now = System.currentTimeMillis() + 1_000L
         store.createAccount(10_000.0)
