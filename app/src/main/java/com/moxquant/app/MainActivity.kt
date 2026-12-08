@@ -638,6 +638,9 @@ private fun MoxApp() {
                                             String.format(Locale.US, "%.1f–%.1f%%", result.validationAccuracyLower95 * 100, result.validationAccuracyUpper95 * 100) +
                                             " · holdout " +
                                             String.format(Locale.US, "%.1f–%.1f%%", result.holdoutAccuracyLower95 * 100, result.holdoutAccuracyUpper95 * 100) +
+                                            " · return MAE val/holdout " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnMae * 100, result.returnMae * 100) +
+                                            " vs zero baseline " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnBaseline * 100, result.holdoutReturnBaseline * 100) +
+                                            " · return gate " + (if (result.returnForecastApproved) "PASSED" else "FAILED") +
                                             " · signal gate " + (if (result.edgeApproved) "PASSED" else "NO EDGE")
                                     } else {
                                         "模型已保存在本机 · 样本 " + result.samples +
@@ -648,6 +651,9 @@ private fun MoxApp() {
                                             String.format(Locale.US, "%.1f–%.1f%%", result.validationAccuracyLower95 * 100, result.validationAccuracyUpper95 * 100) +
                                             " · 样本外 " +
                                             String.format(Locale.US, "%.1f–%.1f%%", result.holdoutAccuracyLower95 * 100, result.holdoutAccuracyUpper95 * 100) +
+                                            " · 收益MAE 验证/样本外 " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnMae * 100, result.returnMae * 100) +
+                                            " · 零收益基线 " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnBaseline * 100, result.holdoutReturnBaseline * 100) +
+                                            " · 收益模型门槛 " + (if (result.returnForecastApproved) "通过" else "未通过") +
                                             " · 信号门槛 " + (if (result.edgeApproved) "通过" else "NO EDGE")
                                     }
                                 }
@@ -1851,7 +1857,12 @@ private fun ForecastPage(
                         " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
                         (if (isEnglish) " · ECE val/holdout " else " · ECE验证/样本外 ") +
                         String.format(Locale.US, "%.3f/%.3f", forecast.validationCalibrationError, forecast.holdoutCalibrationError) +
-                        (if (isEnglish) " · Return MAE " else " · 收益率 MAE ") + String.format(Locale.US, "%.3f%%", forecast.returnMae * 100) +
+                        (if (isEnglish) " · Return MAE val/holdout " else " · 收益MAE 验证/样本外 ") +
+                        String.format(Locale.US, "%.3f%%/%.3f%%", forecast.validationReturnMae * 100, forecast.returnMae * 100) +
+                        (if (isEnglish) " · zero baseline " else " · 零收益基线 ") +
+                        String.format(Locale.US, "%.3f%%/%.3f%%", forecast.validationReturnBaseline * 100, forecast.holdoutReturnBaseline * 100) +
+                        (if (isEnglish) " · return gate " else " · 收益模型门槛 ") +
+                        (if (forecast.returnForecastApproved) (if (isEnglish) "PASSED" else "通过") else (if (isEnglish) "FAILED" else "未通过")) +
                         (if (isEnglish) " · independent n=" else " · 独立样本数 ") +
                         forecast.validationIndependentSamples + "/" + forecast.holdoutIndependentSamples,
                         color = TextMuted, fontSize = 9.sp)
