@@ -271,10 +271,6 @@ object PaperRiskRules {
 
     /** Funding debits may consume, but never overdraw, an isolated position wallet. */
     /**
-     * Maps a model signal to a target side. null means preserve the current
-     * position (HOLD/NO_EDGE/low confidence); zero is reserved for explicit exits.
-     */
-    /**
      * Rejects directional entries whose forecasted move does not exceed estimated
      * round-trip fees and the full quoted spread. Rejected signals map to HOLD.
      */
@@ -300,6 +296,10 @@ object PaperRiskRules {
         return direction * expectedReturn > roundTripCosts
     }
 
+    /**
+     * Maps a model signal to a target side. null means preserve the current
+     * position (HOLD/NO_EDGE/low confidence); zero is reserved for explicit exits.
+     */
     fun directionForSignal(
         signal: String,
         probabilityUp: Double,

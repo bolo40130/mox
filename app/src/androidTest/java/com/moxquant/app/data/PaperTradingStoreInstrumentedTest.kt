@@ -104,6 +104,36 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun expectedReturnBelowRoundTripCostsDoesNotOpenPosition() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 2.0,
+                feesEnabled = true,
+                openFeeRate = 0.0007,
+                closeFeeRate = 0.0007
+            )
+        )
+        val now = System.currentTimeMillis()
+        val execution = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "BULLISH_BIAS",
+            probabilityUp = 0.90,
+            price = 50_000.0,
+            sourceOpenTime = now,
+            spreadBps = 10.0,
+            expectedReturn = 0.001
+        )
+        assertFalse(execution.executed)
+        assertTrue(store.positions().isEmpty())
+        val decision = store.decisions().first()
+        assertEquals("HOLD", decision.action)
+        assertTrue(decision.rationale.contains("costGatePassed=false"))
+        assertTrue(decision.rationale.contains("expectedNetReturn=-0.0014"))
+    }
+
+    @Test
     fun accountResetAdvancesGenerationAndDisablesAutomation() {
         store.createAccount(10_000.0)
         store.setAutoEnabled(true, "BTCUSDT")
