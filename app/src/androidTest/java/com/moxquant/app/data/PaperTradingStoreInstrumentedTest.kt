@@ -1037,4 +1037,95 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(1, store.trades().size)
         assertEquals(1, store.positions().size)
     }
+
+    @Test
+    fun fundingIsBookedOnceAcrossPartialAndFullCloseAndSummaryReconciles() {
+        val openedAt = System.currentTimeMillis() + 1_000L
+        val initialCash = 10_000.0
+        store.createAccount(initialCash)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 2.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 50_000.0,
+            sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+        val quantityBeforeFunding = store.positions().single().quantity
+
+        val fundingTime = openedAt + 2_000L
+        val fundingPayment = store.applyFunding(
+            "BTCUSDT",
+            listOf(FundingObservation(fundingTime, 0.001, 50_000.0)),
+            50_000.0
+        )
+        assertTrue(fundingPayment < 0.0)
+        val cashAfterFunding = requireNotNull(store.account()).cash
+        assertEquals(initialCash + fundingPayment, cashAfterFunding, 1e-8)
+
+        // Reduce the target size after funding. The remaining position must retain
+        // only its pro-rata funding attribution; cash must not be debited again.
+        store.updateSettings(store.settings().copy(positionFraction = 0.05))
+        val partialCloseTime = openedAt + 3_000L
+        val partial = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 51_000.0,
+            sourceOpenTime = partialCloseTime - 1L,
+            marketTimeMillis = partialCloseTime,
+            markPrices = mapOf("BTCUSDT" to 51_000.0),
+            expectedReturn = 0.25
+        )
+        assertTrue(partial.executed)
+        val remaining = store.positions().single()
+        assertTrue(kotlin.math.abs(remaining.quantity) < kotlin.math.abs(quantityBeforeFunding))
+        assertEquals(
+            fundingPayment * kotlin.math.abs(remaining.quantity / quantityBeforeFunding),
+            remaining.accumulatedFunding,
+            1e-8
+        )
+        assertEquals(cashAfterFunding, requireNotNull(store.account()).cash -
+            store.trades().drop(1).sumOf { it.realizedPnl - it.fee }, 1e-8)
+
+        val finalCloseTime = openedAt + 4_000L
+        val closed = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "FLAT",
+            probabilityUp = 0.50,
+            price = 52_000.0,
+            sourceOpenTime = finalCloseTime - 1L,
+            marketTimeMillis = finalCloseTime,
+            markPrices = mapOf("BTCUSDT" to 52_000.0),
+            expectedReturn = 0.0
+        )
+        assertTrue(closed.executed)
+        assertTrue(store.positions().isEmpty())
+
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(
+            initialCash + summary.realizedPnl + summary.fundingPnl,
+            summary.cash,
+            1e-8
+        )
+        assertEquals(fundingPayment, summary.fundingPnl, 1e-8)
+        assertEquals(
+            1,
+            store.readableDatabase.rawQuery(
+                "SELECT COUNT(*) FROM paper_funding_payments WHERE symbol='BTCUSDT' AND funding_time=?",
+                arrayOf(fundingTime.toString())
+            ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        )
+    }
 }
