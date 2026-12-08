@@ -1349,13 +1349,21 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
                 if (snapshot != null && !nextMutation) {
                     val current = db.rawQuery(
-                        "SELECT quantity,updated_at FROM paper_positions WHERE symbol=?",
+                        "SELECT quantity,average_entry,leverage,isolated_margin,accumulated_funding " +
+                            "FROM paper_positions WHERE symbol=?",
                         arrayOf(symbol)
                     ).use { cursor ->
-                        if (!cursor.moveToFirst()) null else cursor.getDouble(0) to cursor.getLong(1)
+                        if (!cursor.moveToFirst()) null else doubleArrayOf(
+                            cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2),
+                            cursor.getDouble(3), cursor.getDouble(4)
+                        )
                     }
-                    if (current == null || abs(current.first - snapshot.quantity) > 1e-10 ||
-                        current.second != snapshot.eventTime
+                    if (current == null ||
+                        abs(current[0] - snapshot.quantity) > 1e-10 ||
+                        abs(current[1] - snapshot.averageEntry) > 1e-8 ||
+                        abs(current[2] - snapshot.leverage) > 1e-8 ||
+                        abs(current[3] - snapshot.isolatedMargin) > 1e-8 ||
+                        abs(current[4] - snapshot.accumulatedFunding) > 1e-8
                     ) {
                         throw IllegalStateException(
                             "Current position for " + symbol +
@@ -1394,8 +1402,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     db.execSQL("UPDATE paper_account SET cash=cash+? WHERE id=1", arrayOf(payment))
                     db.execSQL("UPDATE paper_positions SET accumulated_funding=? WHERE symbol=?",
                         arrayOf(updatedFunding, symbol))
-                    db.execSQL("UPDATE paper_position_events SET accumulated_funding=? WHERE id=?",
-                        arrayOf(updatedFunding, snapshot.id))
+                    recordPositionEvent(db, symbol, event.fundingTime, "FUNDING")
                     total += payment
                 }
                 latest = event.fundingTime
