@@ -79,7 +79,7 @@ def simulate_directional_strategy(
     volatility_lookback: int = 48,
     max_exposure: float = 1.0,
 ) -> dict:
-    """Next-bar execution simulation with hysteresis and explicit trading costs."""
+    """Next-bar execution with costs and forced liquidation of the terminal position."""
     if interval not in INTERVAL_MS:
         raise ValueError(f"Unsupported interval: {interval}")
     if not 0.5 < entry_threshold < 1:
@@ -146,6 +146,10 @@ def simulate_directional_strategy(
         risk_scale = risk_scale.clip(lower=0.0, upper=max_exposure)
     position = base_position * risk_scale
     turnover = position.diff().abs().fillna(position.abs())
+    # The reported equity curve is a closed-trade result, not an open mark-to-market
+    # snapshot. Charge the final exit at the last available close so terminal exposure
+    # cannot avoid its closing fee and slippage.
+    turnover.iloc[-1] += abs(float(position.iloc[-1]))
     costs = turnover * ((fee_bps + slippage_bps) / 10_000)
     funding = pd.Series(0.0, index=data.index)
     if funding_rate is not None:

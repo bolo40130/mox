@@ -120,3 +120,23 @@ def test_funding_events_inside_daily_candles_are_not_dropped():
     assert np.isclose(aligned.iloc[1], 0.0003)
     assert np.isclose(aligned.iloc[2], 0.0003)
     assert np.isclose(aligned.iloc[3], 0.0003)
+
+def test_backtest_charges_terminal_liquidation_cost_for_open_position():
+    frame = pd.DataFrame({"close": [100.0, 100.0, 100.0]})
+    probs = pd.Series([0.9, 0.9, 0.9])
+    result = simulate_directional_strategy(
+        frame, probs, fee_bps=100.0, slippage_bps=0.0
+    )
+    # One 1% entry charge and one 1% terminal exit charge.
+    assert np.isclose(result["total_return"], (1.0 - 0.01) ** 2 - 1.0)
+    assert result["trades"] == 2
+
+
+def test_backtest_does_not_add_terminal_exit_cost_when_already_flat():
+    frame = pd.DataFrame({"close": [100.0, 100.0, 100.0]})
+    probs = pd.Series([0.9, 0.1, 0.1])
+    result = simulate_directional_strategy(
+        frame, probs, entry_threshold=0.99, fee_bps=100.0, slippage_bps=0.0
+    )
+    assert result["total_return"] == 0.0
+    assert result["trades"] == 0
