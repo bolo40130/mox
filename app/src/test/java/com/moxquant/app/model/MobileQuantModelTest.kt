@@ -108,6 +108,30 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun directionApprovalRequiresStatisticallySupportedEdgeOnEachSlice() {
+        assertTrue(MobileQuantModel.directionForecastPasses(
+            .70, .50, .68, .20, .25, .61
+        ))
+        // A positive point-estimate edge is rejected when its 95% lower bound
+        // still overlaps the majority-class baseline.
+        assertFalse(MobileQuantModel.directionForecastPasses(
+            .53, .50, .52, .24, .25, .43
+        ))
+        assertFalse(MobileQuantModel.directionForecastPasses(
+            .50, .50, .60, .20, .25, .40
+        ))
+        assertFalse(MobileQuantModel.directionForecastPasses(
+            .70, .50, .68, .25, .25, .61
+        ))
+        assertFalse(MobileQuantModel.directionForecastPasses(
+            Double.NaN, .50, .68, .20, .25, .61
+        ))
+        assertFalse(MobileQuantModel.directionForecastPasses(
+            .70, .50, .68, .20, .25, Double.NaN
+        ))
+    }
+
+    @Test
     fun returnForecastApprovalRequiresValidationAndHoldoutToBeatZeroBaseline() {
         assertTrue(MobileQuantModel.returnForecastPasses(0.008, 0.010, 0.009, 0.011))
         assertFalse(MobileQuantModel.returnForecastPasses(0.010, 0.010, 0.009, 0.011))

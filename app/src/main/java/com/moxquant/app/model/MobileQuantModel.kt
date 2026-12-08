@@ -248,6 +248,32 @@ object MobileQuantModel {
             holdoutMae <= holdoutZeroBaselineMae * 0.99
     }
 
+    /**
+     * Approve directional edge only when the 95% Wilson lower bound clears the
+     * majority-class baseline on the same chronological slice. A point estimate
+     * that beats baseline by one or two observations is not sufficient evidence.
+     * Brier score must also beat the prevalence-only probability baseline.
+     */
+    internal fun directionForecastPasses(
+        accuracy: Double,
+        majorityBaseline: Double,
+        balancedAccuracy: Double,
+        brierScore: Double,
+        brierBaseline: Double,
+        accuracyLower95: Double
+    ): Boolean {
+        val values = listOf(
+            accuracy, majorityBaseline, balancedAccuracy,
+            brierScore, brierBaseline, accuracyLower95
+        )
+        if (values.any { !it.isFinite() || it !in 0.0..1.0 }) return false
+        if (brierBaseline <= 1e-12) return false
+        return accuracy > majorityBaseline &&
+            accuracyLower95 > majorityBaseline &&
+            balancedAccuracy > 0.5 &&
+            brierScore < brierBaseline
+    }
+
     val featureNames = listOf(
         "return_1", "return_3", "return_6", "return_12", "return_24",
         "ema_12_distance", "ema_26_distance", "ema_50_distance",
@@ -475,9 +501,10 @@ object MobileQuantModel {
                 validationTrueNegative / (validationNegative * validationRows.size)) / 2.0
         } else 0.0
         val validationEdgeApproved = calibrationFitSucceeded &&
-            validationAccuracy > validationBaseline + 0.005 &&
-            validationBalancedAccuracy > 0.5 &&
-            validationBrier < validationBrierBaseline
+            directionForecastPasses(
+                validationAccuracy, validationBaseline, validationBalancedAccuracy,
+                validationBrier, validationBrierBaseline, validationAccuracyInterval.first
+            )
         val validationReturnMae = validationReturnAbsoluteError / validationRows.size
         val validationReturnBaseline = validationZeroReturnAbsoluteError / validationRows.size
         var correct = 0
@@ -519,9 +546,10 @@ object MobileQuantModel {
             (truePositive / (holdoutPositive * holdoutRows.size) +
                 trueNegative / (holdoutNegative * holdoutRows.size)) / 2.0
         } else 0.0
-        val holdoutEdgeApproved = accuracy > baseline &&
-            holdoutBalancedAccuracy > 0.5 &&
-            brierScore < holdoutBrierBaseline
+        val holdoutEdgeApproved = directionForecastPasses(
+            accuracy, baseline, holdoutBalancedAccuracy,
+            brierScore, holdoutBrierBaseline, holdoutAccuracyInterval.first
+        )
         val directionEdgeApproved = calibrationFitSucceeded && validationEdgeApproved && holdoutEdgeApproved
         // The regression head is an independent trading dependency: it must beat a
         // zero-return forecast on both chronological validation and untouched holdout.
