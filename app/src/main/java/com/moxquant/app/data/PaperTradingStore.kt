@@ -1440,15 +1440,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         markPrices: Map<String, Double> = emptyMap(),
         requireAutoEnabled: Boolean = false,
         marketTimeMillis: Long = System.currentTimeMillis(),
-        expectedReturn: Double? = null
+        expectedReturn: Double
     ): PaperExecution {
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
         require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
         require(confidenceThreshold in 0.5..0.99)
-        require(expectedReturn == null || (expectedReturn.isFinite() && expectedReturn in -0.95..0.95))
-        require(!requireAutoEnabled || expectedReturn != null) {
-            "Automatic paper trading requires the model's expected-return estimate for cost-aware filtering."
+        require(expectedReturn.isFinite() && expectedReturn in -0.95..0.95) {
+            "A finite model expected-return estimate is required for every AI-derived paper execution."
         }
         require(feeBps == null || (feeBps.isFinite() && feeBps >= 0.0))
         val db = writableDatabase
@@ -1554,20 +1553,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             // Liquidation is settled by the shared mark-price risk pass before this
             // executor is called. Signal mapping must not fabricate a second trigger.
             val normalizedSignal = signal.uppercase()
-            val costGatePassed = expectedReturn == null ||
-                PaperRiskRules.hasPositiveExpectedNetReturn(
-                    normalizedSignal, expectedReturn, effectiveFeesEnabled,
-                    effectiveOpenFeeRate, effectiveCloseFeeRate, spreadBps
-                )
+            // The ledger boundary never permits a directional AI order to bypass
+            // the expected-return/cost check, including non-worker/manual callers.
+            val costGatePassed = PaperRiskRules.hasPositiveExpectedNetReturn(
+                normalizedSignal, expectedReturn, effectiveFeesEnabled,
+                effectiveOpenFeeRate, effectiveCloseFeeRate, spreadBps
+            )
             val estimatedRoundTripCost = (if (effectiveFeesEnabled) {
                 effectiveOpenFeeRate + effectiveCloseFeeRate
             } else 0.0) + spreadBps / 10_000.0
-            val directionalExpectedNetReturn = expectedReturn?.let { value ->
-                when (normalizedSignal) {
-                    "BULLISH_BIAS", "UP" -> value - estimatedRoundTripCost
-                    "BEARISH_BIAS", "DOWN" -> -value - estimatedRoundTripCost
-                    else -> null
-                }
+            val directionalExpectedNetReturn = when (normalizedSignal) {
+                "BULLISH_BIAS", "UP" -> expectedReturn - estimatedRoundTripCost
+                "BEARISH_BIAS", "DOWN" -> -expectedReturn - estimatedRoundTripCost
+                else -> null
             }
             val alreadyProcessed = db.rawQuery(
                 "SELECT 1 FROM paper_decisions WHERE symbol=? AND source_open_time=? LIMIT 1",

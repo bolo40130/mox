@@ -89,7 +89,8 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = now,
             marketTimeMillis = now + 1L
-        )
+        
+            expectedReturn = 0.01,)
         assertTrue(opened.executed)
         val position = store.positions().single()
         val event = FundingObservation(now + 2_000L, 0.001, 50_000.0)
@@ -181,7 +182,8 @@ class PaperTradingStoreInstrumentedTest {
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.90,
             price = 50_000.0, sourceOpenTime = frameOpen,
             marketTimeMillis = frameOpen + 1L
-        )
+        
+            expectedReturn = 0.01,)
         val candle = Candle(
             openTime = frameOpen, open = 50_000.0, high = 50_100.0,
             low = 49_900.0, close = 50_050.0, volume = 10.0,
@@ -247,7 +249,8 @@ class PaperTradingStoreInstrumentedTest {
                 probabilityUp = 0.95,
                 price = 50_000.0,
                 sourceOpenTime = System.currentTimeMillis() + 1_000L
-            )
+            
+            expectedReturn = 0.01,)
         }.exceptionOrNull()
 
         assertTrue(failure is IllegalArgumentException)
@@ -276,7 +279,8 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L
-        )
+        
+            expectedReturn = 0.01,)
         assertTrue(opened.executed)
         assertEquals(1, store.positions().size)
 
@@ -289,7 +293,8 @@ class PaperTradingStoreInstrumentedTest {
             sourceOpenTime = closedAt,
             markPrices = mapOf("BTCUSDT" to 40_000.0),
             marketTimeMillis = closedAt + 1L
-        )
+        
+            expectedReturn = 0.01,)
 
         assertTrue(closed.executed)
         assertEquals("SELL", closed.action)
@@ -315,7 +320,8 @@ class PaperTradingStoreInstrumentedTest {
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 50_000.0, sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L
-        )
+        
+            expectedReturn = 0.01,)
         assertTrue(opened.executed)
         assertEquals(1, store.positions().size)
 
@@ -336,7 +342,8 @@ class PaperTradingStoreInstrumentedTest {
             price = 40_000.0, sourceOpenTime = exitTime,
             markPrices = mapOf("BTCUSDT" to 40_000.0),
             marketTimeMillis = exitTime + 1L
-        )
+        
+            expectedReturn = 0.01,)
 
         assertTrue(closed.executed)
         assertEquals("SELL", closed.action)
@@ -361,7 +368,8 @@ class PaperTradingStoreInstrumentedTest {
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 50_000.0, sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L
-        )
+        
+            expectedReturn = 0.01,)
         assertTrue(opened.executed)
         assertEquals(100.0, store.trades().first().fee, 1e-6)
 
@@ -371,7 +379,8 @@ class PaperTradingStoreInstrumentedTest {
             price = 44_000.0, sourceOpenTime = exitTime,
             markPrices = mapOf("BTCUSDT" to 44_000.0),
             marketTimeMillis = exitTime + 1L
-        )
+        
+            expectedReturn = 0.01,)
 
         assertTrue(closed.executed)
         assertEquals(88.0, store.trades().first().fee, 1e-6)
@@ -400,7 +409,8 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L
-        )
+        
+            expectedReturn = 0.01,)
 
         assertTrue(execution.executed)
         val position = store.positions().single()
@@ -511,7 +521,8 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L
-        )
+        
+            expectedReturn = 0.01,)
         assertTrue(opened.executed)
 
         // The existing position is now above the deliberately lowered cap.
