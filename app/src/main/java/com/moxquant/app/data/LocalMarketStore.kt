@@ -171,8 +171,8 @@ data class ForecastEntity(
     val actualReturn: Double?,
     val actualDirection: Int?,
     val evaluatedAt: Long?,
-    val marketRegime: String = "UNKNOWN",
-    val riskLevel: String = "UNKNOWN"
+    val marketRegime: String? = null,
+    val riskLevel: String? = null
 )
 
 @Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class, MarkPriceCandleEntity::class], version = 6, exportSchema = false)
@@ -228,8 +228,8 @@ abstract class MoxDatabase : RoomDatabase() {
         }
         private val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(database: SupportSQLiteDatabase) {
-                database.execSQL("ALTER TABLE forecast_records ADD COLUMN marketRegime TEXT NOT NULL DEFAULT 'UNKNOWN'")
-                database.execSQL("ALTER TABLE forecast_records ADD COLUMN riskLevel TEXT NOT NULL DEFAULT 'UNKNOWN'")
+                database.execSQL("ALTER TABLE forecast_records ADD COLUMN marketRegime TEXT")
+                database.execSQL("ALTER TABLE forecast_records ADD COLUMN riskLevel TEXT")
             }
         }
         @Volatile private var INSTANCE: MoxDatabase? = null
@@ -363,7 +363,7 @@ class LocalMarketStore(context: Context) {
             ForecastRecord(it.id, it.symbol, it.interval, it.horizon, it.sourceOpenTime,
                 it.sourcePrice, it.probabilityUp, it.expectedReturn, it.expectedPrice,
                 it.lowerPrice, it.upperPrice, it.signal, it.actualReturn, it.actualDirection, it.evaluatedAt,
-                it.marketRegime, it.riskLevel)
+                it.marketRegime ?: "UNKNOWN", it.riskLevel ?: "UNKNOWN")
         }
 
     suspend fun evaluatePendingForecasts(
