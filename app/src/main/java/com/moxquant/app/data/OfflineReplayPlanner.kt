@@ -314,7 +314,7 @@ object OfflineReplayPlanner {
             rows.sortedBy { it.fundingTime }.filter { event ->
                 // Include an event exactly at the checkpoint: the unique funding
                 // ledger/cursor makes this safe when an earlier batch already booked it.
-                event.fundingTime >= checkpointTime &&
+                event.fundingTime > checkpointTime &&
                     event.fundingTime <= window.throughCloseTime
             }
         }

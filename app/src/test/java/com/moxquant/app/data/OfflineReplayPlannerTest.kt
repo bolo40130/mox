@@ -115,7 +115,7 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
-    fun fundingEventExactlyAtCheckpointIsIncludedForIdempotentLedgerDeduplication() {
+    fun fundingEventAtCheckpointIsCoverageAnchorAndIsNotReplayedAgain() {
         val window = OfflineReplayPlanner.planSynchronized(
             checkpointTime = 59_999L,
             endTime = 120_000L,
@@ -127,7 +127,7 @@ class OfflineReplayPlannerTest {
         val result = OfflineReplayPlanner.attachFundingEvents(
             window, 59_999L, mapOf("BTCUSDT" to listOf(event))
         )
-        assertEquals(listOf(event), result.frames.single().fundingEventsBySymbol["BTCUSDT"])
+        assertEquals(emptyList<FundingObservation>(), result.frames.single().fundingEventsBySymbol["BTCUSDT"])
     }
 
     @Test
