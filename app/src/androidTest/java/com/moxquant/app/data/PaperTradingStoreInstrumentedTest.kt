@@ -1142,4 +1142,58 @@ class PaperTradingStoreInstrumentedTest {
             ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
         )
     }
+
+
+    @Test
+    fun synchronizedReplayBatchRollsBackFrameLedgerAndCheckpointTogether() {
+        store.createAccount(10_000.0)
+        val checkpoint = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
+        val interval = 3_600_000L
+        val openTime = (checkpoint / interval + 1L) * interval
+        val closeTime = openTime + interval - 1L
+        val candle = Candle(
+            openTime = openTime,
+            open = 100.0,
+            high = 110.0,
+            low = 90.0,
+            close = 105.0,
+            volume = 0.0,
+            closeTime = closeTime
+        )
+        val frame = SynchronizedReplayFrame(
+            openTime = openTime,
+            closeTime = closeTime,
+            tradeCandles = mapOf("BTCUSDT" to candle),
+            markCandles = mapOf("BTCUSDT" to candle)
+        )
+        val snapshotsBefore = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_snapshots", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+
+        val failure = runCatching {
+            store.applySynchronizedReplayBatch(
+                expectedCheckpointTime = checkpoint,
+                endTime = closeTime + 1L,
+                intervalMillis = interval,
+                symbols = listOf("BTCUSDT"),
+                frames = listOf(frame),
+                expectedAccountGeneration = requireNotNull(store.accountGeneration())
+            ) {
+                store.settleReplayFrame(it)
+                throw IllegalStateException("Injected failure after frame settlement.")
+            }
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertEquals(checkpoint, requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime)
+        assertEquals("READY", requireNotNull(store.replayCheckpoint()).status)
+        val snapshotsAfter = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_snapshots", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(snapshotsBefore, snapshotsAfter)
+        assertTrue(store.positions().isEmpty())
+        assertTrue(store.trades().isEmpty())
+    }
+
+
 }

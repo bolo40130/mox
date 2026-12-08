@@ -312,8 +312,8 @@ object OfflineReplayPlanner {
             }
             validateFundingHistoryCoverage(checkpointTime, window.throughCloseTime, rows)
             rows.sortedBy { it.fundingTime }.filter { event ->
-                // Include an event exactly at the checkpoint: the unique funding
-                // ledger/cursor makes this safe when an earlier batch already booked it.
+                // An event exactly at the checkpoint is a coverage anchor only.
+                // The checkpoint advances atomically with settlement, so replay starts strictly after it.
                 event.fundingTime > checkpointTime &&
                     event.fundingTime <= window.throughCloseTime
             }
