@@ -201,6 +201,59 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun openingFundingDebitLiquidatesImmediatelyAtTheHistoricalOpeningMark() {
+        val frameOpen = System.currentTimeMillis() + 10_000L
+        val frameClose = frameOpen + 3_599_999L
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 200.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                maxExposureMultiple = 200.0
+            )
+        )
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.99,
+            price = 50_000.0,
+            sourceOpenTime = frameOpen - 2L,
+            marketTimeMillis = frameOpen - 1L,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+        val candle = Candle(
+            openTime = frameOpen,
+            open = 50_000.0,
+            high = 50_000.0,
+            low = 50_000.0,
+            close = 50_000.0,
+            volume = 10.0,
+            closeTime = frameClose
+        )
+        val frame = SynchronizedReplayFrame(
+            openTime = frameOpen,
+            closeTime = frameClose,
+            tradeCandles = mapOf("BTCUSDT" to candle),
+            markCandles = mapOf("BTCUSDT" to candle),
+            fundingEventsBySymbol = mapOf(
+                "BTCUSDT" to listOf(FundingObservation(frameOpen, 0.01, 50_000.0))
+            )
+        )
+
+        val forced = store.settleReplayFrame(frame)
+
+        assertEquals(listOf("BTCUSDT"), forced)
+        assertTrue(store.positions().isEmpty())
+        val liquidation = store.trades().first()
+        assertTrue(liquidation.signal.contains("LIQUIDATION"))
+        assertEquals(frameOpen, liquidation.createdAt)
+    }
+
+    @Test
     fun interiorFundingEventForCarriedPositionRejectsAmbiguousOhlcReplay() {
         val frameOpen = System.currentTimeMillis() + 5_000L
         val frameClose = frameOpen + 3_599_999L

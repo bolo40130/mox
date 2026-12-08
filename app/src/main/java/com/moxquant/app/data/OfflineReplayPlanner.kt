@@ -253,6 +253,43 @@ object OfflineReplayPlanner {
         .sortedWith(compareBy<Pair<String, FundingObservation>> { it.second.fundingTime }
             .thenBy { it.first })
 
+    const val MAX_FUNDING_EVENT_GAP_MILLIS: Long = 12L * 60L * 60L * 1000L
+
+    /**
+     * A successful HTTP response with an empty/partial array is not proof that
+     * no funding occurred. Require a prior observation and bounded event gaps
+     * across the replay interval before allowing its market checkpoint to move.
+     * Very early synthetic timestamps are exempt from the prior-event requirement.
+     */
+    fun validateFundingHistoryCoverage(
+        checkpointTime: Long,
+        throughTime: Long,
+        observations: List<FundingObservation>,
+        maxGapMillis: Long = MAX_FUNDING_EVENT_GAP_MILLIS
+    ) {
+        require(checkpointTime > 0L && throughTime >= checkpointTime)
+        require(maxGapMillis > 0L)
+        val times = observations.map { it.fundingTime }.distinct().sorted()
+        require(times.size == observations.size) { "Duplicate funding events prevent coverage validation." }
+        require(times.all { it > 0L }) { "Funding history contains an invalid timestamp." }
+        val prior = times.lastOrNull { it <= checkpointTime }
+        if (checkpointTime > maxGapMillis) {
+            require(prior != null && checkpointTime - prior <= maxGapMillis) {
+                "Funding history does not cover the replay checkpoint; replay is blocked."
+            }
+        }
+        var previous = prior ?: checkpointTime
+        times.filter { it > checkpointTime && it <= throughTime }.forEach { time ->
+            require(time - previous <= maxGapMillis) {
+                "Funding history contains a settlement gap; replay is blocked."
+            }
+            previous = time
+        }
+        require(throughTime - previous <= maxGapMillis) {
+            "Funding history does not cover the end of the replay window; replay is blocked."
+        }
+    }
+
     fun attachFundingEvents(
         window: SynchronizedReplayWindow,
         checkpointTime: Long,
@@ -268,11 +305,16 @@ object OfflineReplayPlanner {
             require(rows.map { it.fundingTime }.distinct().size == rows.size) {
                 "Duplicate funding events for $symbol; replay is blocked."
             }
-            rows.sortedBy { it.fundingTime }.filter { event ->
+            rows.forEach { event ->
                 require(event.fundingTime > 0L && event.fundingRate.isFinite() &&
                     event.markPrice.isFinite() && event.markPrice >= 0.0
                 ) { "Invalid historical funding event for $symbol." }
-                event.fundingTime > checkpointTime &&
+            }
+            validateFundingHistoryCoverage(checkpointTime, window.throughCloseTime, rows)
+            rows.sortedBy { it.fundingTime }.filter { event ->
+                // Include an event exactly at the checkpoint: the unique funding
+                // ledger/cursor makes this safe when an earlier batch already booked it.
+                event.fundingTime >= checkpointTime &&
                     event.fundingTime <= window.throughCloseTime
             }
         }

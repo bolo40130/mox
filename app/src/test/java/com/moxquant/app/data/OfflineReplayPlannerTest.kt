@@ -77,6 +77,60 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun fundingCoverageRequiresPriorEventAndRejectsMissingSettlementIntervals() {
+        val checkpoint = 100_000_000L
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateFundingHistoryCoverage(
+                checkpoint, checkpoint + 2L * OfflineReplayPlanner.MAX_FUNDING_EVENT_GAP_MILLIS,
+                emptyList()
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateFundingHistoryCoverage(
+                checkpoint, checkpoint + 10L,
+                listOf(FundingObservation(checkpoint - 13L * 60L * 60L * 1000L, 0.001, 100.0))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateFundingHistoryCoverage(
+                checkpoint, checkpoint + 20L * 60L * 60L * 1000L,
+                listOf(
+                    FundingObservation(checkpoint - 1L, 0.001, 100.0),
+                    FundingObservation(checkpoint + 13L * 60L * 60L * 1000L, 0.001, 100.0)
+                )
+            )
+        }
+    }
+
+    @Test
+    fun fundingCoverageAcceptsContinuousHistoryAcrossCheckpointAndWindow() {
+        val checkpoint = 100_000_000L
+        OfflineReplayPlanner.validateFundingHistoryCoverage(
+            checkpoint, checkpoint + 10L * 60L * 60L * 1000L,
+            listOf(
+                FundingObservation(checkpoint - 8L * 60L * 60L * 1000L, 0.001, 100.0),
+                FundingObservation(checkpoint + 8L * 60L * 60L * 1000L, 0.001, 101.0)
+            )
+        )
+    }
+
+    @Test
+    fun fundingEventExactlyAtCheckpointIsIncludedForIdempotentLedgerDeduplication() {
+        val window = OfflineReplayPlanner.planSynchronized(
+            checkpointTime = 59_999L,
+            endTime = 120_000L,
+            intervalMillis = 60_000L,
+            tradeCandlesBySymbol = mapOf("BTCUSDT" to listOf(candle(60_000L))),
+            markCandlesBySymbol = mapOf("BTCUSDT" to listOf(candle(60_000L)))
+        )
+        val event = FundingObservation(59_999L, 0.001, 100.0)
+        val result = OfflineReplayPlanner.attachFundingEvents(
+            window, 59_999L, mapOf("BTCUSDT" to listOf(event))
+        )
+        assertEquals(listOf(event), result.frames.single().fundingEventsBySymbol["BTCUSDT"])
+    }
+
+    @Test
     fun fundingTimelineRejectsDuplicatesInvalidRowsAndSymbolGaps() {
         val window = OfflineReplayPlanner.planSynchronized(
             59_999L, 120_000L, 60_000L,

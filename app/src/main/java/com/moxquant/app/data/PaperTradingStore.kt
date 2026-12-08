@@ -886,8 +886,27 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             // OHLC cannot establish whether it preceded a stop/liquidation touch.
             orderedFunding.filter { it.second.fundingTime == frame.openTime }
                 .forEach { (symbol, event) ->
-                    applyFunding(symbol, listOf(event), frame.markCandles.getValue(symbol).close)
+                    applyFunding(symbol, listOf(event), frame.markCandles.getValue(symbol).open)
                 }
+
+            // Funding at the candle open is an exchange-time event, not an
+            // end-of-bar estimate. Recheck every carried position immediately
+            // at its opening Mark Price after the funding ledger has changed.
+            // This also catches a gap liquidation before any intrabar OHLC path.
+            val openingMarks = frame.markCandles.mapValues { it.value.open } +
+                orderedFunding
+                    .filter { it.second.fundingTime == frame.openTime && it.second.markPrice > 0.0 }
+                    .associate { it.first to it.second.markPrice }
+            val liquidatedAtOpen = if (positions().isEmpty()) emptyList() else {
+                liquidateBreachedPositions(
+                    markPrices = openingMarks,
+                    maintenanceMarginRate = maintenanceMarginRate,
+                    liquidationFeeRate = liquidationFeeRate,
+                    spreadBpsBySymbol = spreadBpsBySymbol,
+                    marketTimeMillis = frame.openTime,
+                    recordSnapshot = false
+                )
+            }
 
             val currentPositions = positions()
             val stopLossPercent = settings().stopLossPercent
@@ -983,7 +1002,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             // Auto-replay normally records its frame snapshot in executeForecast.
             // If risk settlement forced an exit, the coordinator skips that forecast,
             // so this frame must still persist its final post-exit equity exactly once.
-            if (recordSnapshot || liquidated.isNotEmpty() || stopped.isNotEmpty() || liquidatedAfterFunding.isNotEmpty()) {
+            if (recordSnapshot || liquidatedAtOpen.isNotEmpty() || liquidated.isNotEmpty() || stopped.isNotEmpty() || liquidatedAfterFunding.isNotEmpty()) {
                 recordMarkToMarketSnapshot(
                     markPrices = frame.markCandles.mapValues { it.value.close },
                     minimumIntervalMillis = 0L,
@@ -991,7 +1010,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 )
             }
             db.setTransactionSuccessful()
-            return (liquidated + stopped + liquidatedAfterFunding).distinct()
+            return (liquidatedAtOpen + liquidated + stopped + liquidatedAfterFunding).distinct()
         } finally {
             db.endTransaction()
         }

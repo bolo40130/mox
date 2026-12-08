@@ -122,7 +122,11 @@ class MarketRepository(
         checkpointTime: Long,
         endTimeMillis: Long
     ): List<FundingObservation> {
-        val rows = api.fetchFundingHistoryBetween(symbol, checkpointTime, endTimeMillis)
+        // Include one maximum settlement interval before the replay watermark.
+        // The planner uses it to prove that the fetched funding timeline is continuous.
+        val historyStart = (checkpointTime - OfflineReplayPlanner.MAX_FUNDING_EVENT_GAP_MILLIS)
+            .coerceAtLeast(1L)
+        val rows = api.fetchFundingHistoryBetween(symbol, historyStart, endTimeMillis)
         local.saveReplayFunding(symbol, rows)
         return rows
     }
