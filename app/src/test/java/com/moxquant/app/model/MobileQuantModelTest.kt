@@ -92,7 +92,8 @@ class MobileQuantModelTest {
         assertTrue(prediction.upperPrice.isFinite())
         assertTrue(prediction.atrPercent.isFinite() && prediction.atrPercent >= 0.0)
         assertTrue(prediction.realizedVolatilityPercent.isFinite() && prediction.realizedVolatilityPercent >= 0.0)
-        assertTrue(prediction.marketRegime in setOf("TREND_UP", "TREND_DOWN", "RANGE", "HIGH_VOLATILITY"))
+        assertTrue(prediction.marketRegime in setOf("TREND_UP", "TREND_DOWN", "RANGE"))
+        assertTrue(prediction.riskLevel in setOf("NORMAL", "HIGH"))
         assertTrue(prediction.riskLevel in setOf("NORMAL", "HIGH"))
         assertTrue(prediction.atrPercentile in 0.0..100.0)
         assertTrue(prediction.contextGateReasons.all { it in setOf(

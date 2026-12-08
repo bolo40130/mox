@@ -684,8 +684,9 @@ object MobileQuantModel {
         val volatilityThreshold = trailing.sorted().getOrNull(((trailing.size - 1) * 0.90).toInt()) ?: 0.0
         val highVolatility = trailing.size >= 24 && currentAtrPercent > volatilityThreshold
         val emaSpread = abs(ema12[last] - ema50[last]) / max(close[last], 1e-12)
+        // Keep directional trend and volatility as orthogonal dimensions.
+        // A high-volatility market can still be trending up, down, or ranging.
         val regime = when {
-            highVolatility -> "HIGH_VOLATILITY"
             emaSpread >= 0.001 && ema12[last] > ema26[last] && ema26[last] > ema50[last] -> "TREND_UP"
             emaSpread >= 0.001 && ema12[last] < ema26[last] && ema26[last] < ema50[last] -> "TREND_DOWN"
             else -> "RANGE"
