@@ -466,6 +466,20 @@ object OfflineReplayPlanner {
      * replay checkpoints existed. Prefer the latest persisted equity snapshot;
      * account creation time is only a fallback for an account with no snapshots.
      */
+    /**
+     * The current replay frame opens immediately after the source candle closes.
+     * Its own final OHLC values are not available at decision time and must not
+     * enter the historical model feature window.
+     */
+    fun forecastSourceOpenTime(frameOpenTime: Long, intervalMillis: Long): Long {
+        require(frameOpenTime > 0L && intervalMillis > 0L)
+        val sourceOpen = Math.subtractExact(frameOpenTime, intervalMillis)
+        require(sourceOpen > 0L) {
+            "A preceding fully closed candle is required for historical AI inference."
+        }
+        return sourceOpen
+    }
+
     fun legacyCheckpointTime(latestLedgerEventTime: Long?, accountCreatedAt: Long?): Long {
         return latestLedgerEventTime?.takeIf { it > 0L }
             ?: accountCreatedAt?.takeIf { it > 0L }

@@ -292,6 +292,24 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun historicalForecastUsesImmediatelyPrecedingClosedCandle() {
+        assertEquals(
+            3_600_000L,
+            OfflineReplayPlanner.forecastSourceOpenTime(7_200_000L, 3_600_000L)
+        )
+    }
+
+    @Test
+    fun historicalForecastRejectsFrameWithoutAValidPriorCandle() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.forecastSourceOpenTime(3_600_000L, 3_600_000L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.forecastSourceOpenTime(7_200_000L, 0L)
+        }
+    }
+
+    @Test
     fun legacyCheckpointUsesLatestPersistedLedgerEventInsteadOfCurrentLaunchTime() {
         assertEquals(900_000L, OfflineReplayPlanner.legacyCheckpointTime(900_000L, 100_000L))
     }

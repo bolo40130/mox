@@ -187,19 +187,36 @@ class OfflineReplayCoordinator(
                 emptyMap()
             } else withContext(Dispatchers.Default) {
                 batch.associate { frame ->
-                    val primaryPrefix = (primaryHistory + frame.tradeCandles.getValue(autoSymbol))
+                    // Build this signal only from the last fully closed bar BEFORE
+                    // the current replay frame. Current-frame OHLC is future information.
+                    val sourceOpenTime = OfflineReplayPlanner.forecastSourceOpenTime(
+                        frame.openTime, intervalMillis
+                    )
+                    val signalCutoffTime = frame.openTime - 1L
+                    val primaryPrefix = primaryHistory
                         .asSequence()
-                        .filter { it.openTime <= frame.openTime }
+                        .filter { it.openTime < frame.openTime && it.closeTime <= signalCutoffTime }
                         .distinctBy { it.openTime }
                         .sortedBy { it.openTime }
                         .toList()
                         .takeLast(MAX_MODEL_CONTEXT_CANDLES)
                     val pairedPrefix = pairedHistory
-                        .filter { it.openTime <= frame.openTime }
+                        .filter { it.openTime < frame.openTime && it.closeTime <= signalCutoffTime }
+                        .sortedBy { it.openTime }
                         .takeLast(MAX_MODEL_CONTEXT_CANDLES)
-                    val fundingPrefix = fundingContext.filter { it.fundingTime <= frame.openTime }
-                    val openInterestPrefix = openInterestContext.filter { it.timestamp <= frame.openTime }
-                    val newsPrefix = newsContext.filter { it.publishedAt <= frame.openTime }
+                    check(primaryPrefix.lastOrNull()?.let {
+                        it.openTime == sourceOpenTime && it.closeTime == signalCutoffTime
+                    } == true) {
+                        "Historical primary signal candle is missing; refusing look-ahead or stale inference."
+                    }
+                    check(pairedPrefix.lastOrNull()?.let {
+                        it.openTime == sourceOpenTime && it.closeTime == signalCutoffTime
+                    } == true) {
+                        "Historical paired signal candle is missing; refusing misaligned cross-asset inference."
+                    }
+                    val fundingPrefix = fundingContext.filter { it.fundingTime <= signalCutoffTime }
+                    val openInterestPrefix = openInterestContext.filter { it.timestamp <= signalCutoffTime }
+                    val newsPrefix = newsContext.filter { it.publishedAt <= signalCutoffTime }
                     val asset = if (autoSymbol == "BTCUSDT") "BTC" else "ETH"
                     val forecast = MobileQuantModel.predict(
                         primaryPrefix, horizon, modelFile!!, asset,
@@ -207,8 +224,8 @@ class OfflineReplayCoordinator(
                     ) ?: throw IllegalStateException(
                         "Historical AI inference failed at ${frame.openTime}; no ledger batch was started."
                     )
-                    check(forecast.sourceOpenTime == frame.openTime) {
-                        "Historical AI model returned a stale or misaligned candle timestamp."
+                    check(forecast.sourceOpenTime == sourceOpenTime) {
+                        "Historical AI model did not use the immediately preceding fully closed candle."
                     }
                     frame.openTime to forecast
                 }
