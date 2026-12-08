@@ -208,7 +208,7 @@ object MobileQuantModel {
             "Need at least $minimumSamples valid samples for this horizon; sync a longer contiguous history"
         }
 
-        val minimumIndependentRows = 50
+        val minimumIndependentRows = 100
         val minimumSliceSpan = horizon.coerceAtLeast(1) * (minimumIndependentRows + 1)
         val trainEnd = (samples.size * 0.65).toInt().coerceIn(350, samples.size - 250)
         val calibrationEnd = (samples.size * 0.75).toInt()
@@ -236,7 +236,7 @@ object MobileQuantModel {
         val holdoutRows = nonOverlappingRows(samples.subList(holdoutStart, samples.size), horizon)
         require(trainRows.size >= 250 && calibrationRows.size >= minimumIndependentRows &&
             validationRows.size >= minimumIndependentRows && holdoutRows.size >= minimumIndependentRows) {
-            "Not enough independent horizon windows: need at least 50 each for calibration, validation and holdout; sync more history"
+            "Not enough independent horizon windows: need at least 100 each for calibration, validation and holdout; sync more history"
         }
 
         val means = DoubleArray(featureNames.size)
