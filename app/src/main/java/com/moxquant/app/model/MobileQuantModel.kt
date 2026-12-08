@@ -81,6 +81,11 @@ private data class Indicators(
     val macdSignal: DoubleArray,
     val context: MobileContextFeatures
 )
+private data class PlattCalibration(
+    val slope: Double,
+    val intercept: Double,
+    val fitSucceeded: Boolean
+)
 private data class ModelData(
     val asset: String,
     val horizon: Int,
@@ -91,6 +96,7 @@ private data class ModelData(
     val directionBias: Double,
     val calibrationA: Double,
     val calibrationB: Double,
+    val calibrationFitSucceeded: Boolean,
     val returnWeights: DoubleArray,
     val returnBias: Double,
     val returnMean: Double,
@@ -290,8 +296,9 @@ object MobileQuantModel {
         }
 
         val calibration = fitPlatt(calibrationRows, means, scales, directionWeights, directionBias)
-        val calibrationA = calibration.first
-        val calibrationB = calibration.second
+        val calibrationA = calibration.slope
+        val calibrationB = calibration.intercept
+        val calibrationFitSucceeded = calibration.fitSucceeded
         var validationCorrect = 0
         var validationTruePositive = 0
         var validationTrueNegative = 0
@@ -317,7 +324,8 @@ object MobileQuantModel {
             (validationTruePositive / (validationPositive * validationRows.size) +
                 validationTrueNegative / (validationNegative * validationRows.size)) / 2.0
         } else 0.0
-        val validationEdgeApproved = validationAccuracy > validationBaseline + 0.005 &&
+        val validationEdgeApproved = calibrationFitSucceeded &&
+            validationAccuracy > validationBaseline + 0.005 &&
             validationBalancedAccuracy > 0.5 &&
             validationBrier < validationBrierBaseline
         var correct = 0
@@ -354,11 +362,12 @@ object MobileQuantModel {
         val holdoutEdgeApproved = accuracy > baseline &&
             holdoutBalancedAccuracy > 0.5 &&
             brierScore < holdoutBrierBaseline
-        val edgeApproved = validationEdgeApproved && holdoutEdgeApproved
+        val edgeApproved = calibrationFitSucceeded && validationEdgeApproved && holdoutEdgeApproved
         residuals.sort()
         val model = ModelData(
             asset, horizon, intervalMillis,
-            means, scales, directionWeights, directionBias, calibrationA, calibrationB, returnWeights, returnBias,
+            means, scales, directionWeights, directionBias, calibrationA, calibrationB, calibrationFitSucceeded,
+            returnWeights, returnBias,
             returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
             accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier,
             returnMae, validationRows.size, holdoutRows.size,
@@ -854,24 +863,24 @@ object MobileQuantModel {
         scales: DoubleArray,
         weights: DoubleArray,
         bias: Double
-    ): Pair<Double, Double> {
+    ): PlattCalibration {
         // Calibration must use the naturally distributed, unweighted calibration slice.
         // Its empirical class prevalence lets the intercept correct the prior shift caused
         // by class-weighted base-model training.
         if (rows.size < 50 || rows.count { it.direction > .5 } < 10 ||
-            rows.count { it.direction <= .5 } < 10) return 1.0 to 0.0
+            rows.count { it.direction <= .5 } < 10) return PlattCalibration(1.0, 0.0, false)
         val logits = DoubleArray(rows.size) { index ->
             val x = normalize(rows[index].x, means, scales)
             dot(weights, x) + bias
         }
-        if (logits.any { !it.isFinite() }) return 1.0 to 0.0
+        if (logits.any { !it.isFinite() }) return PlattCalibration(1.0, 0.0, false)
         val labels = DoubleArray(rows.size) { rows[it].direction }
         val logitMean = logits.average()
         val logitVariance = logits.sumOf { (it - logitMean) * (it - logitMean) } / logits.size
         val logitScale = sqrt(logitVariance)
         // A near-constant base score contains no useful scale information to calibrate.
         if (!logitMean.isFinite() || !logitScale.isFinite() || logitScale < 1e-8) {
-            return 1.0 to 0.0
+            return PlattCalibration(1.0, 0.0, false)
         }
         val standardized = DoubleArray(logits.size) { (logits[it] - logitMean) / logitScale }
         var normalizedSlope = 1.0
@@ -894,9 +903,13 @@ object MobileQuantModel {
         }
         val rawSlope = normalizedSlope / logitScale
         val rawIntercept = normalizedIntercept - rawSlope * logitMean
-        if (!rawSlope.isFinite() || !rawIntercept.isFinite()) return 1.0 to 0.0
+        if (!rawSlope.isFinite() || !rawIntercept.isFinite()) return PlattCalibration(1.0, 0.0, false)
         // Keep serialized coefficients finite and prevent extreme calibration transforms.
-        return rawSlope.coerceIn(0.001, 100.0) to rawIntercept.coerceIn(-50.0, 50.0)
+        return PlattCalibration(
+            rawSlope.coerceIn(0.001, 100.0),
+            rawIntercept.coerceIn(-50.0, 50.0),
+            true
+        )
     }
 
     private fun normalize(x: DoubleArray, means: DoubleArray, scales: DoubleArray) =
@@ -931,6 +944,7 @@ object MobileQuantModel {
         .put("directionBias", model.directionBias)
         .put("calibrationA", model.calibrationA)
         .put("calibrationB", model.calibrationB)
+        .put("calibrationFitSucceeded", model.calibrationFitSucceeded)
         .put("returnWeights", JSONArray(model.returnWeights.toList()))
         .put("returnBias", model.returnBias)
         .put("returnMean", model.returnMean)
@@ -961,7 +975,8 @@ object MobileQuantModel {
         return ModelData(
             json.getString("asset"), json.getInt("horizon"), json.getLong("intervalMillis"),
             array("means"), array("scales"), array("directionWeights"), json.getDouble("directionBias"),
-            json.getDouble("calibrationA"), json.getDouble("calibrationB"), array("returnWeights"), json.getDouble("returnBias"), json.getDouble("returnMean"),
+            json.getDouble("calibrationA"), json.getDouble("calibrationB"),
+            json.optBoolean("calibrationFitSucceeded", false), array("returnWeights"), json.getDouble("returnBias"), json.getDouble("returnMean"),
             json.getDouble("returnScale"), json.getDouble("residualLow"), json.getDouble("residualHigh"),
             json.getDouble("accuracy"), json.getDouble("baseline"), json.getDouble("brier"),
             json.getDouble("validationAccuracy"), json.getDouble("validationBaseline"),
@@ -989,7 +1004,7 @@ object MobileQuantModel {
                 model.returnScale > 0.0 && model.returnMae >= 0.0 &&
                     model.validationIndependentSamples >= 50 && model.holdoutIndependentSamples >= 50 &&
                     model.calibrationA > 0.0 && model.residualLow <= model.residualHigh &&
-                    (!model.edgeApproved || model.validationEdgeApproved)
+                    (!model.edgeApproved || (model.validationEdgeApproved && model.calibrationFitSucceeded))
             ) { "Local model calibration or approval state is invalid" }
             require(listOf(model.accuracy, model.baseline, model.brier, model.validationAccuracy,
                 model.validationBaseline, model.validationBrier).all { it in 0.0..1.0 }) {

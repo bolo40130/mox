@@ -57,6 +57,7 @@ class MobileQuantModelTest {
         assertTrue(savedModel.getDouble("calibrationA") in 0.001..100.0)
         assertTrue(savedModel.getDouble("calibrationB").isFinite())
         assertTrue(savedModel.getDouble("calibrationB") in -50.0..50.0)
+        assertTrue(!savedModel.getBoolean("edgeApproved") || savedModel.getBoolean("calibrationFitSucceeded"))
         assertTrue(result.validationIndependentSamples >= 50)
         assertTrue(result.holdoutIndependentSamples >= 50)
         val prediction = requireNotNull(forecast)
@@ -103,6 +104,10 @@ class MobileQuantModelTest {
         assertEquals(0, gatedBacktest.trades)
         assertFalse(gatedBacktest.edgeApproved)
 
+        val calibrationRejected = JSONObject(modelFile.readText(Charsets.UTF_8))
+            .put("calibrationFitSucceeded", false)
+        modelFile.writeText(calibrationRejected.toString(), Charsets.UTF_8)
+        assertFalse(MobileQuantModel.isTradingApproved(modelFile, "BTC", "5m", 4))
         val corrupted = JSONObject(modelFile.readText(Charsets.UTF_8))
             .put("directionWeights", JSONArray())
         modelFile.writeText(corrupted.toString(), Charsets.UTF_8)
