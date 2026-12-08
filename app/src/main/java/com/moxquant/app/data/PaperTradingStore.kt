@@ -223,10 +223,13 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         symbol: String,
         eventTime: Long,
         eventType: String,
-        eventOrder: Int = 0
+        eventOrder: Int = 0,
+        snapshotOverride: DoubleArray? = null,
+        snapshotOverrideProvided: Boolean = false
     ) {
         require(eventTime > 0L && symbol.isNotBlank() && eventType.isNotBlank() && eventOrder >= 0)
-        val state = db.rawQuery(
+        require(!snapshotOverrideProvided || snapshotOverride == null || snapshotOverride.size == 5)
+        val state = if (snapshotOverrideProvided) snapshotOverride else db.rawQuery(
             "SELECT quantity,average_entry,leverage,isolated_margin,accumulated_funding " +
                 "FROM paper_positions WHERE symbol=?",
             arrayOf(symbol)
@@ -1452,9 +1455,20 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                         arrayOf(updatedFunding, symbol))
                     total += payment
                 }
-                // Every exchange funding event is an ordered position snapshot, even
-                // when the position was flat or the rounded payment is zero.
-                recordPositionEvent(db, symbol, event.fundingTime, "FUNDING", eventOrder)
+                // Preserve the position state at the funding timestamp. The current
+                // database row may already represent a later OPEN when this event
+                // is being backfilled for a previously flat interval.
+                val fundingSnapshot = snapshot?.let {
+                    doubleArrayOf(
+                        it.quantity, it.averageEntry, it.leverage, it.isolatedMargin,
+                        it.accumulatedFunding + payment
+                    )
+                }
+                recordPositionEvent(
+                    db, symbol, event.fundingTime, "FUNDING", eventOrder,
+                    snapshotOverride = fundingSnapshot,
+                    snapshotOverrideProvided = true
+                )
                 latest = event.fundingTime
             }
 
