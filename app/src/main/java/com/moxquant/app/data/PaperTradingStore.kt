@@ -866,6 +866,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     put("decision_id", decisionId); put("created_at", marketTimeMillis)
                 })
                 db.delete("paper_positions", "symbol=?", arrayOf(position.symbol))
+                recordPositionEvent(db, position.symbol, marketTimeMillis, "STOP_LOSS")
                 stopped += position.symbol
             }
             if (stopped.isNotEmpty()) {
@@ -1812,6 +1813,16 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                         put("updated_at", marketTimeMillis)
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
+                recordPositionEvent(
+                    db, symbol, marketTimeMillis,
+                    when {
+                        abs(current) < 1e-12 -> "OPEN"
+                        abs(nextQuantity) < 1e-12 -> "CLOSE"
+                        current * nextQuantity < 0.0 -> "REVERSE"
+                        abs(nextQuantity) > abs(current) -> "INCREASE"
+                        else -> "REDUCE"
+                    }
+                )
                 orderId = db.insertOrThrow("paper_trades", null, ContentValues().apply {
                     put("symbol", symbol); put("side", action); put("quantity", quantity); put("price", executionPrice)
                     put("notional", notional); put("fee", fee); put("realized_pnl", realized)
@@ -2090,6 +2101,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     put("decision_id", decisionId); put("created_at", now)
                 })
                 db.delete("paper_positions", "symbol=?", arrayOf(position.symbol))
+                recordPositionEvent(db, position.symbol, now, "LIQUIDATION")
                 liquidated += position.symbol
             }
             if (liquidated.isNotEmpty()) {
