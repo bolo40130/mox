@@ -37,7 +37,11 @@ data class MobileTrainingResult(
     val validationCalibrationError: Double,
     val holdoutCalibrationError: Double,
     val holdoutAccuracyLower95: Double,
-    val holdoutAccuracyUpper95: Double
+    val holdoutAccuracyUpper95: Double,
+    val trainingUpRate: Double,
+    val calibrationUpRate: Double,
+    val validationUpRate: Double,
+    val holdoutUpRate: Double
 )
 
 data class MobileBacktestResult(
@@ -66,6 +70,10 @@ data class MobileForecast(
     val validationBrier: Double,
     val validationCalibrationError: Double,
     val holdoutCalibrationError: Double,
+    val trainingUpRate: Double,
+    val calibrationUpRate: Double,
+    val validationUpRate: Double,
+    val holdoutUpRate: Double,
     val validationIndependentSamples: Int,
     val holdoutIndependentSamples: Int,
     val atrPercent: Double,
@@ -119,6 +127,10 @@ private data class ModelData(
     val validationBrier: Double,
     val validationCalibrationError: Double,
     val holdoutCalibrationError: Double,
+    val trainingUpRate: Double,
+    val calibrationUpRate: Double,
+    val validationUpRate: Double,
+    val holdoutUpRate: Double,
     val returnMae: Double,
     val validationIndependentSamples: Int,
     val holdoutIndependentSamples: Int,
@@ -253,6 +265,10 @@ object MobileQuantModel {
             scales[j] = max(sqrt(variance), 1e-8)
         }
 
+        val trainingUpRate = trainRows.count { it.direction > 0.5 }.toDouble() / trainRows.size
+        val calibrationUpRate = calibrationRows.count { it.direction > 0.5 }.toDouble() / calibrationRows.size
+        val validationUpRate = validationRows.count { it.direction > 0.5 }.toDouble() / validationRows.size
+        val holdoutUpRate = holdoutRows.count { it.direction > 0.5 }.toDouble() / holdoutRows.size
         val positiveCount = trainRows.count { it.direction > 0.5 }
         val negativeCount = trainRows.size - positiveCount
         require(positiveCount > 10 && negativeCount > 10) { "Training history has too few examples in one direction" }
@@ -391,7 +407,8 @@ object MobileQuantModel {
             returnWeights, returnBias,
             returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
             accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier,
-            validationCalibrationError, holdoutCalibrationError, returnMae,
+            validationCalibrationError, holdoutCalibrationError,
+            trainingUpRate, calibrationUpRate, validationUpRate, holdoutUpRate, returnMae,
             validationRows.size, holdoutRows.size,
             validationEdgeApproved, edgeApproved
         )
@@ -412,7 +429,8 @@ object MobileQuantModel {
             validationRows.size, holdoutRows.size,
             validationAccuracyInterval.first, validationAccuracyInterval.second,
             validationCalibrationError, holdoutCalibrationError,
-            holdoutAccuracyInterval.first, holdoutAccuracyInterval.second)
+            holdoutAccuracyInterval.first, holdoutAccuracyInterval.second,
+            trainingUpRate, calibrationUpRate, validationUpRate, holdoutUpRate)
     }
 
     fun backtest(
@@ -620,6 +638,7 @@ object MobileQuantModel {
             signal, model.accuracy, model.baseline, model.brier, model.returnMae,
             model.validationAccuracy, model.validationBaseline, model.validationBrier,
             model.validationCalibrationError, model.holdoutCalibrationError,
+            model.trainingUpRate, model.calibrationUpRate, model.validationUpRate, model.holdoutUpRate,
             model.validationIndependentSamples, model.holdoutIndependentSamples,
             xRaw[11] * 100.0, xRaw[13] * 100.0,
             marketContext.regime, marketContext.riskLevel, marketContext.atrPercentile,
@@ -994,7 +1013,7 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 9)
+        .put("version", 10)
         .put("asset", model.asset)
         .put("horizon", model.horizon)
         .put("intervalMillis", model.intervalMillis)
@@ -1020,6 +1039,10 @@ object MobileQuantModel {
         .put("validationBrier", model.validationBrier)
         .put("validationCalibrationError", model.validationCalibrationError)
         .put("holdoutCalibrationError", model.holdoutCalibrationError)
+        .put("trainingUpRate", model.trainingUpRate)
+        .put("calibrationUpRate", model.calibrationUpRate)
+        .put("validationUpRate", model.validationUpRate)
+        .put("holdoutUpRate", model.holdoutUpRate)
         .put("returnMae", model.returnMae)
         .put("validationIndependentSamples", model.validationIndependentSamples)
         .put("holdoutIndependentSamples", model.holdoutIndependentSamples)
@@ -1030,7 +1053,7 @@ object MobileQuantModel {
         fun array(name: String) = json.getJSONArray(name).let { values ->
             DoubleArray(values.length()) { values.getDouble(it) }
         }
-        require(json.optInt("version") == 9) { "Unsupported local model version" }
+        require(json.optInt("version") == 10) { "Unsupported local model version" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"
@@ -1045,6 +1068,8 @@ object MobileQuantModel {
             json.getDouble("validationAccuracy"), json.getDouble("validationBaseline"),
             json.getDouble("validationBrier"),
             json.getDouble("validationCalibrationError"), json.getDouble("holdoutCalibrationError"),
+            json.getDouble("trainingUpRate"), json.getDouble("calibrationUpRate"),
+            json.getDouble("validationUpRate"), json.getDouble("holdoutUpRate"),
             json.getDouble("returnMae"),
             json.getInt("validationIndependentSamples"), json.getInt("holdoutIndependentSamples"),
             json.getBoolean("validationEdgeApproved"), json.getBoolean("edgeApproved")
@@ -1063,9 +1088,15 @@ object MobileQuantModel {
                 model.returnMean, model.returnScale, model.residualLow, model.residualHigh,
                 model.accuracy, model.baseline, model.brier, model.validationAccuracy,
                 model.validationBaseline, model.validationBrier,
-                model.validationCalibrationError, model.holdoutCalibrationError, model.returnMae
+                model.validationCalibrationError, model.holdoutCalibrationError,
+                model.trainingUpRate, model.calibrationUpRate, model.validationUpRate, model.holdoutUpRate,
+                model.returnMae
             )
             require(scalars.all { value -> value.isFinite() }) { "Local model contains non-finite values" }
+            require(
+                model.trainingUpRate in 0.0..1.0 && model.calibrationUpRate in 0.0..1.0 &&
+                    model.validationUpRate in 0.0..1.0 && model.holdoutUpRate in 0.0..1.0
+            ) { "Local model class-balance diagnostics are invalid" }
             require(
                 model.returnScale > 0.0 && model.returnMae >= 0.0 &&
                     model.validationIndependentSamples >= 100 && model.holdoutIndependentSamples >= 100 &&

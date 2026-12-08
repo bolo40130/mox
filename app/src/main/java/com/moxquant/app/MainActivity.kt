@@ -1836,6 +1836,10 @@ private fun ForecastPage(
                     Spacer(Modifier.height(6.dp))
                     Text((if (isEnglish) "Empirical residual range: $" else "历史残差区间：$") + formatPrice(forecast.lowerPrice) + " – $" +
                         formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
+                    Text((if (isEnglish) "Up-label rate train/cal/val/test " else "上涨样本占比 训练/校准/验证/样本外 ") +
+                        listOf(forecast.trainingUpRate, forecast.calibrationUpRate, forecast.validationUpRate, forecast.holdoutUpRate)
+                            .joinToString("/") { String.format(Locale.US, "%.1f%%", it * 100) },
+                        color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
                     Text((if (isEnglish) "Validation " else "验证集准确率 ") + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
                         (if (isEnglish) " vs baseline " else " · 基线 ") + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
                         (if (isEnglish) " · Holdout acc " else " · 样本外准确率 ") + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
