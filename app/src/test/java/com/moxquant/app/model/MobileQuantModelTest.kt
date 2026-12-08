@@ -16,6 +16,16 @@ import org.junit.Test
 
 class MobileQuantModelTest {
     @Test
+    fun directionAndReturnHeadsMustAgreeBeforeEmittingDirectionalSignal() {
+        assertTrue(MobileQuantModel.returnDirectionConsistent("UP", 0.01))
+        assertTrue(MobileQuantModel.returnDirectionConsistent("DOWN", -0.01))
+        assertFalse(MobileQuantModel.returnDirectionConsistent("UP", -0.01))
+        assertFalse(MobileQuantModel.returnDirectionConsistent("DOWN", 0.01))
+        assertFalse(MobileQuantModel.returnDirectionConsistent("UP", Double.NaN))
+        assertTrue(MobileQuantModel.returnDirectionConsistent("NO_EDGE", 0.0))
+    }
+
+    @Test
     fun returnForecastApprovalRequiresValidationAndHoldoutToBeatZeroBaseline() {
         assertTrue(MobileQuantModel.returnForecastPasses(0.008, 0.010, 0.009, 0.011))
         assertFalse(MobileQuantModel.returnForecastPasses(0.010, 0.010, 0.009, 0.011))

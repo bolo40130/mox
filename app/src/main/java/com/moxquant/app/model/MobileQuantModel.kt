@@ -151,6 +151,16 @@ private data class ModelData(
 )
 
 object MobileQuantModel {
+    /** Direction and return heads must not issue contradictory directional signals. */
+    internal fun returnDirectionConsistent(signal: String, expectedReturn: Double): Boolean {
+        if (!expectedReturn.isFinite()) return false
+        return when (signal.uppercase()) {
+            "BULLISH_BIAS", "UP" -> expectedReturn > 0.0
+            "BEARISH_BIAS", "DOWN" -> expectedReturn < 0.0
+            else -> true
+        }
+    }
+
     /** Require a meaningful (>=1%) MAE improvement over predicting zero return on both unseen slices. */
     internal fun returnForecastPasses(
         validationMae: Double,
@@ -662,6 +672,9 @@ object MobileQuantModel {
         }
         val gateReasons = mutableListOf<String>()
         if (candidateSignal != "NO_EDGE") {
+            if (!returnDirectionConsistent(candidateSignal, expectedReturn)) {
+                gateReasons.add("RETURN_DIRECTION_CONFLICT")
+            }
             if (marketContext.riskLevel == "HIGH") gateReasons.add("HIGH_VOLATILITY")
             if (candidateSignal == "BULLISH_BIAS" && marketContext.regime == "TREND_DOWN") {
                 gateReasons.add("CONFLICTING_TREND")
