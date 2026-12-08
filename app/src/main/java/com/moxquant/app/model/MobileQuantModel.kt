@@ -189,16 +189,17 @@ object MobileQuantModel {
 
     /**
      * Backtest entry gate mirrors the live ledger's directional expected-net-return
-     * check. feeBps and slippageBps are per-side assumptions, so both sides are
-     * charged for a complete entry/exit round trip. Historical spread is not
-     * available in this replay and must not be presented as observed spread.
+     * check. Entry and exit fee rates are independent; assumedSpreadBps is a
+     * round-trip spread assumption because historical bid/ask data is unavailable.
      */
     internal fun backtestPosition(
         probabilityUp: Double,
         expectedReturn: Double,
         modelApproved: Boolean,
-        feeBps: Double,
-        slippageBps: Double,
+        openFeeBps: Double,
+        closeFeeBps: Double,
+        feesEnabled: Boolean = true,
+        assumedSpreadBps: Double = 4.0,
         marketRegime: String = "RANGE",
         marketRiskLevel: String = "NORMAL",
         nearSupport: Boolean = false,
@@ -206,8 +207,9 @@ object MobileQuantModel {
     ): Int {
         if (!modelApproved || !probabilityUp.isFinite() || probabilityUp !in 0.0..1.0 ||
             !expectedReturn.isFinite() || expectedReturn !in -0.95..0.95 ||
-            !feeBps.isFinite() || feeBps < 0.0 ||
-            !slippageBps.isFinite() || slippageBps < 0.0
+            !openFeeBps.isFinite() || openFeeBps < 0.0 ||
+            !closeFeeBps.isFinite() || closeFeeBps < 0.0 ||
+            !assumedSpreadBps.isFinite() || assumedSpreadBps < 0.0
         ) return 0
         val direction = when {
             probabilityUp >= 0.58 -> 1
@@ -224,7 +226,9 @@ object MobileQuantModel {
         if (direction < 0 && marketRegime == "TREND_UP") return 0
         if (direction > 0 && nearResistance) return 0
         if (direction < 0 && nearSupport) return 0
-        val estimatedRoundTripCost = 2.0 * (feeBps + slippageBps) / 10_000.0
+        val estimatedRoundTripCost = (
+            (if (feesEnabled) openFeeBps + closeFeeBps else 0.0) + assumedSpreadBps
+        ) / 10_000.0
         if (direction * expectedReturn <= estimatedRoundTripCost) return 0
         return direction
     }
@@ -567,12 +571,17 @@ object MobileQuantModel {
         openInterestRows: List<OpenInterestObservation> = emptyList(),
         newsRows: List<NewsHeadline> = emptyList(),
         otherAssetCandles: List<Candle> = emptyList(),
-        feeBps: Double = 5.0,
-        slippageBps: Double = 2.0
+        openFeeBps: Double = 7.0,
+        closeFeeBps: Double = 7.0,
+        feesEnabled: Boolean = true,
+        assumedSpreadBps: Double = 4.0
     ): MobileBacktestResult? {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
-        if (!feeBps.isFinite() || feeBps < 0.0 || !slippageBps.isFinite() || slippageBps < 0.0) {
-            throw IllegalArgumentException("Fees and slippage must be finite, non-negative basis points")
+        if (!openFeeBps.isFinite() || openFeeBps < 0.0 ||
+            !closeFeeBps.isFinite() || closeFeeBps < 0.0 ||
+            !assumedSpreadBps.isFinite() || assumedSpreadBps < 0.0
+        ) {
+            throw IllegalArgumentException("Entry/exit fees and assumed spread must be finite, non-negative basis points")
         }
         if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
         val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
@@ -650,7 +659,7 @@ object MobileQuantModel {
             val position = backtestPosition(
                 probability, expectedReturnFromEntry,
                 model.edgeApproved && model.returnForecastApproved,
-                feeBps, slippageBps,
+                openFeeBps, closeFeeBps, feesEnabled, assumedSpreadBps,
                 marketContext.regime, marketContext.riskLevel,
                 marketContext.nearSupport, marketContext.nearResistance
             )
@@ -664,7 +673,9 @@ object MobileQuantModel {
                         fundingPrefix[fundingEnd] - fundingPrefix[fundingStart],
                         entryPrice, position
                     )
-                    val costs = 2.0 * (feeBps + slippageBps) / 10_000.0
+                    val costs = (
+                        (if (feesEnabled) openFeeBps + closeFeeBps else 0.0) + assumedSpreadBps
+                    ) / 10_000.0
                     netReturns.add((marketReturn - costs - fundingCost).coerceAtLeast(-1.0))
                     nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
             }

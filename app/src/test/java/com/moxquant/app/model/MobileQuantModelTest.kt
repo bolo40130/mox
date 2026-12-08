@@ -27,21 +27,24 @@ class MobileQuantModelTest {
 
     @Test
     fun backtestEntryRequiresDirectionalReturnAndPositiveNetReturnAfterRoundTripCosts() {
-        // 5 bps fee + 2 bps slippage on each side = 14 bps round trip.
-        assertEquals(1, MobileQuantModel.backtestPosition(.80, .0020, true, 5.0, 2.0))
-        assertEquals(-1, MobileQuantModel.backtestPosition(.20, -.0020, true, 5.0, 2.0))
-        assertEquals(0, MobileQuantModel.backtestPosition(.80, .0014, true, 5.0, 2.0))
-        assertEquals(0, MobileQuantModel.backtestPosition(.80, -.01, true, 5.0, 2.0))
-        assertEquals(0, MobileQuantModel.backtestPosition(.20, .01, true, 5.0, 2.0))
-        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, false, 5.0, 2.0))
-        assertEquals(0, MobileQuantModel.backtestPosition(.50, .01, true, 5.0, 2.0))
-        assertEquals(0, MobileQuantModel.backtestPosition(Double.NaN, .01, true, 5.0, 2.0))
-        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, true, 5.0, 2.0, "TREND_DOWN"))
-        assertEquals(0, MobileQuantModel.backtestPosition(.20, -.01, true, 5.0, 2.0, "TREND_UP"))
-        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, true, 5.0, 2.0, "RANGE", "HIGH"))
-        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, true, 5.0, 2.0, nearResistance = true))
-        assertEquals(0, MobileQuantModel.backtestPosition(.20, -.01, true, 5.0, 2.0, nearSupport = true))
-        assertEquals(1, MobileQuantModel.backtestPosition(.80, .01, true, 5.0, 2.0, "TREND_UP"))
+        // 7 bps entry + 7 bps exit + 4 bps assumed round-trip spread = 18 bps.
+        assertEquals(1, MobileQuantModel.backtestPosition(.80, .0020, true, 7.0, 7.0))
+        assertEquals(-1, MobileQuantModel.backtestPosition(.20, -.0020, true, 7.0, 7.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .0018, true, 7.0, 7.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, -.01, true, 7.0, 7.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.20, .01, true, 7.0, 7.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, false, 7.0, 7.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.50, .01, true, 7.0, 7.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(Double.NaN, .01, true, 7.0, 7.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, true, 7.0, 7.0, marketRegime = "TREND_DOWN"))
+        assertEquals(0, MobileQuantModel.backtestPosition(.20, -.01, true, 7.0, 7.0, marketRegime = "TREND_UP"))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, true, 7.0, 7.0, marketRiskLevel = "HIGH"))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, true, 7.0, 7.0, nearResistance = true))
+        assertEquals(0, MobileQuantModel.backtestPosition(.20, -.01, true, 7.0, 7.0, nearSupport = true))
+        assertEquals(1, MobileQuantModel.backtestPosition(.80, .01, true, 7.0, 7.0, marketRegime = "TREND_UP"))
+        assertEquals(1, MobileQuantModel.backtestPosition(
+            .80, .001, true, 7.0, 7.0, feesEnabled = false, assumedSpreadBps = 4.0
+        ))
     }
 
     @Test
