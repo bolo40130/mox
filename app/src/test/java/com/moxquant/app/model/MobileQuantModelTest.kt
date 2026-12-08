@@ -18,7 +18,7 @@ class MobileQuantModelTest {
     @Test
     fun trainsAndReloadsLocalModelFromChronologicalCandles() {
         val random = Random(20261129)
-        val candles = (0 until 2_500).map { index ->
+        val candles = (0 until 5_000).map { index ->
             val previous = 100.0 + (index - 1).coerceAtLeast(0) * 0.001 +
                 sin((index - 1).coerceAtLeast(0) / 17.0) * 1.8 +
                 random.nextDouble(-0.08, 0.08)
@@ -58,8 +58,14 @@ class MobileQuantModelTest {
         assertTrue(savedModel.getDouble("calibrationB").isFinite())
         assertTrue(savedModel.getDouble("calibrationB") in -50.0..50.0)
         assertTrue(!savedModel.getBoolean("edgeApproved") || savedModel.getBoolean("calibrationFitSucceeded"))
-        assertTrue(result.validationIndependentSamples >= 50)
-        assertTrue(result.holdoutIndependentSamples >= 50)
+        assertTrue(result.validationIndependentSamples >= 100)
+        assertTrue(result.validationAccuracyLower95 in 0.0..1.0)
+        assertTrue(result.validationAccuracyUpper95 in 0.0..1.0)
+        assertTrue(result.validationAccuracyLower95 <= result.validationAccuracyUpper95)
+        assertTrue(result.holdoutIndependentSamples >= 100)
+        assertTrue(result.holdoutAccuracyLower95 in 0.0..1.0)
+        assertTrue(result.holdoutAccuracyUpper95 in 0.0..1.0)
+        assertTrue(result.holdoutAccuracyLower95 <= result.holdoutAccuracyUpper95)
         val prediction = requireNotNull(forecast)
         assertEquals(result.validationIndependentSamples, prediction.validationIndependentSamples)
         assertEquals(result.holdoutIndependentSamples, prediction.holdoutIndependentSamples)

@@ -31,7 +31,11 @@ data class MobileTrainingResult(
     val validationBrier: Double,
     val edgeApproved: Boolean,
     val validationIndependentSamples: Int,
-    val holdoutIndependentSamples: Int
+    val holdoutIndependentSamples: Int,
+    val validationAccuracyLower95: Double,
+    val validationAccuracyUpper95: Double,
+    val holdoutAccuracyLower95: Double,
+    val holdoutAccuracyUpper95: Double
 )
 
 data class MobileBacktestResult(
@@ -179,7 +183,7 @@ object MobileQuantModel {
         otherAssetCandles: List<Candle> = emptyList()
     ): MobileTrainingResult {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
-        val minimumCandles = max(750 + horizon, 550 + 11 * horizon)
+        val minimumCandles = max(1_250 + horizon, 1_100 * horizon + 150)
         require(candles.size >= minimumCandles) { "At least $minimumCandles candles are required for this horizon and separate validation slices" }
         require(otherAssetCandles.size >= minimumCandles) { "Sync at least $minimumCandles paired BTC/ETH candles for cross-asset context" }
         require(asset in setOf("BTC", "ETH")) { "Asset must be BTC or ETH" }
@@ -196,7 +200,10 @@ object MobileQuantModel {
             hasPairedCandleAt(ordered[samples.first().candleIndex].openTime, otherAssetCandles, intervalMillis) &&
                 hasPairedCandleAt(ordered[samples.last().candleIndex].openTime, otherAssetCandles, intervalMillis)
         ) { "Paired-market history must cover the full training and evaluation range" }
-        val minimumSamples = max(700, 500 + 10 * horizon)
+        // 100 non-overlapping outcome windows per calibration, validation and holdout
+        // slice. This is a minimum evidence floor, not a claim that market outcomes
+        // are fully independent or that the resulting accuracy will generalize.
+        val minimumSamples = max(1_250, 1_100 * horizon + 100)
         require(samples.size >= minimumSamples) {
             "Need at least $minimumSamples valid samples for this horizon; sync a longer contiguous history"
         }
@@ -315,6 +322,7 @@ object MobileQuantModel {
             validationBrierSum += (probability - row.direction) * (probability - row.direction)
         }
         val validationAccuracy = validationCorrect.toDouble() / validationRows.size
+        val validationAccuracyInterval = wilsonInterval(validationCorrect, validationRows.size)
         val validationBrier = validationBrierSum / validationRows.size
         val validationPositive = validationRows.count { it.direction > .5 }.toDouble() / validationRows.size
         val validationNegative = 1.0 - validationPositive
@@ -349,6 +357,7 @@ object MobileQuantModel {
             residuals.add(row.futureReturn - predictedReturn)
         }
         val accuracy = correct.toDouble() / holdoutRows.size
+        val holdoutAccuracyInterval = wilsonInterval(correct, holdoutRows.size)
         val brierScore = brier / holdoutRows.size
         val returnMae = absoluteError / holdoutRows.size
         val holdoutPositive = holdoutRows.count { it.direction > .5 }.toDouble() / holdoutRows.size
@@ -387,7 +396,9 @@ object MobileQuantModel {
         if (backup.exists()) backup.delete()
         return MobileTrainingResult(samples.size, accuracy, baseline, brierScore, returnMae,
             validationAccuracy, validationBaseline, validationBrier, edgeApproved,
-            validationRows.size, holdoutRows.size)
+            validationRows.size, holdoutRows.size,
+            validationAccuracyInterval.first, validationAccuracyInterval.second,
+            holdoutAccuracyInterval.first, holdoutAccuracyInterval.second)
     }
 
     fun backtest(
@@ -665,6 +676,18 @@ object MobileQuantModel {
      * Keep at most one scored example per forecast horizon. Consecutive labels otherwise
      * share most of their future candles and overstate the amount of independent evidence.
      */
+    /** Wilson 95% interval: uncertainty diagnostic, never a promise of future accuracy. */
+    private fun wilsonInterval(successes: Int, total: Int): Pair<Double, Double> {
+        if (total <= 0) return 0.0 to 1.0
+        val z = 1.959963984540054
+        val p = successes.toDouble() / total
+        val z2 = z * z
+        val denominator = 1.0 + z2 / total
+        val center = (p + z2 / (2.0 * total)) / denominator
+        val margin = z * sqrt((p * (1.0 - p) / total) + z2 / (4.0 * total * total)) / denominator
+        return (center - margin).coerceIn(0.0, 1.0) to (center + margin).coerceIn(0.0, 1.0)
+    }
+
     private fun nonOverlappingRows(rows: List<Sample>, horizon: Int): List<Sample> {
         val spacing = horizon.coerceAtLeast(1)
         var nextAllowedCandle = Int.MIN_VALUE

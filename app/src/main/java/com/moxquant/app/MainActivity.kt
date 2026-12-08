@@ -634,12 +634,20 @@ private fun MoxApp() {
                                             " · validation " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
                                             " vs baseline " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
                                             " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
+                                            " · 95% CI validation " +
+                                            String.format(Locale.US, "%.1f–%.1f%%", result.validationAccuracyLower95 * 100, result.validationAccuracyUpper95 * 100) +
+                                            " · holdout " +
+                                            String.format(Locale.US, "%.1f–%.1f%%", result.holdoutAccuracyLower95 * 100, result.holdoutAccuracyUpper95 * 100) +
                                             " · signal gate " + (if (result.edgeApproved) "PASSED" else "NO EDGE")
                                     } else {
                                         "模型已保存在本机 · 样本 " + result.samples +
                                             " · 验证集 " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
                                             "（基线 " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
                                             "）· 样本外 " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
+                                            " · 95%区间 验证 " +
+                                            String.format(Locale.US, "%.1f–%.1f%%", result.validationAccuracyLower95 * 100, result.validationAccuracyUpper95 * 100) +
+                                            " · 样本外 " +
+                                            String.format(Locale.US, "%.1f–%.1f%%", result.holdoutAccuracyLower95 * 100, result.holdoutAccuracyUpper95 * 100) +
                                             " · 信号门槛 " + (if (result.edgeApproved) "通过" else "NO EDGE")
                                     }
                                 }
@@ -1732,8 +1740,9 @@ private fun ForecastPage(
     var candleCount by remember { mutableIntStateOf(0) }
     var pairedCandleCount by remember { mutableIntStateOf(0) }
     val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
-    // Keep enough contiguous history for 50 independent calibration, validation and holdout windows.
-    val minimumTrainingCandles = maxOf(750 + horizon, 435 * horizon + 50)
+    // Keep enough contiguous history for at least 100 non-overlapping outcome windows
+    // in each calibration, validation and holdout slice.
+    val minimumTrainingCandles = maxOf(1_250 + horizon, 1_100 * horizon + 150)
     LaunchedEffect(symbol, interval) {
         candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0)
         pairedCandleCount = runCatching { store.loadAllCandles(otherSymbol, interval).size }.getOrDefault(0)
