@@ -58,7 +58,7 @@ def test_backtest_rejects_nonfinite_prices_and_unaligned_funding():
 
 def test_volatility_targeting_uses_lagged_data_and_caps_exposure():
     close = 100.0 * np.exp(np.cumsum(np.sin(np.arange(100) / 4.0) * 0.002))
-    frame = pd.DataFrame({"close": close})
+    frame = pd.DataFrame({"open": close, "close": close})
     probs = pd.Series([0.9] * len(frame))
     result = simulate_directional_strategy(
         frame, probs, fee_bps=0, slippage_bps=0,
