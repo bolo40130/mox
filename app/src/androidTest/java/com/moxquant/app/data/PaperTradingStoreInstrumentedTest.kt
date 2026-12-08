@@ -135,15 +135,27 @@ class PaperTradingStoreInstrumentedTest {
         )
         assertTrue(opened.executed)
         val position = store.positions().single()
-        val event = FundingObservation(now + 2_000L, 0.001, 50_000.0)
+        val events = listOf(
+            FundingObservation(now + 2_000L, 0.001, 50_000.0),
+            FundingObservation(now + 3_000L, 0.002, 50_000.0)
+        )
 
-        val firstPayment = store.applyFunding("BTCUSDT", listOf(event), 50_000.0)
+        val firstPayment = store.applyFunding("BTCUSDT", events, 50_000.0)
         val cashAfterFirst = requireNotNull(store.account()).cash
-        val secondPayment = store.applyFunding("BTCUSDT", listOf(event), 50_000.0)
+        val secondPayment = store.applyFunding("BTCUSDT", events, 50_000.0)
 
-        assertEquals(-position.quantity * 50_000.0 * 0.001, firstPayment, 1e-8)
+        assertEquals(-position.quantity * 50_000.0 * 0.003, firstPayment, 1e-8)
         assertEquals(0.0, secondPayment, 1e-8)
         assertEquals(cashAfterFirst, requireNotNull(store.account()).cash, 1e-8)
+        assertEquals(2, store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_funding_payments WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+        assertEquals(3, store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_position_events WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+        assertEquals(firstPayment, store.positions().single().accumulatedFunding, 1e-8)
     }
 
     @Test
