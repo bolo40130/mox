@@ -1260,118 +1260,147 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     }
 
     fun applyFunding(symbol: String, rows: List<FundingObservation>, fallbackMark: Double): Double {
+        require(symbol.isNotBlank())
         require(fallbackMark.isFinite() && fallbackMark > 0.0)
         val db = writableDatabase
         db.beginTransaction()
         try {
-            data class FundingPosition(
-                val quantity: Double,
-                val updatedAt: Long,
-                val averageEntry: Double,
-                val leverage: Double,
-                val isolatedMargin: Double,
-                val accumulatedFunding: Double
-            )
-            val position = db.rawQuery(
-                "SELECT quantity,updated_at,average_entry,leverage,isolated_margin,accumulated_funding FROM paper_positions WHERE symbol=?",
+            var latest = db.rawQuery(
+                "SELECT last_funding_time FROM paper_funding_cursors WHERE symbol=?",
                 arrayOf(symbol)
-            ).use { cursor ->
-                if (!cursor.moveToFirst()) null else FundingPosition(
-                    quantity = cursor.getDouble(0),
-                    updatedAt = cursor.getLong(1),
-                    averageEntry = cursor.getDouble(2),
-                    leverage = cursor.getDouble(3),
-                    isolatedMargin = cursor.getDouble(4),
-                    accumulatedFunding = cursor.getDouble(5)
-                )
-            }
-            val cursorTime = db.rawQuery(
-                "SELECT last_funding_time FROM paper_funding_cursors WHERE symbol=?", arrayOf(symbol)
-            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
-            val quantity = position?.quantity ?: 0.0
-            // Never advance the funding cursor past an event merely because the
-            // current position was modified later. That silently drops a payment
-            // when an open/add/reduce/close happened after the exchange funding time.
-            // Until the ledger can replay the intervening position mutations in
-            // chronological order, fail closed instead of guessing historical size.
-            var latest = cursorTime ?: 0L
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
             var total = 0.0
-            val baseIsolatedMargin = position?.let {
-                it.isolatedMargin.takeIf { margin -> margin > 0.0 }
-                    ?: abs(it.quantity * it.averageEntry) / it.leverage.coerceIn(1.0, 200.0)
-            } ?: 0.0
-            var fundingBalance = position?.accumulatedFunding ?: 0.0
+
             rows.sortedBy { it.fundingTime }.forEach { event ->
                 require(event.fundingTime > 0L && event.fundingRate.isFinite())
-                if (event.fundingTime <= latest) {
-                    val paymentWasRecorded = db.rawQuery(
-                        "SELECT 1 FROM paper_funding_payments WHERE symbol=? AND funding_time=? LIMIT 1",
-                        arrayOf(symbol, event.fundingTime.toString())
-                    ).use { it.moveToFirst() }
-                    val overlapsUnreconciledPosition = position != null &&
-                        event.fundingTime <= position.updatedAt
-                    val overlapsUnreconciledFlatTrade = position == null && db.rawQuery(
-                        "SELECT 1 FROM paper_trades WHERE symbol=? AND created_at>=? LIMIT 1",
-                        arrayOf(symbol, event.fundingTime.toString())
-                    ).use { it.moveToFirst() }
-                    if (!paymentWasRecorded &&
-                        (overlapsUnreconciledPosition || overlapsUnreconciledFlatTrade)
-                    ) {
-                        throw IllegalStateException(
-                            "Funding cursor for $symbol passed an event without a payment record; " +
-                                "historical ledger reconciliation is required."
-                        )
-                    }
+                val alreadyBooked = db.rawQuery(
+                    "SELECT 1 FROM paper_funding_payments WHERE symbol=? AND funding_time=? LIMIT 1",
+                    arrayOf(symbol, event.fundingTime.toString())
+                ).use { it.moveToFirst() }
+                if (alreadyBooked) {
+                    latest = maxOf(latest, event.fundingTime)
                     return@forEach
                 }
-                if (position != null && event.fundingTime <= position.updatedAt) {
+                if (event.fundingTime <= latest) {
                     throw IllegalStateException(
-                        "Funding history for $symbol overlaps a later position change; " +
-                            "chronological position replay is required before settlement."
+                        "Funding cursor for " + symbol + " passed " + event.fundingTime +
+                            " without an audit payment row; ledger reconciliation is required."
                     )
                 }
-                if (position == null) {
-                    val laterTradeExists = db.rawQuery(
-                        "SELECT 1 FROM paper_trades WHERE symbol=? AND created_at>=? LIMIT 1",
+
+                data class PositionSnapshot(
+                    val id: Long,
+                    val eventTime: Long,
+                    val quantity: Double,
+                    val averageEntry: Double,
+                    val leverage: Double,
+                    val isolatedMargin: Double,
+                    val accumulatedFunding: Double
+                )
+                val previous = db.rawQuery(
+                    """SELECT id,event_time,quantity,average_entry,leverage,
+                        isolated_margin,accumulated_funding
+                    FROM paper_position_events
+                    WHERE symbol=? AND event_time<?
+                    ORDER BY event_time DESC,id DESC LIMIT 1""".trimIndent(),
+                    arrayOf(symbol, event.fundingTime.toString())
+                ).use { cursor ->
+                    if (!cursor.moveToFirst()) null else PositionSnapshot(
+                        cursor.getLong(0), cursor.getLong(1), cursor.getDouble(2),
+                        cursor.getDouble(3), cursor.getDouble(4), cursor.getDouble(5),
+                        cursor.getDouble(6)
+                    )
+                }
+                val sameTimeMutation = db.rawQuery(
+                    "SELECT 1 FROM paper_position_events WHERE symbol=? AND event_time=? LIMIT 1",
+                    arrayOf(symbol, event.fundingTime.toString())
+                ).use { it.moveToFirst() }
+                if (sameTimeMutation) {
+                    throw IllegalStateException(
+                        "A position mutation shares funding timestamp " + event.fundingTime +
+                            " for " + symbol + "; event ordering is ambiguous, so settlement is paused."
+                    )
+                }
+                val nextMutation = db.rawQuery(
+                    "SELECT 1 FROM paper_position_events WHERE symbol=? AND event_time>? LIMIT 1",
+                    arrayOf(symbol, event.fundingTime.toString())
+                ).use { it.moveToFirst() }
+
+                if (previous == null) {
+                    val legacyTradeBeforeEvent = db.rawQuery(
+                        "SELECT 1 FROM paper_trades WHERE symbol=? AND created_at<=? LIMIT 1",
                         arrayOf(symbol, event.fundingTime.toString())
                     ).use { it.moveToFirst() }
-                    if (laterTradeExists) {
+                    if (legacyTradeBeforeEvent) {
                         throw IllegalStateException(
-                            "Funding history for $symbol overlaps a later trade while the position is now flat; " +
-                                "chronological position replay is required before settlement."
+                            "No trustworthy position snapshot exists before funding time " +
+                                event.fundingTime + " for " + symbol +
+                                "; legacy history cannot be reconstructed safely."
                         )
                     }
                 }
+
+                val snapshot = previous?.takeIf { abs(it.quantity) >= 1e-12 }
+                if (snapshot != null && nextMutation) {
+                    throw IllegalStateException(
+                        "Funding time " + event.fundingTime + " for " + symbol +
+                            " precedes a later position mutation; replay from a checkpoint before that mutation is required."
+                    )
+                }
+                if (snapshot != null && !nextMutation) {
+                    val current = db.rawQuery(
+                        "SELECT quantity,updated_at FROM paper_positions WHERE symbol=?",
+                        arrayOf(symbol)
+                    ).use { cursor ->
+                        if (!cursor.moveToFirst()) null else cursor.getDouble(0) to cursor.getLong(1)
+                    }
+                    if (current == null || abs(current.first - snapshot.quantity) > 1e-10 ||
+                        current.second != snapshot.eventTime
+                    ) {
+                        throw IllegalStateException(
+                            "Current position for " + symbol +
+                                " no longer matches its latest trusted snapshot; funding settlement is paused."
+                        )
+                    }
+                }
+
+                val quantity = snapshot?.quantity ?: 0.0
                 val mark = PaperRiskRules.resolveFundingMarkPrice(
                     observedMarkPrice = event.markPrice,
                     fallbackMarkPrice = fallbackMark,
-                    hasOpenPosition = position != null
+                    hasOpenPosition = snapshot != null
                 )
-                val requestedPayment = if (position == null) 0.0 else -quantity * mark * event.fundingRate
-                val unrealizedAtFunding = if (position == null) 0.0
-                    else position.quantity * (mark - position.averageEntry)
-                val isolatedWallet = if (position == null) 0.0
-                    else baseIsolatedMargin + fundingBalance + unrealizedAtFunding
+                val requestedPayment = if (snapshot == null) 0.0
+                    else -quantity * mark * event.fundingRate
+                val unrealizedAtFunding = if (snapshot == null) 0.0
+                    else quantity * (mark - snapshot.averageEntry)
+                val isolatedWallet = if (snapshot == null) 0.0 else {
+                    val baseMargin = snapshot.isolatedMargin.takeIf { it > 0.0 }
+                        ?: abs(quantity * snapshot.averageEntry) / snapshot.leverage.coerceIn(1.0, 200.0)
+                    baseMargin + snapshot.accumulatedFunding + unrealizedAtFunding
+                }
                 val payment = PaperRiskRules.settleFundingPayment(
                     requestedPayment, isolatedWallet.coerceAtLeast(0.0)
                 )
-                val inserted = db.insertWithOnConflict("paper_funding_payments", null, ContentValues().apply {
+                db.insertOrThrow("paper_funding_payments", null, ContentValues().apply {
                     put("symbol", symbol); put("funding_time", event.fundingTime)
                     put("position_quantity", quantity); put("mark_price", mark)
                     put("funding_rate", event.fundingRate); put("payment", payment)
                     put("requested_payment", requestedPayment)
-                }, SQLiteDatabase.CONFLICT_IGNORE)
-                if (inserted != -1L && payment != 0.0) {
+                })
+                if (snapshot != null && payment != 0.0) {
+                    val updatedFunding = snapshot.accumulatedFunding + payment
+                    require(updatedFunding.isFinite()) { "Funding balance became invalid." }
                     db.execSQL("UPDATE paper_account SET cash=cash+? WHERE id=1", arrayOf(payment))
-                    db.execSQL(
-                        "UPDATE paper_positions SET accumulated_funding=accumulated_funding+? WHERE symbol=?",
-                        arrayOf(payment, symbol)
-                    )
+                    db.execSQL("UPDATE paper_positions SET accumulated_funding=? WHERE symbol=?",
+                        arrayOf(updatedFunding, symbol))
+                    db.execSQL("UPDATE paper_position_events SET accumulated_funding=? WHERE id=?",
+                        arrayOf(updatedFunding, snapshot.id))
                     total += payment
-                    fundingBalance += payment
                 }
                 latest = event.fundingTime
             }
+
             if (latest > 0L) {
                 db.insertWithOnConflict("paper_funding_cursors", null, ContentValues().apply {
                     put("symbol", symbol); put("last_funding_time", latest)
