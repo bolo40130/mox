@@ -1892,6 +1892,15 @@ private fun wilsonInterval(successes: Int, total: Int): Pair<Double, Double>? {
     return (center - margin).coerceIn(0.0, 1.0) to (center + margin).coerceIn(0.0, 1.0)
 }
 
+private data class RegimeForecastStats(
+    val regime: String,
+    val count: Int,
+    val upRate: Double?,
+    val accuracy: Double?,
+    val balancedAccuracy: Double?,
+    val brier: Double?
+)
+
 @Composable
 private fun HistoryPage(
     records: List<ForecastRecord>,
@@ -1943,10 +1952,23 @@ private fun HistoryPage(
     }.toDouble() / actionable.size
     val regimeStats = listOf("TREND_UP", "TREND_DOWN", "RANGE", "HIGH_VOLATILITY", "UNKNOWN").map { regime ->
         val bucket = evaluated.filter { it.marketRegime == regime }
-        val hitRate = if (bucket.isEmpty()) null else bucket.count {
-            (it.probabilityUp >= .5) == (it.actualDirection == 1)
-        }.toDouble() / bucket.size
-        Triple(regime, bucket.size, hitRate)
+        val positives = bucket.count { it.actualDirection == 1 }
+        val negatives = bucket.size - positives
+        val correct = bucket.count { (it.probabilityUp >= .5) == (it.actualDirection == 1) }
+        val truePositive = bucket.count { it.probabilityUp >= .5 && it.actualDirection == 1 }
+        val trueNegative = bucket.count { it.probabilityUp < .5 && it.actualDirection == 0 }
+        RegimeForecastStats(
+            regime = regime,
+            count = bucket.size,
+            upRate = if (bucket.isEmpty()) null else positives.toDouble() / bucket.size,
+            accuracy = if (bucket.isEmpty()) null else correct.toDouble() / bucket.size,
+            balancedAccuracy = if (positives == 0 || negatives == 0) null else
+                (truePositive.toDouble() / positives + trueNegative.toDouble() / negatives) / 2.0,
+            brier = if (bucket.isEmpty()) null else bucket.map {
+                val actual = it.actualDirection!!.toDouble()
+                (it.probabilityUp - actual) * (it.probabilityUp - actual)
+            }.average()
+        )
     }
     val riskStats = listOf("NORMAL", "HIGH", "UNKNOWN").map { risk ->
         val bucket = evaluated.filter { it.riskLevel == risk }
@@ -2081,15 +2103,34 @@ private fun HistoryPage(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(if (isEnglish) "Accuracy by market regime at forecast time" else "按预测发出时的市场状态统计",
+        Text(if (isEnglish) "Market-regime diagnostics at forecast time" else "预测发出时的市场状态诊断",
             color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-        regimeStats.filter { it.second > 0 }.forEach { (regime, count, hitRate) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(regimeLabel(regime, isEnglish), color = TextMuted, fontSize = 10.sp)
-                Text((hitRate?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
-                    "  ·  " + count + (if (isEnglish) " samples" else " 条"),
-                    color = TextMain, fontSize = 10.sp)
+        regimeStats.filter { it.count > 0 }.forEach { stats ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(regimeLabel(stats.regime, isEnglish), color = TextMain, fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Text((if (isEnglish) "N=" else "样本 ") + stats.count +
+                        if (stats.count < 30) (if (isEnglish) " · small sample" else " · 样本偏少") else "",
+                        color = if (stats.count < 30) Gold else TextMuted, fontSize = 9.sp)
+                }
+                Text(
+                    (if (isEnglish) "Up outcomes " else "实际上涨占比 ") +
+                        (stats.upRate?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                        "  ·  " + (if (isEnglish) "accuracy " else "准确率 ") +
+                        (stats.accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                        "  ·  " + (if (isEnglish) "balanced " else "平衡准确率 ") +
+                        (stats.balancedAccuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—"),
+                    color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+                Text((if (isEnglish) "Brier " else "Brier 概率误差 ") +
+                    (stats.brier?.let { String.format(Locale.US, "%.4f", it) } ?: "—"),
+                    color = TextMuted, fontSize = 9.sp)
+                if (stats.balancedAccuracy == null) {
+                    Text(if (isEnglish) "Balanced accuracy unavailable: only one outcome class is present." else
+                        "该状态下只有单一方向结果，无法计算平衡准确率。",
+                        color = TextMuted, fontSize = 8.sp)
+                }
             }
         }
         Text(if (isEnglish) "Accuracy by volatility risk at forecast time" else "按预测时波动风险统计",
@@ -2122,7 +2163,7 @@ private fun HistoryPage(
                     color = TextMain, fontSize = 10.sp)
             }
         }
-        Text(if (isEnglish) "All live metrics use fully closed target candles and non-overlapping outcome windows. Reliability compares mean predicted P(up) with observed up frequency. The 95% Wilson interval describes uncertainty in the observed rate, not future performance. It assumes approximately independent outcomes; non-overlapping windows reduce overlap but cannot remove market serial dependence. Calibration gap is the sample-weighted absolute gap across probability bins." else "所有实时指标只统计目标K线已收盘且结果窗口互不重叠的样本。概率可靠性比较区间平均预测上涨概率与实际上涨比例。95% Wilson 区间描述实际比例的不确定性，不代表未来表现保证。该区间假设结果近似独立；剔除重叠窗口能减少重复，但无法消除市场序列相关性。校准偏差为各概率区间绝对偏差的样本加权平均.",
+        Text(if (isEnglish) "All live metrics use fully closed target candles and non-overlapping outcome windows. Regime groups are diagnostics, not separate model approvals; groups under 30 samples are especially unstable. Balanced accuracy is unavailable when a group contains only one outcome class. Reliability compares mean predicted P(up) with observed up frequency. The 95% Wilson interval describes uncertainty in the observed rate, not future performance. Non-overlapping windows reduce overlap but cannot remove market serial dependence. Calibration gap is the sample-weighted absolute gap across probability bins." else "所有实时指标只统计目标K线已收盘且结果窗口互不重叠的样本。市场状态分组仅作诊断，不代表该状态下模型单独获批；少于30条样本的分组尤其不稳定。若某组只有单一方向结果，则无法计算平衡准确率。概率可靠性比较平均预测上涨概率与实际上涨比例。95% Wilson 区间描述实际比例的不确定性，不代表未来表现保证。非重叠窗口只能减少重叠，无法消除市场序列相关性。校准偏差为各概率区间绝对偏差的样本加权平均.",
             color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
