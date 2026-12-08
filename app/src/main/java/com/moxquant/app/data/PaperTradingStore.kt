@@ -120,7 +120,7 @@ data class ManualPaperCycleResult(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 8
+    context.applicationContext, "mox-paper.db", null, 9
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -193,8 +193,57 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             updated_at INTEGER NOT NULL,
             status TEXT NOT NULL
         )""")
+        createPositionEventsTable(db)
         createSettingsTable(db)
         createAutomationStatusTable(db)
+    }
+
+    private fun createPositionEventsTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS paper_position_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            event_time INTEGER NOT NULL,
+            event_type TEXT NOT NULL,
+            quantity REAL NOT NULL,
+            average_entry REAL NOT NULL,
+            leverage REAL NOT NULL,
+            isolated_margin REAL NOT NULL,
+            accumulated_funding REAL NOT NULL
+        )""")
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_paper_position_events_symbol_time " +
+                "ON paper_position_events(symbol,event_time,id)"
+        )
+    }
+
+    /** Records the post-mutation position state in the same SQLite transaction. */
+    private fun recordPositionEvent(
+        db: SQLiteDatabase,
+        symbol: String,
+        eventTime: Long,
+        eventType: String
+    ) {
+        require(eventTime > 0L && symbol.isNotBlank() && eventType.isNotBlank())
+        val state = db.rawQuery(
+            "SELECT quantity,average_entry,leverage,isolated_margin,accumulated_funding " +
+                "FROM paper_positions WHERE symbol=?",
+            arrayOf(symbol)
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null else doubleArrayOf(
+                cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2),
+                cursor.getDouble(3), cursor.getDouble(4)
+            )
+        }
+        db.insertOrThrow("paper_position_events", null, ContentValues().apply {
+            put("symbol", symbol)
+            put("event_time", eventTime)
+            put("event_type", eventType)
+            put("quantity", state?.get(0) ?: 0.0)
+            put("average_entry", state?.get(1) ?: 0.0)
+            put("leverage", state?.get(2) ?: 1.0)
+            put("isolated_margin", state?.get(3) ?: 0.0)
+            put("accumulated_funding", state?.get(4) ?: 0.0)
+        })
     }
 
     private fun createAutomationStatusTable(db: SQLiteDatabase) {
@@ -294,6 +343,18 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             ensureColumn(db, "paper_settings", "drawdown_guard_percent", "REAL NOT NULL DEFAULT 15.0")
         }
         if (oldVersion < 8) createAutomationStatusTable(db)
+        if (oldVersion < 9) {
+            createPositionEventsTable(db)
+            // An upgraded open position is a trustworthy snapshot only from its
+            // persisted updated_at onward. Earlier history remains unrecoverable.
+            db.execSQL("""INSERT INTO paper_position_events(
+                symbol,event_time,event_type,quantity,average_entry,leverage,
+                isolated_margin,accumulated_funding
+            )
+            SELECT symbol,updated_at,'MIGRATION_SNAPSHOT',quantity,average_entry,
+                leverage,isolated_margin,accumulated_funding
+            FROM paper_positions""")
+        }
     }
 
     fun automationStatus(): PaperAutomationStatus? =
@@ -534,7 +595,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             db.delete("paper_automation_status", null, null)
             listOf(
                 "paper_positions", "paper_trades", "paper_decisions",
-                "paper_snapshots", "paper_funding_cursors", "paper_funding_payments"
+                "paper_snapshots", "paper_funding_cursors", "paper_funding_payments",
+                "paper_position_events"
             ).forEach { table -> db.delete(table, null, null) }
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                 put("timestamp", now); put("equity", initialCash)
