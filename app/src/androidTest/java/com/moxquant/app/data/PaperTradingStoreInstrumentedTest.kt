@@ -581,6 +581,13 @@ class PaperTradingStoreInstrumentedTest {
         val liquidation = store.trades().first()
         assertTrue(liquidation.signal.contains("LIQUIDATION"))
         assertEquals(frameOpen, liquidation.createdAt)
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(
+            10_000.0 + summary.realizedPnl + summary.fundingPnl,
+            summary.cash,
+            1e-8
+        )
+        assertTrue(summary.fundingPnl < 0.0)
     }
 
     @Test
@@ -639,6 +646,13 @@ class PaperTradingStoreInstrumentedTest {
             arrayOf(frameClose.toString())
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
         assertEquals(1, paymentCount)
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(
+            10_000.0 + summary.realizedPnl + summary.fundingPnl,
+            summary.cash,
+            1e-8
+        )
+        assertTrue(summary.fundingPnl < 0.0)
     }
 
     @Test
