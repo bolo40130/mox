@@ -2461,7 +2461,7 @@ private fun HistoryPage(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(if (isEnglish) "Backtest assumptions: next-bar open entry, horizon-close exit, current fee toggle and entry/exit rates, a 4 bps assumed round-trip spread and archived funding events. Historical bid/ask spread is unavailable; this is a fixed assumption, not observed market spread. Liquidation, full market impact and exchange fills are not simulated." else "回测假设：下一根K线开盘入场、预测跨度结束时收盘退出，使用当前手续费开关及开仓/平仓费率、假设双边总价差4 bps及已存档资金费率。历史买卖价差不可得，4 bps是固定假设而非实测价差；不模拟强平、完整市场冲击或交易所实际成交。",
+        Text(if (isEnglish) "Backtest assumptions: next-bar open entry, horizon-close exit, current fee toggle and entry/exit rates, a 4 bps assumed round-trip spread and archived funding events. Each trade uses an unleveraged 1x directional return, compounded sequentially; account position sizing, leverage, isolated margin and liquidation are not modeled, so these results are not directly comparable with paper-account ROI. Historical bid/ask spread is unavailable; 4 bps is a fixed assumption, not observed market spread. Full market impact and exchange fills are not simulated." else "回测假设：下一根K线开盘入场、预测跨度结束时收盘退出，使用当前手续费开关及开仓/平仓费率、假设双边总价差4 bps及已存档资金费率。每笔交易按未杠杆1倍方向收益计算，并按交易顺序复利；不模拟账户仓位比例、杠杆、逐仓保证金或强平，因此不能与模拟账户ROI直接比较。历史买卖价差不可得，4 bps是固定假设而非实测价差；完整市场冲击和交易所实际成交也未模拟。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         Text(if (isEnglish) "Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome." else "只有找到精确匹配的未来K线时才会评估预测。缺失K线区间会保持待评估，不会伪造结果。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))
