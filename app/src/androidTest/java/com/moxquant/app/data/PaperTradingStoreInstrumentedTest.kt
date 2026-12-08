@@ -254,6 +254,64 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun closeBoundaryFundingDebitLiquidatesAtTheHistoricalFundingMark() {
+        val frameOpen = System.currentTimeMillis() + 10_000L
+        val frameClose = frameOpen + 3_599_999L
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 200.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                maxExposureMultiple = 200.0
+            )
+        )
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.99,
+            price = 50_000.0,
+            sourceOpenTime = frameOpen - 2L,
+            marketTimeMillis = frameOpen - 1L,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+        val candle = Candle(
+            openTime = frameOpen,
+            open = 50_000.0,
+            high = 50_000.0,
+            low = 50_000.0,
+            close = 50_000.0,
+            volume = 10.0,
+            closeTime = frameClose
+        )
+        val frame = SynchronizedReplayFrame(
+            openTime = frameOpen,
+            closeTime = frameClose,
+            tradeCandles = mapOf("BTCUSDT" to candle),
+            markCandles = mapOf("BTCUSDT" to candle),
+            fundingEventsBySymbol = mapOf(
+                "BTCUSDT" to listOf(FundingObservation(frameClose, 0.01, 50_000.0))
+            )
+        )
+
+        val forced = store.settleReplayFrame(frame)
+
+        assertEquals(listOf("BTCUSDT"), forced)
+        assertTrue(store.positions().isEmpty())
+        val liquidation = store.trades().first()
+        assertTrue(liquidation.signal.contains("LIQUIDATION"))
+        assertEquals(frameClose, liquidation.createdAt)
+        val paymentCount = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_funding_payments WHERE symbol='BTCUSDT' AND funding_time=?",
+            arrayOf(frameClose.toString())
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(1, paymentCount)
+    }
+
+    @Test
     fun interiorFundingEventForCarriedPositionRejectsAmbiguousOhlcReplay() {
         val frameOpen = System.currentTimeMillis() + 5_000L
         val frameClose = frameOpen + 3_599_999L
