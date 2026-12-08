@@ -2055,25 +2055,26 @@ private fun HistoryPage(
     val returnMae = if (evaluated.isEmpty()) null else evaluated.map { kotlin.math.abs(it.expectedReturn - it.actualReturn!!) }.average()
     // Chronological thirds expose drift that a lifetime aggregate can hide.
     // These are descriptive slices, not independent validation or approval gates.
-    val temporalStats = evaluated.sortedBy { it.sourceOpenTime }
-        .chunked(((evaluated.size + 2) / 3).coerceAtLeast(1))
-        .take(3)
-        .mapIndexed { index, bucket ->
-            TemporalForecastStats(
-                period = listOf("EARLY", "MID", "RECENT").getOrElse(index) { "PERIOD" },
-                count = bucket.size,
-                accuracy = if (bucket.isEmpty()) null else bucket.count {
-                    (it.probabilityUp >= .5) == (it.actualDirection == 1)
-                }.toDouble() / bucket.size,
-                brier = if (bucket.isEmpty()) null else bucket.map {
-                    val actual = it.actualDirection!!.toDouble()
-                    (it.probabilityUp - actual) * (it.probabilityUp - actual)
-                }.average(),
-                returnMae = if (bucket.isEmpty()) null else bucket.map {
-                    kotlin.math.abs(it.expectedReturn - it.actualReturn!!)
-                }.average()
-            )
-        }
+    val orderedEvaluated = evaluated.sortedBy { it.sourceOpenTime }
+    val temporalStats = (0 until 3).mapNotNull { index ->
+        val start = index * orderedEvaluated.size / 3
+        val end = (index + 1) * orderedEvaluated.size / 3
+        val bucket = orderedEvaluated.subList(start, end)
+        if (bucket.isEmpty()) null else TemporalForecastStats(
+            period = listOf("EARLY", "MID", "RECENT")[index],
+            count = bucket.size,
+            accuracy = bucket.count {
+                (it.probabilityUp >= .5) == (it.actualDirection == 1)
+            }.toDouble() / bucket.size,
+            brier = bucket.map {
+                val actual = it.actualDirection!!.toDouble()
+                (it.probabilityUp - actual) * (it.probabilityUp - actual)
+            }.average(),
+            returnMae = bucket.map {
+                kotlin.math.abs(it.expectedReturn - it.actualReturn!!)
+            }.average()
+        )
+    }
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text(if (isEnglish) "Performance" else "表现统计", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
