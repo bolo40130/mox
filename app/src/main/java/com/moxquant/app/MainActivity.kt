@@ -361,7 +361,7 @@ private fun MoxApp() {
                                 recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
                                 prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
                                 prediction.lowerPrice, prediction.upperPrice, prediction.signal,
-                                null, null, null
+                                null, null, null, prediction.marketRegime, prediction.riskLevel
                             ))
                         }
                         if (inserted) {
@@ -576,7 +576,7 @@ private fun MoxApp() {
                                         recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
                                         prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
                                         prediction.lowerPrice, prediction.upperPrice, prediction.signal,
-                                        null, null, null
+                                        null, null, null, prediction.marketRegime, prediction.riskLevel
                                     ))
                                 }
                                 trainingMessage = if (inserted) {
@@ -1856,6 +1856,14 @@ private fun ForecastPage(
     }
 }
 
+private fun regimeLabel(regime: String, isEnglish: Boolean): String = when (regime) {
+    "TREND_UP" -> if (isEnglish) "Uptrend" else "上涨趋势"
+    "TREND_DOWN" -> if (isEnglish) "Downtrend" else "下跌趋势"
+    "RANGE" -> if (isEnglish) "Range-bound" else "震荡区间"
+    "HIGH_VOLATILITY" -> if (isEnglish) "High volatility" else "高波动"
+    else -> if (isEnglish) "Legacy / unknown" else "旧记录/未知"
+}
+
 @Composable
 private fun HistoryPage(
     records: List<ForecastRecord>,
@@ -1885,6 +1893,20 @@ private fun HistoryPage(
     val actionableAccuracy = if (actionable.isEmpty()) null else actionable.count {
         (it.signal == "BULLISH_BIAS") == (it.actualDirection == 1)
     }.toDouble() / actionable.size
+    val regimeStats = listOf("TREND_UP", "TREND_DOWN", "RANGE", "HIGH_VOLATILITY", "UNKNOWN").map { regime ->
+        val bucket = evaluated.filter { it.marketRegime == regime }
+        val hitRate = if (bucket.isEmpty()) null else bucket.count {
+            (it.probabilityUp >= .5) == (it.actualDirection == 1)
+        }.toDouble() / bucket.size
+        Triple(regime, bucket.size, hitRate)
+    }
+    val riskStats = listOf("NORMAL", "HIGH", "UNKNOWN").map { risk ->
+        val bucket = evaluated.filter { it.riskLevel == risk }
+        val hitRate = if (bucket.isEmpty()) null else bucket.count {
+            (it.probabilityUp >= .5) == (it.actualDirection == 1)
+        }.toDouble() / bucket.size
+        Triple(risk, bucket.size, hitRate)
+    }
     val confidenceBands = listOf(0.50 to 0.55, 0.55 to 0.60, 0.60 to 0.70, 0.70 to 1.01).map { (lower, upper) ->
         val bucket = evaluated.filter {
             val confidence = maxOf(it.probabilityUp, 1.0 - it.probabilityUp)
@@ -1940,6 +1962,32 @@ private fun HistoryPage(
                 Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
+        Text(if (isEnglish) "Accuracy by market regime at forecast time" else "按预测发出时的市场状态统计",
+            color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        regimeStats.filter { it.second > 0 }.forEach { (regime, count, hitRate) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(regimeLabel(regime, isEnglish), color = TextMuted, fontSize = 10.sp)
+                Text((hitRate?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                    "  ·  " + count + (if (isEnglish) " samples" else " 条"),
+                    color = TextMain, fontSize = 10.sp)
+            }
+        }
+        Text(if (isEnglish) "Accuracy by volatility risk at forecast time" else "按预测时波动风险统计",
+            color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 6.dp))
+        riskStats.filter { it.second > 0 }.forEach { (risk, count, hitRate) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(if (risk == "HIGH") { if (isEnglish) "High volatility" else "高波动" } else if (risk == "NORMAL") {
+                    if (isEnglish) "Normal volatility" else "正常波动"
+                } else { if (isEnglish) "Legacy / unknown" else "旧记录/未知" },
+                    color = TextMuted, fontSize = 10.sp)
+                Text((hitRate?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                    "  ·  " + count + (if (isEnglish) " samples" else " 条"),
+                    color = TextMain, fontSize = 10.sp)
+            }
+        }
         Text(if (isEnglish) "Accuracy by forecast confidence" else "不同置信度区间的实际方向准确率",
             color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
         confidenceBands.forEach { (range, count, bucketAccuracy) ->

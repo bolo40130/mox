@@ -44,7 +44,9 @@ class ForecastAccuracyInstrumentedTest {
                 signal = "BULLISH_BIAS",
                 actualReturn = null,
                 actualDirection = null,
-                evaluatedAt = null
+                evaluatedAt = null,
+                marketRegime = "TREND_UP",
+                riskLevel = "NORMAL"
             )
         )
         store.saveCandles(
@@ -68,5 +70,7 @@ class ForecastAccuracyInstrumentedTest {
         assertEquals(0.008, requireNotNull(evaluated.actualReturn), 1e-8)
         assertEquals(1, evaluated.actualDirection)
         assertEquals(targetClose + 1L, evaluated.evaluatedAt)
+        assertEquals("TREND_UP", evaluated.marketRegime)
+        assertEquals("NORMAL", evaluated.riskLevel)
     }
 }
