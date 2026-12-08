@@ -46,6 +46,14 @@ class NewsApiTest {
     }
 
     @Test
+    fun sentimentUsesArticleDescriptionWhenTitleHasNoSignal() {
+        val api = NewsApi { emptyList() }
+        assertTrue(api.score("Bitcoin market update", "Institutional inflow and adoption surge") > 0.0)
+        assertTrue(api.score("Bitcoin market update", "Exchange hack and liquidation") < 0.0)
+        assertEquals(0.0, api.score("Bitcoin market update", "No directional event reported"), 0.0)
+    }
+
+    @Test
     fun onlyAbsoluteHttpsArticleLinksAreSafeToOpen() {
         assertTrue(isSafeNewsUrl("https://example.com/article?id=1"))
         assertFalse(isSafeNewsUrl("http://example.com/article"))

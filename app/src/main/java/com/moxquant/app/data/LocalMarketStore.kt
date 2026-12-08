@@ -1,6 +1,7 @@
 package com.moxquant.app.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -134,7 +135,8 @@ data class NewsEntity(
     val url: String,
     val publishedAt: Long,
     val assets: String,
-    val sentimentScore: Double
+    val sentimentScore: Double,
+    @ColumnInfo(defaultValue = "''") val description: String = ""
 )
 
 @Entity(tableName = "funding_observations", primaryKeys = ["symbol", "fundingTime"])
@@ -175,7 +177,7 @@ data class ForecastEntity(
     val riskLevel: String? = null
 )
 
-@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class, MarkPriceCandleEntity::class], version = 6, exportSchema = false)
+@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class, MarkPriceCandleEntity::class], version = 7, exportSchema = false)
 abstract class MoxDatabase : RoomDatabase() {
     abstract fun marketDao(): MarketDao
 
@@ -232,6 +234,11 @@ abstract class MoxDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE forecast_records ADD COLUMN riskLevel TEXT")
             }
         }
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE news_items ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+            }
+        }
         @Volatile private var INSTANCE: MoxDatabase? = null
 
         fun get(context: Context): MoxDatabase = INSTANCE ?: synchronized(this) {
@@ -239,7 +246,7 @@ abstract class MoxDatabase : RoomDatabase() {
                 context.applicationContext,
                 MoxDatabase::class.java,
                 "mox-market.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { INSTANCE = it }
         }
     }
 }
@@ -294,13 +301,13 @@ class LocalMarketStore(context: Context) {
 
     suspend fun saveNews(rows: List<NewsHeadline>) {
         dao.putNews(rows.map {
-            NewsEntity(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
+            NewsEntity(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore, it.description)
         })
         dao.pruneNews(System.currentTimeMillis() - 180L * 24 * 60 * 60 * 1000)
     }
 
     suspend fun loadNews(): List<NewsHeadline> = dao.recentNews().map {
-        NewsHeadline(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
+        NewsHeadline(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore, it.description)
     }
 
     suspend fun saveFunding(symbol: String, rows: List<FundingObservation>) {

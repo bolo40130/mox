@@ -1,6 +1,7 @@
 package com.moxquant.app.data
 
 import android.util.Xml
+import android.text.Html
 import org.xmlpull.v1.XmlPullParser
 import java.net.HttpURLConnection
 import java.net.URI
@@ -17,7 +18,8 @@ data class NewsHeadline(
     val url: String,
     val publishedAt: Long,
     val assets: String,
-    val sentimentScore: Double
+    val sentimentScore: Double,
+    val description: String = ""
 )
 
 class NewsApi(
@@ -81,7 +83,7 @@ class NewsApi(
                                 link = parser.getAttributeValue(null, "href") ?: ""
                             }
                         }
-                        XmlPullParser.TEXT -> if (inItem) {
+                        XmlPullParser.TEXT, XmlPullParser.CDSECT -> if (inItem) {
                             when (tag) {
                                 "title" -> title += parser.text
                                 "link" -> link += parser.text
@@ -92,21 +94,22 @@ class NewsApi(
                         XmlPullParser.END_TAG -> {
                             val endTag = parser.name.lowercase(Locale.US)
                             if (endTag == "item" || endTag == "entry") {
-                                val cleanTitle = title.replace(Regex("<[^>]+>"), "").trim()
+                                val cleanTitle = cleanHtml(title)
+                                val cleanDescription = cleanHtml(description).take(2_000)
                                 if (cleanTitle.isNotBlank()) {
-                                    val searchable = (cleanTitle + " " + description).uppercase(Locale.US)
+                                    val searchable = (cleanTitle + " " + cleanDescription).uppercase(Locale.US)
                                     val assets = listOf("BTCUSDT", "BTC", "BITCOIN", "ETHUSDT", "ETH", "ETHEREUM", "ETHER")
                                         .filter { token ->
                                             Regex("(^|[^A-Z])" + token + "([^A-Z]|$)").containsMatchIn(searchable)
                                         }.map {
                                             if (it.startsWith("BTC")) "BTC" else "ETH"
                                         }.distinct().joinToString(",")
-                                    val sentiment = score(cleanTitle)
+                                    val sentiment = score(cleanTitle, cleanDescription)
                                     val linkValue = link.trim()
                                     val stableId = sha256(feed + linkValue + cleanTitle)
                                     items.add(NewsHeadline(
                                         stableId, feed, cleanTitle, linkValue,
-                                        parseDate(date), assets, sentiment
+                                        parseDate(date), assets, sentiment, cleanDescription
                                     ))
                                 }
                                 inItem = false
@@ -123,12 +126,18 @@ class NewsApi(
         }
     }
 
-    private fun score(title: String): Double {
-        val tokens = Regex("[\\p{L}]+").findAll(title.lowercase(Locale.ROOT)).map { it.value }.toSet()
-        val p = tokens.count { it in positive }
-        val n = tokens.count { it in negative }
+    internal fun score(title: String, description: String = ""): Double {
+        val titleTokens = Regex("[\\p{L}]+").findAll(title.lowercase(Locale.ROOT)).map { it.value }.toList()
+        val bodyTokens = Regex("[\\p{L}]+").findAll(description.lowercase(Locale.ROOT)).map { it.value }.toList()
+        val p = titleTokens.count { it in positive } * 2 + bodyTokens.count { it in positive }
+        val n = titleTokens.count { it in negative } * 2 + bodyTokens.count { it in negative }
         return if (p + n == 0) 0.0 else (p - n).toDouble() / (p + n)
     }
+
+    private fun cleanHtml(value: String): String = Html.fromHtml(
+        value.replace(Regex("<script[\\s\\S]*?</script>|<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " "),
+        Html.FROM_HTML_MODE_COMPACT
+    ).toString().replace(Regex("\\s+"), " ").trim()
 
     private fun parseDate(value: String): Long {
         val formats = listOf(

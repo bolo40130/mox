@@ -49,6 +49,10 @@ import com.moxquant.app.model.MobileQuantModel
 import com.moxquant.app.worker.MarketSyncWorker
 import com.moxquant.app.worker.NewsSyncWorker
 import com.moxquant.app.worker.PaperTradingWorker
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -1641,6 +1645,18 @@ private fun NewsPage(
     modifier: Modifier = Modifier
 ) {
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val translator = remember {
+        Translation.getClient(
+            TranslatorOptions.Builder()
+                .setSourceLanguage(TranslateLanguage.ENGLISH)
+                .setTargetLanguage(TranslateLanguage.CHINESE)
+                .build()
+        )
+    }
+    DisposableEffect(translator) { onDispose { translator.close() } }
+    val translatedNews = remember { mutableStateMapOf<String, String>() }
+    var translatingNewsId by remember { mutableStateOf<String?>(null) }
+    var translationError by remember { mutableStateOf<String?>(null) }
     var filter by remember { mutableStateOf("ALL") }
     var linkMessage by remember { mutableStateOf<String?>(null) }
     val visible = items.filter {
@@ -1681,6 +1697,10 @@ private fun NewsPage(
             Spacer(Modifier.height(6.dp))
             Text(linkMessage!!, color = Down, fontSize = 10.sp)
         }
+        if (translationError != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(translationError!!, color = Down, fontSize = 10.sp)
+        }
         Spacer(Modifier.height(10.dp))
         if (visible.isEmpty()) {
             Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
@@ -1719,6 +1739,43 @@ private fun NewsPage(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(item.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
+                        if (item.description.isNotBlank()) {
+                            Spacer(Modifier.height(5.dp))
+                            Text(item.description, color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp, maxLines = 4)
+                        }
+                        val translated = translatedNews[item.id]
+                        if (translated != null) {
+                            Spacer(Modifier.height(7.dp))
+                            Text(translated, color = TextMain, fontSize = 11.sp, lineHeight = 16.sp)
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        OutlinedButton(
+                            onClick = {
+                                translationError = null
+                                translatingNewsId = item.id
+                                val sourceText = (item.title + if (item.description.isBlank()) "" else "\n" + item.description).take(2_500)
+                                translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
+                                    .addOnSuccessListener {
+                                        translator.translate(sourceText)
+                                            .addOnSuccessListener { result ->
+                                                translatedNews[item.id] = result
+                                                translatingNewsId = null
+                                            }
+                                            .addOnFailureListener { error ->
+                                                translationError = "翻译失败：" + (error.message ?: "未知错误")
+                                                translatingNewsId = null
+                                            }
+                                    }
+                                    .addOnFailureListener { error ->
+                                        translationError = "中文翻译模型下载失败，请联网后重试：" + (error.message ?: "未知错误")
+                                        translatingNewsId = null
+                                    }
+                            },
+                            enabled = translatingNewsId == null,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(if (translatingNewsId == item.id) "正在下载模型/翻译…" else if (translated != null) "重新翻译" else "翻译成中文", fontSize = 10.sp)
+                        }
                         Spacer(Modifier.height(6.dp))
                         Text(
                             (if (item.publishedAt > 0) java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(java.util.Date(item.publishedAt)) else "Date unavailable") +
