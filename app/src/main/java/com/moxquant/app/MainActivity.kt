@@ -677,6 +677,8 @@ private fun MoxApp() {
                             val testInterval = interval
                             val testHorizon = horizon
                             val testModelFile = modelFile
+                            // Snapshot Compose state on the UI coroutine before switching dispatchers.
+                            val testPaperSettings = paperSettings
                             isBacktesting = true
                             backtestMessage = if (isEnglish) "Running chronological holdout simulation..." else "正在运行按时间顺序的样本外回测..."
                             try {
@@ -694,9 +696,9 @@ private fun MoxApp() {
                                     MobileQuantModel.backtest(
                                         history, testHorizon, testModelFile, asset,
                                         funding, openInterest, archivedNews, otherHistory,
-                                        openFeeBps = paperSettings.openFeeRate * 10_000.0,
-                                        closeFeeBps = paperSettings.closeFeeRate * 10_000.0,
-                                        feesEnabled = paperSettings.feesEnabled
+                                        openFeeBps = testPaperSettings.openFeeRate * 10_000.0,
+                                        closeFeeBps = testPaperSettings.closeFeeRate * 10_000.0,
+                                        feesEnabled = testPaperSettings.feesEnabled
                                     )
                                 }
                                 if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
@@ -2459,7 +2461,7 @@ private fun HistoryPage(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(if (isEnglish) "Backtest assumptions: next-bar open entry, horizon-close exit, current configured entry/exit fees, a 4 bps assumed round-trip spread and archived funding events. Historical bid/ask spread is unavailable; this is a fixed assumption, not observed market spread. Liquidation, full market impact and exchange fills are not simulated." else "回测假设：下一根K线开盘入场、预测跨度结束时收盘退出，使用当前设置的开仓/平仓手续费、假设双边总价差4 bps及已存档资金费率。历史买卖价差不可得，4 bps是固定假设而非实测价差；不模拟强平、完整市场冲击或交易所实际成交。",
+        Text(if (isEnglish) "Backtest assumptions: next-bar open entry, horizon-close exit, current fee toggle and entry/exit rates, a 4 bps assumed round-trip spread and archived funding events. Historical bid/ask spread is unavailable; this is a fixed assumption, not observed market spread. Liquidation, full market impact and exchange fills are not simulated." else "回测假设：下一根K线开盘入场、预测跨度结束时收盘退出，使用当前手续费开关及开仓/平仓费率、假设双边总价差4 bps及已存档资金费率。历史买卖价差不可得，4 bps是固定假设而非实测价差；不模拟强平、完整市场冲击或交易所实际成交。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         Text(if (isEnglish) "Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome." else "只有找到精确匹配的未来K线时才会评估预测。缺失K线区间会保持待评估，不会伪造结果。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))
