@@ -110,10 +110,11 @@ def simulate_directional_strategy(
     if volatility_lookback < 2:
         raise ValueError("volatility_lookback must be >= 2.")
 
-    opens = pd.to_numeric(frame["open"], errors="coerce").to_numpy(dtype=float)
     close = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=float)
-    if not np.isfinite(opens).all() or not np.isfinite(close).all() or (opens <= 0).any() or (close <= 0).any():
-        raise ValueError("Open and close prices must be finite and positive.")
+    if not np.isfinite(close).all() or (close <= 0).any():
+        raise ValueError("Close prices must be finite and positive.")
+
+    data = pd.DataFrame({"close": close}, index=frame.index)
     probabilities = probability_up.to_numpy(dtype=float)
     if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
         raise ValueError("Probabilities must be finite values between 0 and 1.")
