@@ -1885,7 +1885,27 @@ private fun HistoryPage(
                 (statusFilter == "PENDING" && (record.actualReturn == null || record.actualDirection == null)) ||
                 (statusFilter == "EVALUATED" && record.actualReturn != null && record.actualDirection != null))
     }
-    val evaluated = horizonRecords.filter { it.actualReturn != null && it.actualDirection != null }
+    val evaluatedCandidates = horizonRecords.filter { it.actualReturn != null && it.actualDirection != null }
+    val intervalMillisForStats = when (horizonRecords.firstOrNull()?.interval) {
+        "5m" -> 300_000L
+        "15m" -> 900_000L
+        "1h" -> 3_600_000L
+        "4h" -> 14_400_000L
+        "1d" -> 86_400_000L
+        else -> 0L
+    }
+    // Forecasts for H candles overlap the next H-1 outcome windows.
+    // Count only non-overlapping live windows to avoid overstating evidence.
+    val independentSpacingMillis = (intervalMillisForStats * horizonFilter).coerceAtLeast(1L)
+    val evaluated = buildList {
+        var nextAllowedSourceTime = Long.MIN_VALUE
+        evaluatedCandidates.sortedBy { it.sourceOpenTime }.forEach { record ->
+            if (record.sourceOpenTime >= nextAllowedSourceTime) {
+                add(record)
+                nextAllowedSourceTime = record.sourceOpenTime + independentSpacingMillis
+            }
+        }
+    }
     val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
         (it.probabilityUp >= .5) == (it.actualDirection == 1)
     }.toDouble() / evaluated.size
@@ -1948,7 +1968,7 @@ private fun HistoryPage(
             color = TextMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricCard(if (isEnglish) "RECORDED" else "已记录", records.size.toString(), Modifier.weight(1f))
-            MetricCard(if (isEnglish) "EVALUATED" else "已评估", evaluated.size.toString(), Modifier.weight(1f))
+            MetricCard(if (isEnglish) "INDEPENDENT N" else "独立样本", evaluated.size.toString(), Modifier.weight(1f))
             MetricCard(if (isEnglish) "DIRECTION ACC." else "方向准确率", accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
@@ -2003,7 +2023,7 @@ private fun HistoryPage(
                     color = TextMain, fontSize = 10.sp)
             }
         }
-        Text(if (isEnglish) "Live accuracy uses only forecasts whose exact target candle has closed. Action hit rate counts only BULLISH/BEARISH signals; confidence buckets use max(P(up), P(down)). Small samples are not statistically reliable." else "实际准确率只统计目标K线已经收盘且完成评估的预测。方向信号命中率只统计看多/看空信号；置信度按 max(P上涨, P下跌) 分组。样本量较少时，统计结果不具备可靠的统计意义。",
+        Text(if (isEnglish) "Live accuracy uses only fully closed target candles and non-overlapping forecast windows (one sample per horizon span). Action hit rate counts only BULLISH/BEARISH signals; confidence buckets use max(P(up), P(down)). Small samples are not statistically reliable." else "实际准确率只统计目标K线已收盘的预测，并按预测跨度剔除相互重叠的结果窗口（每个跨度只计一个样本）。方向信号命中率只统计看多/看空信号；置信度按 max(P上涨, P下跌) 分组。样本量较少时，统计结果不具备可靠的统计意义.",
             color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
