@@ -130,7 +130,9 @@ class PaperTradingStoreInstrumentedTest {
         val decision = store.decisions().first()
         assertEquals("HOLD", decision.action)
         assertTrue(decision.rationale.contains("costGatePassed=false"))
-        assertTrue(decision.rationale.contains("expectedNetReturn=-0.0014"))
+        val netReturn = decision.rationale.substringAfter("expectedNetReturn=")
+            .substringBefore(";").toDouble()
+        assertEquals(-0.0014, netReturn, 1e-12)
     }
 
     @Test
