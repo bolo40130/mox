@@ -61,6 +61,7 @@ class MobileQuantModelTest {
         assertFalse(MobileQuantModel.isTradingApproved(modelFile, "ETH", "5m", 4))
         assertTrue(result.holdoutAccuracy in 0.0..1.0)
         assertTrue(result.brierScore.isFinite())
+        val savedModel = JSONObject(modelFile.readText(Charsets.UTF_8))
         assertTrue(result.returnMae.isFinite() && result.returnMae >= 0.0)
         assertTrue(savedModel.getDouble("validationReturnMae").isFinite())
         assertTrue(savedModel.getDouble("validationReturnBaseline").isFinite())
@@ -68,7 +69,6 @@ class MobileQuantModelTest {
         assertEquals(result.edgeApproved, savedModel.getBoolean("returnForecastApproved") &&
             savedModel.getBoolean("validationEdgeApproved") && savedModel.getBoolean("calibrationFitSucceeded") &&
             savedModel.getBoolean("edgeApproved"))
-        val savedModel = JSONObject(modelFile.readText(Charsets.UTF_8))
         assertTrue(savedModel.getDouble("calibrationA").isFinite())
         assertTrue(savedModel.getDouble("calibrationA") in 0.001..100.0)
         assertTrue(savedModel.getDouble("calibrationB").isFinite())
