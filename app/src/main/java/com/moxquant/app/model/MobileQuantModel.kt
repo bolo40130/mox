@@ -855,29 +855,48 @@ object MobileQuantModel {
         weights: DoubleArray,
         bias: Double
     ): Pair<Double, Double> {
+        // Calibration must use the naturally distributed, unweighted calibration slice.
+        // Its empirical class prevalence lets the intercept correct the prior shift caused
+        // by class-weighted base-model training.
         if (rows.size < 50 || rows.count { it.direction > .5 } < 10 ||
             rows.count { it.direction <= .5 } < 10) return 1.0 to 0.0
         val logits = DoubleArray(rows.size) { index ->
             val x = normalize(rows[index].x, means, scales)
             dot(weights, x) + bias
         }
+        if (logits.any { !it.isFinite() }) return 1.0 to 0.0
         val labels = DoubleArray(rows.size) { rows[it].direction }
-        var slope = 1.0
-        var intercept = 0.0
-        repeat(180) { iteration ->
+        val logitMean = logits.average()
+        val logitVariance = logits.sumOf { (it - logitMean) * (it - logitMean) } / logits.size
+        val logitScale = sqrt(logitVariance)
+        // A near-constant base score contains no useful scale information to calibrate.
+        if (!logitMean.isFinite() || !logitScale.isFinite() || logitScale < 1e-8) {
+            return 1.0 to 0.0
+        }
+        val standardized = DoubleArray(logits.size) { (logits[it] - logitMean) / logitScale }
+        var normalizedSlope = 1.0
+        var normalizedIntercept = 0.0
+        repeat(300) { iteration ->
             var slopeGradient = 0.0
             var interceptGradient = 0.0
-            for (index in logits.indices) {
-                val rawLogit = logits[index]
-                val error = sigmoid(slope * rawLogit + intercept) - labels[index]
-                slopeGradient += error * rawLogit
+            for (index in standardized.indices) {
+                val error = sigmoid(normalizedSlope * standardized[index] + normalizedIntercept) - labels[index]
+                slopeGradient += error * standardized[index]
                 interceptGradient += error
             }
-            val learningRate = 0.025 / (1.0 + iteration * 0.004)
-            slope -= learningRate * (slopeGradient / rows.size + 0.001 * (slope - 1.0))
-            intercept -= learningRate * interceptGradient / rows.size
+            // Standardizing logits bounds gradient scale; a decaying step avoids runaway updates.
+            val learningRate = 0.08 / (1.0 + iteration * 0.002)
+            normalizedSlope -= learningRate *
+                (slopeGradient / rows.size + 0.001 * (normalizedSlope - 1.0))
+            normalizedIntercept -= learningRate * interceptGradient / rows.size
+            normalizedSlope = normalizedSlope.coerceIn(0.05, 10.0)
+            normalizedIntercept = normalizedIntercept.coerceIn(-10.0, 10.0)
         }
-        return slope.coerceIn(0.05, 10.0) to intercept.coerceIn(-10.0, 10.0)
+        val rawSlope = normalizedSlope / logitScale
+        val rawIntercept = normalizedIntercept - rawSlope * logitMean
+        if (!rawSlope.isFinite() || !rawIntercept.isFinite()) return 1.0 to 0.0
+        // Keep serialized coefficients finite and prevent extreme calibration transforms.
+        return rawSlope.coerceIn(0.001, 100.0) to rawIntercept.coerceIn(-50.0, 50.0)
     }
 
     private fun normalize(x: DoubleArray, means: DoubleArray, scales: DoubleArray) =
