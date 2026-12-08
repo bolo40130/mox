@@ -120,7 +120,7 @@ data class ManualPaperCycleResult(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 9
+    context.applicationContext, "mox-paper.db", null, 10
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -203,6 +203,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             symbol TEXT NOT NULL,
             event_time INTEGER NOT NULL,
+            event_order INTEGER NOT NULL DEFAULT 0,
             event_type TEXT NOT NULL,
             quantity REAL NOT NULL,
             average_entry REAL NOT NULL,
@@ -212,7 +213,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         )""")
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS index_paper_position_events_symbol_time " +
-                "ON paper_position_events(symbol,event_time,id)"
+                "ON paper_position_events(symbol,event_time,event_order,id)"
         )
     }
 
@@ -221,9 +222,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         db: SQLiteDatabase,
         symbol: String,
         eventTime: Long,
-        eventType: String
+        eventType: String,
+        eventOrder: Int = 0
     ) {
-        require(eventTime > 0L && symbol.isNotBlank() && eventType.isNotBlank())
+        require(eventTime > 0L && symbol.isNotBlank() && eventType.isNotBlank() && eventOrder >= 0)
         val state = db.rawQuery(
             "SELECT quantity,average_entry,leverage,isolated_margin,accumulated_funding " +
                 "FROM paper_positions WHERE symbol=?",
@@ -237,6 +239,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         db.insertOrThrow("paper_position_events", null, ContentValues().apply {
             put("symbol", symbol)
             put("event_time", eventTime)
+            put("event_order", eventOrder)
             put("event_type", eventType)
             put("quantity", state?.get(0) ?: 0.0)
             put("average_entry", state?.get(1) ?: 0.0)
@@ -354,6 +357,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             SELECT symbol,updated_at,'MIGRATION_SNAPSHOT',quantity,average_entry,
                 leverage,isolated_margin,accumulated_funding
             FROM paper_positions""")
+        }
+        if (oldVersion < 10) {
+            ensureColumn(db, "paper_position_events", "event_order", "INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("DROP INDEX IF EXISTS index_paper_position_events_symbol_time")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_paper_position_events_symbol_time " +
+                    "ON paper_position_events(symbol,event_time,event_order,id)"
+            )
         }
     }
 
