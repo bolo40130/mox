@@ -745,14 +745,18 @@ private fun MoxApp() {
                                     check(catchUp.skippedReason == null) {
                                         catchUp.skippedReason ?: if (isEnglish) "Historical settlement is incomplete; risk settings cannot be changed yet." else "历史结算未完成，暂不能修改风险参数。"
                                     }
+                                    val settledBoundary = paperStore.replayCheckpoint()?.lastProcessedMarketTime
+                                        ?: throw IllegalStateException(
+                                            if (isEnglish) "Replay checkpoint is unavailable." else "历史回放检查点不可用。"
+                                        )
                                     check(paperStore.updateSettingsAtReplayBoundary(
-                                        nextSettings, System.currentTimeMillis(), activeGeneration
+                                        nextSettings, settledBoundary, activeGeneration
                                     )) {
                                         if (isEnglish) "Account or replay state changed; risk settings were not applied." else "账户或历史回放状态已变化，未应用风险参数。"
                                     }
                                 }
                                 paperSettings = nextSettings
-                                paperMessage = if (isEnglish) "Paper-trading settings saved; the new risk parameters apply from now." else "模拟交易参数已保存；新风险参数从本次保存时间开始生效。"
+                                paperMessage = if (isEnglish) "Paper-trading settings saved at the latest settled market boundary; new risk parameters apply to subsequent replayed candles." else "模拟交易参数已保存；新风险参数从下一根待回放 K 线开始生效。"
                             }.onFailure { paperMessage = (if (isEnglish) "Settings save failed: " else "参数保存失败：") + (it.message ?: if (isEnglish) "Unknown error" else "未知错误") }
                             paperBusy = false
                         }
