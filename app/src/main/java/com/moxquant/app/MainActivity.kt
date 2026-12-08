@@ -1732,7 +1732,8 @@ private fun ForecastPage(
     var candleCount by remember { mutableIntStateOf(0) }
     var pairedCandleCount by remember { mutableIntStateOf(0) }
     val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
-    val minimumTrainingCandles = maxOf(750 + horizon, 550 + 11 * horizon)
+    // Keep enough contiguous history for 50 independent calibration, validation and holdout windows.
+    val minimumTrainingCandles = maxOf(750 + horizon, 435 * horizon + 50)
     LaunchedEffect(symbol, interval) {
         candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0)
         pairedCandleCount = runCatching { store.loadAllCandles(otherSymbol, interval).size }.getOrDefault(0)
@@ -1763,7 +1764,7 @@ private fun ForecastPage(
                 Spacer(Modifier.height(5.dp))
                 Text(candleCount.toString() + (if (isEnglish) " " else " 根 ") + symbol + (if (isEnglish) " candles cached" else " 已缓存K线"), color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(pairedCandleCount.toString() + (if (isEnglish) " " else " 根 ") + otherSymbol + (if (isEnglish) " paired candles cached" else " 配对K线已缓存"), color = TextMuted, fontSize = 11.sp)
-                Text(if (isEnglish) "Sync both BTC and ETH for this timeframe. This horizon needs at least " + minimumTrainingCandles + " contiguous candles per market." else "请同步 BTC 和 ETH 的当前周期数据。此预测跨度要求每个市场至少有 " + minimumTrainingCandles + " 根连续K线。",
+                Text(if (isEnglish) "Sync both BTC and ETH for this timeframe. This horizon needs about " + minimumTrainingCandles + " contiguous candles per market for independent evaluation windows." else "请同步 BTC 和 ETH 的当前周期数据。此预测跨度为保留独立校准、验证和样本外窗口，每个市场约需 " + minimumTrainingCandles + " 根连续K线。",
                     color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
