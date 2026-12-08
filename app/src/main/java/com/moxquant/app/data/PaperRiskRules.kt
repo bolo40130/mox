@@ -274,6 +274,32 @@ object PaperRiskRules {
      * Maps a model signal to a target side. null means preserve the current
      * position (HOLD/NO_EDGE/low confidence); zero is reserved for explicit exits.
      */
+    /**
+     * Rejects directional entries whose forecasted move does not exceed estimated
+     * round-trip fees and the full quoted spread. Rejected signals map to HOLD.
+     */
+    fun hasPositiveExpectedNetReturn(
+        signal: String,
+        expectedReturn: Double,
+        feesEnabled: Boolean,
+        openFeeRate: Double,
+        closeFeeRate: Double,
+        spreadBps: Double
+    ): Boolean {
+        require(expectedReturn.isFinite() && expectedReturn in -0.95..0.95)
+        require(openFeeRate.isFinite() && openFeeRate in 0.0..0.10)
+        require(closeFeeRate.isFinite() && closeFeeRate in 0.0..0.10)
+        require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
+        val direction = when (signal.uppercase()) {
+            "BULLISH_BIAS", "UP" -> 1.0
+            "BEARISH_BIAS", "DOWN" -> -1.0
+            else -> return true
+        }
+        val roundTripCosts = (if (feesEnabled) openFeeRate + closeFeeRate else 0.0) +
+            spreadBps / 10_000.0
+        return direction * expectedReturn > roundTripCosts
+    }
+
     fun directionForSignal(
         signal: String,
         probabilityUp: Double,

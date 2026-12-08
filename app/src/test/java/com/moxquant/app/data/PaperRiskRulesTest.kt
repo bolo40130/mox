@@ -13,6 +13,30 @@ class PaperRiskRulesTest {
         assertNull(PaperRiskRules.directionForSignal("BULLISH_BIAS", 0.55, 0.62))
     }
 
+    @Test fun expectedNetReturnMustExceedRoundTripFeesAndSpread() {
+        assertEquals(true, PaperRiskRules.hasPositiveExpectedNetReturn(
+            "BULLISH_BIAS", 0.0025, true, 0.0007, 0.0007, 10.0
+        ))
+        assertEquals(false, PaperRiskRules.hasPositiveExpectedNetReturn(
+            "BULLISH_BIAS", 0.0024, true, 0.0007, 0.0007, 10.0
+        ))
+        assertEquals(true, PaperRiskRules.hasPositiveExpectedNetReturn(
+            "BEARISH_BIAS", -0.0030, true, 0.0007, 0.0007, 10.0
+        ))
+        assertEquals(false, PaperRiskRules.hasPositiveExpectedNetReturn(
+            "BEARISH_BIAS", 0.0030, true, 0.0007, 0.0007, 10.0
+        ))
+    }
+
+    @Test fun disabledFeesStillAccountForSpreadInExpectedNetReturnGate() {
+        assertEquals(false, PaperRiskRules.hasPositiveExpectedNetReturn(
+            "UP", 0.0004, false, 0.10, 0.10, 5.0
+        ))
+        assertEquals(true, PaperRiskRules.hasPositiveExpectedNetReturn(
+            "UP", 0.0006, false, 0.10, 0.10, 5.0
+        ))
+    }
+
     @Test fun directionalSignalsRequireConfidenceAndExplicitExitIsFlat() {
         assertEquals(1, PaperRiskRules.directionForSignal("UP", 0.70, 0.62))
         assertEquals(-1, PaperRiskRules.directionForSignal("DOWN", 0.30, 0.62))

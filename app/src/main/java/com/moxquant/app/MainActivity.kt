@@ -925,7 +925,8 @@ private fun MoxApp() {
                                         fundingRowsBySymbol = fundingRowsBySymbol,
                                         spreadBpsBySymbol = spreads,
                                         marketTimeMillis = settlementNow,
-                                        maximumMarkAgeMillis = PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                                        maximumMarkAgeMillis = PAPER_MARK_PRICE_MAX_AGE_MILLIS,
+                                        expectedReturn = freshPrediction.expectedReturn
                                     )
                                     cycle.execution.copy(
                                         message = if (cycle.execution.action == "RISK_EXIT") {

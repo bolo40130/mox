@@ -1343,10 +1343,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         fundingRowsBySymbol: Map<String, List<FundingObservation>>,
         spreadBpsBySymbol: Map<String, Double>,
         marketTimeMillis: Long,
-        maximumMarkAgeMillis: Long
+        maximumMarkAgeMillis: Long,
+        expectedReturn: Double? = null
     ): ManualPaperCycleResult {
         require(symbol in setOf("BTCUSDT", "ETHUSDT"))
         require(marketTimeMillis > 0L && maximumMarkAgeMillis > 0L)
+        require(expectedReturn == null || (expectedReturn.isFinite() && expectedReturn in -0.95..0.95))
         require(markPrices.isNotEmpty())
         require(markPriceUpdatedAt.keys.containsAll(markPrices.keys))
         markPrices.forEach { (marketSymbol, mark) ->
@@ -1394,7 +1396,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     sourceOpenTime = sourceOpenTime,
                     spreadBps = spreadBpsBySymbol[symbol] ?: 0.0,
                     markPrices = markPrices,
-                    marketTimeMillis = marketTimeMillis
+                    marketTimeMillis = marketTimeMillis,
+                    expectedReturn = expectedReturn
                 )
             }
 
@@ -1436,12 +1439,14 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         spreadBps: Double = 0.0,
         markPrices: Map<String, Double> = emptyMap(),
         requireAutoEnabled: Boolean = false,
-        marketTimeMillis: Long = System.currentTimeMillis()
+        marketTimeMillis: Long = System.currentTimeMillis(),
+        expectedReturn: Double? = null
     ): PaperExecution {
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
         require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
         require(confidenceThreshold in 0.5..0.99)
+        require(expectedReturn == null || (expectedReturn.isFinite() && expectedReturn in -0.95..0.95))
         require(feeBps == null || (feeBps.isFinite() && feeBps >= 0.0))
         val db = writableDatabase
         db.beginTransaction()
@@ -1546,6 +1551,21 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             // Liquidation is settled by the shared mark-price risk pass before this
             // executor is called. Signal mapping must not fabricate a second trigger.
             val normalizedSignal = signal.uppercase()
+            val costGatePassed = expectedReturn == null ||
+                PaperRiskRules.hasPositiveExpectedNetReturn(
+                    normalizedSignal, expectedReturn, effectiveFeesEnabled,
+                    effectiveOpenFeeRate, effectiveCloseFeeRate, spreadBps
+                )
+            val estimatedRoundTripCost = (if (effectiveFeesEnabled) {
+                effectiveOpenFeeRate + effectiveCloseFeeRate
+            } else 0.0) + spreadBps / 10_000.0
+            val directionalExpectedNetReturn = expectedReturn?.let { value ->
+                when (normalizedSignal) {
+                    "BULLISH_BIAS", "UP" -> value - estimatedRoundTripCost
+                    "BEARISH_BIAS", "DOWN" -> -value - estimatedRoundTripCost
+                    else -> null
+                }
+            }
             val alreadyProcessed = db.rawQuery(
                 "SELECT 1 FROM paper_decisions WHERE symbol=? AND source_open_time=? LIMIT 1",
                 arrayOf(symbol, sourceOpenTime.toString())
@@ -1555,7 +1575,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 return PaperExecution("HOLD", false, null, "This closed candle has already been processed.")
             }
             val direction: Int? = if (drawdownHalt) 0 else PaperRiskRules.directionForSignal(
-                normalizedSignal, probabilityUp, confidenceThreshold
+                if (costGatePassed) normalizedSignal else "NO_EDGE",
+                probabilityUp, confidenceThreshold
             )
             val target = when (direction) {
                 null -> current
@@ -1571,7 +1592,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             } else if (delta > 0) "BUY" else "SELL"
 
             val decisionId = UUID.randomUUID().toString()
-            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; target=$target; current=$current; leverage=$effectiveLeverage; confidenceThreshold=$confidenceThreshold; drawdownHalt=$drawdownHalt"
+            val rationale = "signal=$normalizedSignal; pUp=$probabilityUp; expectedReturn=$expectedReturn; estimatedRoundTripCost=$estimatedRoundTripCost; expectedNetReturn=$directionalExpectedNetReturn; costGatePassed=$costGatePassed; target=$target; current=$current; leverage=$effectiveLeverage; confidenceThreshold=$confidenceThreshold; drawdownHalt=$drawdownHalt"
             db.insertOrThrow("paper_decisions", null, ContentValues().apply {
                 put("id", decisionId); put("symbol", symbol); put("signal", normalizedSignal)
                 put("probability_up", probabilityUp); put("action", action)

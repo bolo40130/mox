@@ -243,7 +243,8 @@ class OfflineReplayCoordinator(
                         confidenceThreshold = 0.62,
                         markPrices = markPrices,
                         requireAutoEnabled = true,
-                        marketTimeMillis = frame.closeTime
+                        marketTimeMillis = frame.closeTime,
+                        expectedReturn = forecast.expectedReturn
                     )
                     if (execution.message.startsWith("Automatic trading was disabled")) {
                         throw AutomaticReplayDisabledDuringReplayException(
