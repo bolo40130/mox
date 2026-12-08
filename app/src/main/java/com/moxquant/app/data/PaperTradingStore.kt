@@ -965,7 +965,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 frame.fundingEventsBySymbol
             )
             val orderedFunding = OfflineReplayPlanner.orderedFundingEvents(frame.fundingEventsBySymbol)
-            // Funding exactly at candle open is applied before its OHLC risk range.
+            // Same-timestamp event phases are explicit and persisted in event_order:
+            // open funding=10, opening-gap risk=20, close intrabar risk=10,
+            // close funding=20, post-funding liquidation=30, AI close execution=40.
             // An event strictly inside a candle with an open position is rejected:
             // OHLC cannot establish whether it preceded a stop/liquidation touch.
             orderedFunding.filter { it.second.fundingTime == frame.openTime }
