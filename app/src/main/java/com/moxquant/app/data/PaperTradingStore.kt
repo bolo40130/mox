@@ -1344,11 +1344,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         spreadBpsBySymbol: Map<String, Double>,
         marketTimeMillis: Long,
         maximumMarkAgeMillis: Long,
-        expectedReturn: Double? = null
+        expectedReturn: Double
     ): ManualPaperCycleResult {
         require(symbol in setOf("BTCUSDT", "ETHUSDT"))
         require(marketTimeMillis > 0L && maximumMarkAgeMillis > 0L)
-        require(expectedReturn == null || (expectedReturn.isFinite() && expectedReturn in -0.95..0.95))
+        require(expectedReturn.isFinite() && expectedReturn in -0.95..0.95)
         require(markPrices.isNotEmpty())
         require(markPriceUpdatedAt.keys.containsAll(markPrices.keys))
         markPrices.forEach { (marketSymbol, mark) ->
@@ -1447,6 +1447,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
         require(confidenceThreshold in 0.5..0.99)
         require(expectedReturn == null || (expectedReturn.isFinite() && expectedReturn in -0.95..0.95))
+        require(!requireAutoEnabled || expectedReturn != null) {
+            "Automatic paper trading requires the model's expected-return estimate for cost-aware filtering."
+        }
         require(feeBps == null || (feeBps.isFinite() && feeBps >= 0.0))
         val db = writableDatabase
         db.beginTransaction()

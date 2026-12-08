@@ -534,7 +534,8 @@ class PaperTradingStoreInstrumentedTest {
                 fundingRowsBySymbol = mapOf("BTCUSDT" to listOf(funding)),
                 spreadBpsBySymbol = emptyMap(),
                 marketTimeMillis = cycleTime,
-                maximumMarkAgeMillis = 60_000L
+                maximumMarkAgeMillis = 60_000L,
+                expectedReturn = 0.01
             )
         }.exceptionOrNull()
 
