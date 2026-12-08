@@ -544,6 +544,17 @@ class PaperRiskRulesTest {
         assertEquals(2.0, result.totalFee, 0.000001)
     }
 
+    @Test fun adjustmentRejectsFiniteInputsThatOverflowLedgerArithmetic() {
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.adjustPosition(
+                currentQuantity = 1.0e308, averageEntry = 100.0, currentLeverage = 10.0,
+                isolatedMargin = 10.0, accumulatedFunding = 0.0,
+                signedDelta = 1.0e308, executionPrice = 100.0, requestedLeverage = 10.0,
+                feesEnabled = false, openFeeRate = 0.001, closeFeeRate = 0.001
+            )
+        }
+    }
+
     @Test fun fullyClosedPositionReleasesMarginAndFundingLedger() {
         val result = PaperRiskRules.adjustPosition(
             currentQuantity = -1.0, averageEntry = 100.0, currentLeverage = 5.0,

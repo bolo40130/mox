@@ -255,6 +255,15 @@ object PaperRiskRules {
                 accumulatedFunding * (abs(nextQuantity) / abs(currentQuantity))
             else -> accumulatedFunding
         }
+        // Finite inputs can still overflow during quantity, notional, fee,
+        // weighted-entry or proportional-ledger arithmetic. Reject the entire
+        // mutation before a caller can persist a partially corrupted position.
+        require(
+            nextQuantity.isFinite() && nextEntry.isFinite() &&
+                nextMarginBeforeFee.isFinite() && nextLeverage.isFinite() &&
+                nextFunding.isFinite() && closeFee.isFinite() &&
+                openFee.isFinite() && realized.isFinite()
+        ) { "Position adjustment overflowed; the virtual ledger was not changed." }
         return PaperPositionAdjustment(
             quantity = nextQuantity,
             averageEntry = nextEntry,
