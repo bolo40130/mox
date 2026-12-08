@@ -1909,6 +1909,7 @@ private data class ConfidenceForecastStats(
     val lower: Double,
     val upper: Double,
     val count: Int,
+    val meanConfidence: Double?,
     val accuracy: Double?,
     val majorityBaseline: Double?,
     val balancedAccuracy: Double?,
@@ -2005,6 +2006,9 @@ private fun HistoryPage(
             lower = lower,
             upper = upper,
             count = bucket.size,
+            meanConfidence = if (bucket.isEmpty()) null else bucket.map {
+                maxOf(it.probabilityUp, 1.0 - it.probabilityUp)
+            }.average(),
             accuracy = if (bucket.isEmpty()) null else correct.toDouble() / bucket.size,
             majorityBaseline = if (bucket.isEmpty()) null else maxOf(positives, negatives).toDouble() / bucket.size,
             balancedAccuracy = if (positives == 0 || negatives == 0) null else
@@ -2197,6 +2201,15 @@ private fun HistoryPage(
                             String.format(Locale.US, "%+.1f pp", (stats.accuracy - stats.majorityBaseline) * 100.0)
                         else "—"),
                     color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+                Text(
+                    (if (isEnglish) "Mean confidence / actual hit rate " else "平均预测置信度 / 实际命中率 ") +
+                        (stats.meanConfidence?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                        " / " + (stats.accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                        "  ·  " + (if (isEnglish) "gap " else "偏差 ") +
+                        (if (stats.meanConfidence != null && stats.accuracy != null)
+                            String.format(Locale.US, "%+.1f pp", (stats.accuracy - stats.meanConfidence) * 100.0)
+                        else "—"),
+                    color = TextMuted, fontSize = 9.sp)
                 Text(
                     (if (isEnglish) "Balanced accuracy " else "平衡准确率 ") +
                         (stats.balancedAccuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—"),
