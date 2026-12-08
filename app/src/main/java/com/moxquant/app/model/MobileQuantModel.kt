@@ -161,6 +161,21 @@ object MobileQuantModel {
         }
     }
 
+    internal fun rebaseExpectedReturnForEntry(
+        sourceClose: Double,
+        expectedReturnFromSourceClose: Double,
+        entryPrice: Double
+    ): Double {
+        if (!sourceClose.isFinite() || sourceClose <= 0.0 ||
+            !expectedReturnFromSourceClose.isFinite() ||
+            expectedReturnFromSourceClose !in -0.95..0.95 ||
+            !entryPrice.isFinite() || entryPrice <= 0.0
+        ) return Double.NaN
+        val targetPrice = sourceClose * (1.0 + expectedReturnFromSourceClose)
+        if (!targetPrice.isFinite() || targetPrice <= 0.0) return Double.NaN
+        return targetPrice / entryPrice - 1.0
+    }
+
     /**
      * Backtest entry gate mirrors the live ledger's directional expected-net-return
      * check. feeBps and slippageBps are per-side assumptions, so both sides are
@@ -609,12 +624,9 @@ object MobileQuantModel {
             // backtest enters at the next candle open. Rebase the predicted
             // target price onto the actual simulated entry price before applying
             // the live-style cost gate; this accounts for the opening gap.
-            val expectedTargetPrice = ordered[candleIndex].close * (1.0 + expectedReturnFromSignalClose)
-            val expectedReturnFromEntry = if (entryPrice > 0.0) {
-                expectedTargetPrice / entryPrice - 1.0
-            } else {
-                Double.NaN
-            }
+            val expectedReturnFromEntry = rebaseExpectedReturnForEntry(
+                ordered[candleIndex].close, expectedReturnFromSignalClose, entryPrice
+            )
             // The live path requires both model approvals, matching context
             // gates, directional agreement, and positive expected net return.
             val marketContext = marketContexts[candleIndex]
@@ -778,7 +790,7 @@ object MobileQuantModel {
         )
     }
 
-    private data class MobileMarketContext(
+    internal data class MobileMarketContext(
         val regime: String,
         val riskLevel: String,
         val atrPercentile: Double,
@@ -796,7 +808,7 @@ object MobileQuantModel {
      * candles at or before that index, preventing future candles from influencing
      * backtest volatility, trend, support, or resistance filters.
      */
-    private fun mobileMarketContexts(candles: List<Candle>): List<MobileMarketContext> {
+    internal fun mobileMarketContexts(candles: List<Candle>): List<MobileMarketContext> {
         if (candles.isEmpty()) return emptyList()
         val close = DoubleArray(candles.size) { candles[it].close }
         val ema12 = ema(close, 12)

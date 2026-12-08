@@ -45,6 +45,40 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun expectedReturnIsRebasedFromSignalCloseToNextBarEntryPrice() {
+        assertEquals(110.0 / 105.0 - 1.0,
+            MobileQuantModel.rebaseExpectedReturnForEntry(100.0, 0.10, 105.0), 1e-12)
+        assertEquals(110.0 / 90.0 - 1.0,
+            MobileQuantModel.rebaseExpectedReturnForEntry(100.0, 0.10, 90.0), 1e-12)
+        assertTrue(MobileQuantModel.rebaseExpectedReturnForEntry(100.0, .10, 0.0).isNaN())
+    }
+
+    @Test
+    fun historicalMarketContextAtSignalIndexDoesNotDependOnFutureCandles() {
+        val candles = (0 until 180).map { index ->
+            val close = 100.0 + index * 0.05 + sin(index / 9.0)
+            Candle(
+                openTime = index * 300_000L,
+                open = close - 0.02,
+                high = close + 0.8,
+                low = close - 0.8,
+                close = close,
+                volume = 20.0,
+                closeTime = (index + 1) * 300_000L - 1L
+            )
+        }
+        val changedFuture = candles.mapIndexed { index, candle ->
+            if (index < 100) candle else {
+                val close = 400.0 + index * 2.0
+                candle.copy(open = close - 1.0, high = close + 20.0, low = close - 20.0, close = close)
+            }
+        }
+        val originalSnapshot = MobileQuantModel.mobileMarketContexts(candles)[99]
+        val alteredSnapshot = MobileQuantModel.mobileMarketContexts(changedFuture)[99]
+        assertEquals(originalSnapshot, alteredSnapshot)
+    }
+
+    @Test
     fun fundingEventAtEntryTimestampIsIncludedConservatively() {
         val times = longArrayOf(100L, 200L, 300L)
         assertEquals(0, MobileQuantModel.lowerBoundForTest(times, 100L))
