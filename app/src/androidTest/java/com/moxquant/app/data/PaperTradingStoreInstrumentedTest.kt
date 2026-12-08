@@ -1158,6 +1158,10 @@ class PaperTradingStoreInstrumentedTest {
             expectedReturn = 0.50
         )
         assertTrue(execution.executed)
+        store.writableDatabase.execSQL(
+            "UPDATE offline_replay_checkpoint SET last_processed_market_time=? WHERE id=1",
+            arrayOf(now - 2L * 3_600_000L)
+        )
         val checkpointBefore = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
 
         val failure = runCatching {
