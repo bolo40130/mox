@@ -26,6 +26,19 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun backtestEntryRequiresDirectionalReturnAndPositiveNetReturnAfterRoundTripCosts() {
+        // 5 bps fee + 2 bps slippage on each side = 14 bps round trip.
+        assertEquals(1, MobileQuantModel.backtestPosition(.80, .0020, true, 5.0, 2.0))
+        assertEquals(-1, MobileQuantModel.backtestPosition(.20, -.0020, true, 5.0, 2.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .0014, true, 5.0, 2.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, -.01, true, 5.0, 2.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.20, .01, true, 5.0, 2.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.80, .01, false, 5.0, 2.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.50, .01, true, 5.0, 2.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(Double.NaN, .01, true, 5.0, 2.0))
+    }
+
+    @Test
     fun returnForecastApprovalRequiresValidationAndHoldoutToBeatZeroBaseline() {
         assertTrue(MobileQuantModel.returnForecastPasses(0.008, 0.010, 0.009, 0.011))
         assertFalse(MobileQuantModel.returnForecastPasses(0.010, 0.010, 0.009, 0.011))

@@ -161,6 +161,37 @@ object MobileQuantModel {
         }
     }
 
+    /**
+     * Backtest entry gate mirrors the live ledger's directional expected-net-return
+     * check. feeBps and slippageBps are per-side assumptions, so both sides are
+     * charged for a complete entry/exit round trip. Historical spread is not
+     * available in this replay and must not be presented as observed spread.
+     */
+    internal fun backtestPosition(
+        probabilityUp: Double,
+        expectedReturn: Double,
+        modelApproved: Boolean,
+        feeBps: Double,
+        slippageBps: Double
+    ): Int {
+        if (!modelApproved || !probabilityUp.isFinite() || probabilityUp !in 0.0..1.0 ||
+            !expectedReturn.isFinite() || expectedReturn !in -0.95..0.95 ||
+            !feeBps.isFinite() || feeBps < 0.0 ||
+            !slippageBps.isFinite() || slippageBps < 0.0
+        ) return 0
+        val direction = when {
+            probabilityUp >= 0.58 -> 1
+            probabilityUp <= 0.42 -> -1
+            else -> 0
+        }
+        if (direction == 0) return 0
+        val signal = if (direction > 0) "UP" else "DOWN"
+        if (!returnDirectionConsistent(signal, expectedReturn)) return 0
+        val estimatedRoundTripCost = 2.0 * (feeBps + slippageBps) / 10_000.0
+        if (direction * expectedReturn <= estimatedRoundTripCost) return 0
+        return direction
+    }
+
     /** Require a meaningful (>=1%) MAE improvement over predicting zero return on both unseen slices. */
     internal fun returnForecastPasses(
         validationMae: Double,
@@ -555,14 +586,16 @@ object MobileQuantModel {
             val x = normalize(samples[index].x, model.means, model.scales)
             val rawLogit = dot(model.directionWeights, x) + model.directionBias
             val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
-            val position = when {
-                // The live predictor requires both validation and independent
-                // holdout approval. Backtest must enforce the identical gate.
-                !model.edgeApproved -> 0
-                probability >= .58 -> 1
-                probability <= .42 -> -1
-                else -> 0
-            }
+            val expectedReturn = (
+                (dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean
+            ).coerceIn(-0.95, 0.95)
+            // The live path requires both direction and return-head approval,
+            // directional agreement, and positive expected return after costs.
+            val position = backtestPosition(
+                probability, expectedReturn,
+                model.edgeApproved && model.returnForecastApproved,
+                feeBps, slippageBps
+            )
             if (position != 0) {
                 val entry = ordered[entryIndex]
                 val exit = ordered[exitIndex]
