@@ -151,6 +151,7 @@ private data class ModelData(
 )
 
 object MobileQuantModel {
+    const val DEFAULT_AI_CONFIDENCE_THRESHOLD = 0.62
     /** Direction and return heads must not issue contradictory directional signals. */
     internal fun returnDirectionConsistent(signal: String, expectedReturn: Double): Boolean {
         if (!expectedReturn.isFinite()) return false
@@ -212,8 +213,8 @@ object MobileQuantModel {
             !assumedSpreadBps.isFinite() || assumedSpreadBps < 0.0
         ) return 0
         val direction = when {
-            probabilityUp >= 0.58 -> 1
-            probabilityUp <= 0.42 -> -1
+            probabilityUp >= DEFAULT_AI_CONFIDENCE_THRESHOLD -> 1
+            probabilityUp <= 1.0 - DEFAULT_AI_CONFIDENCE_THRESHOLD -> -1
             else -> 0
         }
         if (direction == 0) return 0
@@ -792,8 +793,8 @@ object MobileQuantModel {
         val marketContext = mobileMarketContext(ordered)
         val candidateSignal = when {
             !model.edgeApproved -> "NO_EDGE"
-            probability >= .58 -> "BULLISH_BIAS"
-            probability <= .42 -> "BEARISH_BIAS"
+            probability >= DEFAULT_AI_CONFIDENCE_THRESHOLD -> "BULLISH_BIAS"
+            probability <= 1.0 - DEFAULT_AI_CONFIDENCE_THRESHOLD -> "BEARISH_BIAS"
             else -> "NO_EDGE"
         }
         val gateReasons = mutableListOf<String>()

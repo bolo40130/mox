@@ -48,6 +48,15 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun backtestConfidenceThresholdMatchesAutomaticLedgerExecution() {
+        assertEquals(0, MobileQuantModel.backtestPosition(.6199, .02, true, 0.0, 0.0))
+        assertEquals(1, MobileQuantModel.backtestPosition(.62, .02, true, 0.0, 0.0))
+        assertEquals(0, MobileQuantModel.backtestPosition(.3801, -.02, true, 0.0, 0.0))
+        assertEquals(-1, MobileQuantModel.backtestPosition(.38, -.02, true, 0.0, 0.0))
+        assertEquals(.62, MobileQuantModel.DEFAULT_AI_CONFIDENCE_THRESHOLD, 0.0)
+    }
+
+    @Test
     fun fundingCostUsesFundingTimeMarkNotionalRelativeToEntryNotional() {
         assertEquals(0.0012, MobileQuantModel.fundingReturnCost(0.12, 100.0, 1), 1e-12)
         assertEquals(-0.0012, MobileQuantModel.fundingReturnCost(0.12, 100.0, -1), 1e-12)

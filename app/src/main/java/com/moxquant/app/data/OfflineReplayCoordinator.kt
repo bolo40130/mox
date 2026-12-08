@@ -240,7 +240,7 @@ class OfflineReplayCoordinator(
                         probabilityUp = forecast.probabilityUp,
                         price = frame.tradeCandles.getValue(autoSymbol).close,
                         sourceOpenTime = forecast.sourceOpenTime,
-                        confidenceThreshold = 0.62,
+                        confidenceThreshold = MobileQuantModel.DEFAULT_AI_CONFIDENCE_THRESHOLD,
                         markPrices = markPrices,
                         requireAutoEnabled = true,
                         marketTimeMillis = frame.closeTime,
