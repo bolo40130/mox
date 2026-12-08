@@ -89,7 +89,7 @@ class PaperTradingStoreInstrumentedTest {
             probabilityUp = 0.90,
             price = 50_000.0,
             sourceOpenTime = openedAt,
-            marketTimeMillis = openedAt + 1L,,
+            marketTimeMillis = openedAt + 1L,
             expectedReturn = 0.25
         )
         assertTrue(opened.executed)
@@ -165,7 +165,7 @@ class PaperTradingStoreInstrumentedTest {
             probabilityUp = 0.90,
             price = 50_000.0,
             sourceOpenTime = openedAt,
-            marketTimeMillis = openedAt + 1L,,
+            marketTimeMillis = openedAt + 1L,
             expectedReturn = 0.25
         )
         assertTrue(opened.executed)
@@ -176,7 +176,7 @@ class PaperTradingStoreInstrumentedTest {
             probabilityUp = 0.50,
             price = 50_000.0,
             sourceOpenTime = openedAt + 4_000L,
-            marketTimeMillis = openedAt + 5_000L,,
+            marketTimeMillis = openedAt + 5_000L,
             expectedReturn = 0.0
         )
         assertTrue(closed.executed)
@@ -216,7 +216,7 @@ class PaperTradingStoreInstrumentedTest {
             probabilityUp = 0.90,
             price = 50_000.0,
             sourceOpenTime = openedAt,
-            marketTimeMillis = openedAt + 1L,,
+            marketTimeMillis = openedAt + 1L,
             expectedReturn = 0.25
         )
         assertTrue(opened.executed)
@@ -366,7 +366,7 @@ class PaperTradingStoreInstrumentedTest {
             probabilityUp = 0.99,
             price = 50_000.0,
             sourceOpenTime = frameOpen - 2L,
-            marketTimeMillis = frameOpen - 1L,,
+            marketTimeMillis = frameOpen - 1L,
             expectedReturn = 0.25
         )
         assertTrue(opened.executed)
@@ -419,7 +419,7 @@ class PaperTradingStoreInstrumentedTest {
             probabilityUp = 0.99,
             price = 50_000.0,
             sourceOpenTime = frameOpen - 2L,
-            marketTimeMillis = frameOpen - 1L,,
+            marketTimeMillis = frameOpen - 1L,
             expectedReturn = 0.25
         )
         assertTrue(opened.executed)
