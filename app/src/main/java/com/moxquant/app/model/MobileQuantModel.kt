@@ -334,6 +334,7 @@ object MobileQuantModel {
         var validationTrueNegative = 0
         var validationBrierSum = 0.0
         val validationCalibrationPoints = ArrayList<Pair<Double, Double>>(validationRows.size)
+        val validationResiduals = ArrayList<Double>(validationRows.size)
         validationRows.forEach { row ->
             val x = normalize(row.x, means, scales)
             val rawLogit = dot(directionWeights, x) + directionBias
@@ -345,6 +346,8 @@ object MobileQuantModel {
             if (!predictedUp && !actualUp) validationTrueNegative++
             validationBrierSum += (probability - row.direction) * (probability - row.direction)
             validationCalibrationPoints.add(probability to row.direction)
+            val predictedReturn = (dot(returnWeights, x) + returnBias) * returnScale + returnMean
+            validationResiduals.add(row.futureReturn - predictedReturn)
         }
         val validationCalibrationError = expectedCalibrationError(validationCalibrationPoints)
         val validationAccuracy = validationCorrect.toDouble() / validationRows.size
@@ -367,7 +370,6 @@ object MobileQuantModel {
         var trueNegative = 0
         var brier = 0.0
         var absoluteError = 0.0
-        val residuals = ArrayList<Double>(holdoutRows.size)
         val holdoutCalibrationPoints = ArrayList<Pair<Double, Double>>(holdoutRows.size)
         holdoutRows.forEach { row ->
             val x = normalize(row.x, means, scales)
@@ -382,7 +384,6 @@ object MobileQuantModel {
             brier += (probability - row.direction) * (probability - row.direction)
             holdoutCalibrationPoints.add(probability to row.direction)
             absoluteError += abs(predictedReturn - row.futureReturn)
-            residuals.add(row.futureReturn - predictedReturn)
         }
         val accuracy = correct.toDouble() / holdoutRows.size
         val holdoutAccuracyInterval = wilsonInterval(correct, holdoutRows.size)
@@ -401,12 +402,14 @@ object MobileQuantModel {
             holdoutBalancedAccuracy > 0.5 &&
             brierScore < holdoutBrierBaseline
         val edgeApproved = calibrationFitSucceeded && validationEdgeApproved && holdoutEdgeApproved
-        residuals.sort()
+        // Fit empirical return bounds on validation residuals only. The holdout
+        // remains unseen by interval calibration and stays reserved for evaluation.
+        validationResiduals.sort()
         val model = ModelData(
             asset, horizon, intervalMillis,
             means, scales, directionWeights, directionBias, calibrationA, calibrationB, calibrationFitSucceeded,
             returnWeights, returnBias,
-            returnMean, returnScale, quantile(residuals, .10), quantile(residuals, .90),
+            returnMean, returnScale, quantile(validationResiduals, .10), quantile(validationResiduals, .90),
             accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier,
             validationCalibrationError, holdoutCalibrationError,
             trainingUpRate, calibrationUpRate, validationUpRate, holdoutUpRate, returnMae,
