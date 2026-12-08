@@ -1270,9 +1270,15 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    fun applyFunding(symbol: String, rows: List<FundingObservation>, fallbackMark: Double): Double {
+    fun applyFunding(
+        symbol: String,
+        rows: List<FundingObservation>,
+        fallbackMark: Double,
+        eventOrder: Int = 0
+    ): Double {
         require(symbol.isNotBlank())
         require(fallbackMark.isFinite() && fallbackMark > 0.0)
+        require(eventOrder >= 0)
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -1306,31 +1312,40 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     val isolatedMargin: Double,
                     val accumulatedFunding: Double
                 )
+                val sameTimeUnorderedOrConflicting = db.rawQuery(
+                    "SELECT 1 FROM paper_position_events WHERE symbol=? AND event_time=? " +
+                        "AND (event_order=0 OR event_order=?) LIMIT 1",
+                    arrayOf(symbol, event.fundingTime.toString(), eventOrder.toString())
+                ).use { it.moveToFirst() }
+                if (sameTimeUnorderedOrConflicting) {
+                    throw IllegalStateException(
+                        "Position and funding events share timestamp " + event.fundingTime +
+                            " without a unique ordering phase for " + symbol + ". Settlement is paused."
+                    )
+                }
                 val previous = db.rawQuery(
                     """SELECT quantity,average_entry,leverage,isolated_margin,accumulated_funding
                     FROM paper_position_events
-                    WHERE symbol=? AND event_time<?
-                    ORDER BY event_time DESC,id DESC LIMIT 1""".trimIndent(),
-                    arrayOf(symbol, event.fundingTime.toString())
+                    WHERE symbol=? AND (event_time<? OR (event_time=? AND event_order<?))
+                    ORDER BY event_time DESC,event_order DESC,id DESC LIMIT 1""".trimIndent(),
+                    arrayOf(
+                        symbol, event.fundingTime.toString(), event.fundingTime.toString(),
+                        eventOrder.toString()
+                    )
                 ).use { cursor ->
                     if (!cursor.moveToFirst()) null else PositionSnapshot(
                         cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2),
                         cursor.getDouble(3), cursor.getDouble(4)
                     )
                 }
-                val sameTimeMutation = db.rawQuery(
-                    "SELECT 1 FROM paper_position_events WHERE symbol=? AND event_time=? LIMIT 1",
-                    arrayOf(symbol, event.fundingTime.toString())
-                ).use { it.moveToFirst() }
-                if (sameTimeMutation) {
-                    throw IllegalStateException(
-                        "A position mutation shares funding timestamp " + event.fundingTime +
-                            " for " + symbol + "; event ordering is ambiguous, so settlement is paused."
-                    )
-                }
                 val nextMutation = db.rawQuery(
-                    "SELECT 1 FROM paper_position_events WHERE symbol=? AND event_time>? LIMIT 1",
-                    arrayOf(symbol, event.fundingTime.toString())
+                    """SELECT 1 FROM paper_position_events
+                    WHERE symbol=? AND (event_time>? OR (event_time=? AND event_order>?))
+                    LIMIT 1""".trimIndent(),
+                    arrayOf(
+                        symbol, event.fundingTime.toString(), event.fundingTime.toString(),
+                        eventOrder.toString()
+                    )
                 ).use { it.moveToFirst() }
 
                 if (previous == null) {
@@ -1344,16 +1359,16 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     ).use { it.moveToFirst() }
                     val firstFutureEventType = db.rawQuery(
                         "SELECT event_type FROM paper_position_events " +
-                            "WHERE symbol=? AND event_time>? ORDER BY event_time,id LIMIT 1",
-                        arrayOf(symbol, event.fundingTime.toString())
-                    ).use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getString(0) else null
-                    }
+                            "WHERE symbol=? AND (event_time>? OR (event_time=? AND event_order>?)) " +
+                            "ORDER BY event_time,event_order,id LIMIT 1",
+                        arrayOf(
+                            symbol, event.fundingTime.toString(), event.fundingTime.toString(),
+                            eventOrder.toString()
+                        )
+                    ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
                     val futureOpenProvesFlatBeforeEvent =
                         firstFutureEventType == "OPEN" && !legacyTradeBeforeEvent
-                    if (legacyTradeBeforeEvent ||
-                        (anyTradeHistory && !futureOpenProvesFlatBeforeEvent)
-                    ) {
+                    if (legacyTradeBeforeEvent || (anyTradeHistory && !futureOpenProvesFlatBeforeEvent)) {
                         throw IllegalStateException(
                             "No trustworthy position snapshot exists before funding time " +
                                 event.fundingTime + " for " + symbol +
@@ -1366,7 +1381,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 if (snapshot != null && nextMutation) {
                     throw IllegalStateException(
                         "Funding time " + event.fundingTime + " for " + symbol +
-                            " precedes a later position mutation; replay from a checkpoint before that mutation is required."
+                            " precedes a later position mutation; chronological replay is required."
                     )
                 }
                 if (snapshot != null && !nextMutation) {
@@ -1424,9 +1439,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     db.execSQL("UPDATE paper_account SET cash=cash+? WHERE id=1", arrayOf(payment))
                     db.execSQL("UPDATE paper_positions SET accumulated_funding=? WHERE symbol=?",
                         arrayOf(updatedFunding, symbol))
-                    recordPositionEvent(db, symbol, event.fundingTime, "FUNDING")
                     total += payment
                 }
+                // Every exchange funding event is an ordered position snapshot, even
+                // when the position was flat or the rounded payment is zero.
+                recordPositionEvent(db, symbol, event.fundingTime, "FUNDING", eventOrder)
                 latest = event.fundingTime
             }
 
