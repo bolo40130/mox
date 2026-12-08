@@ -97,8 +97,8 @@ def simulate_directional_strategy(
         raise ValueError("frame and probability_up must have equal length")
     if frame.empty:
         raise ValueError("Cannot backtest an empty frame.")
-    if not {"open", "close"}.issubset(frame.columns):
-        raise ValueError("Backtest requires both open and close prices; close is the modeled execution price.")
+    if "close" not in frame.columns:
+        raise ValueError("Backtest requires close prices for next-bar-close execution.")
     if not np.isfinite([fee_bps, slippage_bps]).all() or fee_bps < 0 or slippage_bps < 0:
         raise ValueError("Fees and slippage must be finite, non-negative basis points.")
     if not np.isfinite(max_exposure) or not 0 < max_exposure <= 1:

@@ -164,7 +164,25 @@ def test_carried_position_receives_close_to_close_return_before_next_close_rebal
     assert np.isclose(result["total_return"], 0.10)
 
 
-def test_backtest_requires_execution_price_columns():
+def test_backtest_requires_close_execution_prices_but_not_unused_open_prices():
     frame = pd.DataFrame({"close": [100.0, 101.0]})
-    with pytest.raises(ValueError, match="open and close"):
-        simulate_directional_strategy(frame, pd.Series([0.9, 0.9]))
+    result = simulate_directional_strategy(
+        frame, pd.Series([0.9, 0.9]), fee_bps=0, slippage_bps=0
+    )
+    assert result["execution_model"] == "signal_at_previous_close_next_bar_close"
+    with pytest.raises(ValueError, match="close prices"):
+        simulate_directional_strategy(
+            pd.DataFrame({"open": [100.0, 101.0]}), pd.Series([0.9, 0.9])
+        )
+
+
+def test_funding_is_charged_to_position_carried_during_the_candle():
+    frame = pd.DataFrame({"close": [100.0, 100.0, 100.0, 100.0]})
+    result = simulate_directional_strategy(
+        frame,
+        pd.Series([0.9, 0.9, 0.9, 0.9]),
+        fee_bps=0,
+        slippage_bps=0,
+        funding_rate=pd.Series([0.0, 0.0, 0.01, 0.0]),
+    )
+    assert np.isclose(result["total_return"], -0.01)
