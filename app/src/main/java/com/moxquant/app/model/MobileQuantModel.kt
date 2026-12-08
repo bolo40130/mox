@@ -592,6 +592,11 @@ object MobileQuantModel {
                     !it.markPrice.isFinite() || it.markPrice <= 0.0 ||
                     !(it.fundingRate * it.markPrice).isFinite()
             }) return null
+        // Duplicate pages can overlap during sync. Exact duplicates are harmless,
+        // but conflicting observations at one funding timestamp make replay ambiguous.
+        if (fundingRows.groupBy { it.fundingTime }.values.any { rows ->
+                rows.map { it.fundingRate to it.markPrice }.distinct().size > 1
+            }) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (model.asset != asset || model.horizon != horizon || model.intervalMillis != intervalMillis) return null
@@ -664,20 +669,28 @@ object MobileQuantModel {
                 marketContext.nearSupport, marketContext.nearResistance
             )
             if (position != 0 && entryPrice > 0.0 && exitPrice > 0.0) {
-                    val marketReturn = if (position > 0) exitPrice / entryPrice - 1.0 else (entryPrice - exitPrice) / entryPrice
-                    // Include a funding event exactly at entry time conservatively:
-                    // candle-open execution and funding settlement ordering is ambiguous.
-                    val fundingStart = lowerBound(fundingTimes, entry.openTime)
-                    val fundingEnd = upperBound(fundingTimes, exit.closeTime)
-                    val fundingCost = fundingReturnCost(
-                        fundingPrefix[fundingEnd] - fundingPrefix[fundingStart],
-                        entryPrice, position
-                    )
-                    val costs = (
-                        (if (feesEnabled) openFeeBps + closeFeeBps else 0.0) + assumedSpreadBps
-                    ) / 10_000.0
-                    netReturns.add((marketReturn - costs - fundingCost).coerceAtLeast(-1.0))
-                    nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
+                val marketReturn = if (position > 0) {
+                    exitPrice / entryPrice - 1.0
+                } else {
+                    (entryPrice - exitPrice) / entryPrice
+                }
+                if (!marketReturn.isFinite()) return null
+                // Include a funding event exactly at entry time conservatively:
+                // candle-open execution and funding settlement ordering is ambiguous.
+                val fundingStart = lowerBound(fundingTimes, entry.openTime)
+                val fundingEnd = upperBound(fundingTimes, exit.closeTime)
+                val fundingCost = fundingReturnCost(
+                    fundingPrefix[fundingEnd] - fundingPrefix[fundingStart],
+                    entryPrice, position
+                )
+                if (!fundingCost.isFinite()) return null
+                val costs = (
+                    (if (feesEnabled) openFeeBps + closeFeeBps else 0.0) + assumedSpreadBps
+                ) / 10_000.0
+                val netReturn = (marketReturn - costs - fundingCost).coerceAtLeast(-1.0)
+                if (!netReturn.isFinite()) return null
+                netReturns.add(netReturn)
+                nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
             }
             index++
         }
