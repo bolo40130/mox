@@ -805,7 +805,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         spreadBpsBySymbol: Map<String, Double> = emptyMap(),
         marketTimeMillis: Long = System.currentTimeMillis(),
         forcedStopPrices: Map<String, Double>? = null,
-        recordSnapshot: Boolean = true
+        recordSnapshot: Boolean = true,
+        positionEventOrder: Int = 0
     ): List<String> {
         require(marketTimeMillis > 0L)
         markPrices.forEach { (symbol, mark) ->
@@ -877,7 +878,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     put("decision_id", decisionId); put("created_at", marketTimeMillis)
                 })
                 db.delete("paper_positions", "symbol=?", arrayOf(position.symbol))
-                recordPositionEvent(db, position.symbol, marketTimeMillis, "STOP_LOSS")
+                recordPositionEvent(db, position.symbol, marketTimeMillis, "STOP_LOSS", positionEventOrder)
                 stopped += position.symbol
             }
             if (stopped.isNotEmpty()) {
@@ -960,7 +961,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             // OHLC cannot establish whether it preceded a stop/liquidation touch.
             orderedFunding.filter { it.second.fundingTime == frame.openTime }
                 .forEach { (symbol, event) ->
-                    applyFunding(symbol, listOf(event), frame.markCandles.getValue(symbol).open)
+                    applyFunding(symbol, listOf(event), frame.markCandles.getValue(symbol).open, eventOrder = 10)
                 }
 
             // Funding at the candle open is an exchange-time event, not an
@@ -978,7 +979,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     liquidationFeeRate = liquidationFeeRate,
                     spreadBpsBySymbol = spreadBpsBySymbol,
                     marketTimeMillis = frame.openTime,
-                    recordSnapshot = false
+                    recordSnapshot = false,
+                    positionEventOrder = 20
                 )
             }
 
@@ -1024,7 +1026,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     liquidationFeeRate = liquidationFeeRate,
                     spreadBpsBySymbol = spreadBpsBySymbol,
                     marketTimeMillis = frame.closeTime,
-                    recordSnapshot = false
+                    recordSnapshot = false,
+                    positionEventOrder = 10
                 )
             }
             val forcedStopPrices = exits.mapNotNull { (symbol, exit) ->
@@ -1044,7 +1047,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     spreadBpsBySymbol = spreadBpsBySymbol,
                     marketTimeMillis = frame.closeTime,
                     forcedStopPrices = forcedStopPrices,
-                    recordSnapshot = false
+                    recordSnapshot = false,
+                    positionEventOrder = 10
                 )
             }
 
@@ -1053,7 +1057,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             // were rejected above; events for flat symbols are safe to cursor.
             orderedFunding.filter { it.second.fundingTime > frame.openTime }
                 .forEach { (symbol, event) ->
-                    applyFunding(symbol, listOf(event), frame.markCandles.getValue(symbol).close)
+                    applyFunding(symbol, listOf(event), frame.markCandles.getValue(symbol).close, eventOrder = 20)
                 }
 
             // A close-boundary funding debit can itself breach isolated maintenance.
@@ -1069,7 +1073,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     liquidationFeeRate = liquidationFeeRate,
                     spreadBpsBySymbol = spreadBpsBySymbol,
                     marketTimeMillis = frame.closeTime,
-                    recordSnapshot = false
+                    recordSnapshot = false,
+                    positionEventOrder = 30
                 )
             }
 
@@ -1638,6 +1643,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         markPrices: Map<String, Double> = emptyMap(),
         requireAutoEnabled: Boolean = false,
         marketTimeMillis: Long = System.currentTimeMillis(),
+        positionEventOrder: Int = 0,
         expectedReturn: Double
     ): PaperExecution {
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
@@ -1896,7 +1902,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                         current * nextQuantity < 0.0 -> "REVERSE"
                         abs(nextQuantity) > abs(current) -> "INCREASE"
                         else -> "REDUCE"
-                    }
+                    },
+                    positionEventOrder
                 )
                 orderId = db.insertOrThrow("paper_trades", null, ContentValues().apply {
                     put("symbol", symbol); put("side", action); put("quantity", quantity); put("price", executionPrice)
@@ -2078,7 +2085,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         spreadBpsBySymbol: Map<String, Double> = emptyMap(),
         maintenanceTiers: List<MaintenanceMarginTier> = emptyList(),
         marketTimeMillis: Long = System.currentTimeMillis(),
-        recordSnapshot: Boolean = true
+        recordSnapshot: Boolean = true,
+        positionEventOrder: Int = 0
     ): List<String> {
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
@@ -2176,7 +2184,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     put("decision_id", decisionId); put("created_at", now)
                 })
                 db.delete("paper_positions", "symbol=?", arrayOf(position.symbol))
-                recordPositionEvent(db, position.symbol, now, "LIQUIDATION")
+                recordPositionEvent(db, position.symbol, now, "LIQUIDATION", positionEventOrder)
                 liquidated += position.symbol
             }
             if (liquidated.isNotEmpty()) {
