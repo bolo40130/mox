@@ -1327,7 +1327,22 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                         "SELECT 1 FROM paper_trades WHERE symbol=? AND created_at<=? LIMIT 1",
                         arrayOf(symbol, event.fundingTime.toString())
                     ).use { it.moveToFirst() }
-                    if (legacyTradeBeforeEvent) {
+                    val anyTradeHistory = db.rawQuery(
+                        "SELECT 1 FROM paper_trades WHERE symbol=? LIMIT 1",
+                        arrayOf(symbol)
+                    ).use { it.moveToFirst() }
+                    val firstFutureEventType = db.rawQuery(
+                        "SELECT event_type FROM paper_position_events " +
+                            "WHERE symbol=? AND event_time>? ORDER BY event_time,id LIMIT 1",
+                        arrayOf(symbol, event.fundingTime.toString())
+                    ).use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }
+                    val futureOpenProvesFlatBeforeEvent =
+                        firstFutureEventType == "OPEN" && !legacyTradeBeforeEvent
+                    if (legacyTradeBeforeEvent ||
+                        (anyTradeHistory && !futureOpenProvesFlatBeforeEvent)
+                    ) {
                         throw IllegalStateException(
                             "No trustworthy position snapshot exists before funding time " +
                                 event.fundingTime + " for " + symbol +
