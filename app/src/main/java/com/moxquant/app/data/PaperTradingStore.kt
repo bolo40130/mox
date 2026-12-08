@@ -229,6 +229,13 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
     ) {
         require(eventTime > 0L && symbol.isNotBlank() && eventType.isNotBlank() && eventOrder >= 0)
         require(!snapshotOverrideProvided || snapshotOverride == null || snapshotOverride.size == 5)
+        val duplicatePhase = db.rawQuery(
+            "SELECT 1 FROM paper_position_events WHERE symbol=? AND event_time=? AND event_order=? LIMIT 1",
+            arrayOf(symbol, eventTime.toString(), eventOrder.toString())
+        ).use { it.moveToFirst() }
+        check(!duplicatePhase) {
+            "Multiple position events share the same timestamp and ordering phase for $symbol."
+        }
         val state = if (snapshotOverrideProvided) snapshotOverride else db.rawQuery(
             "SELECT quantity,average_entry,leverage,isolated_margin,accumulated_funding " +
                 "FROM paper_positions WHERE symbol=?",
