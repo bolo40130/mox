@@ -130,7 +130,7 @@ class PaperTradingStoreInstrumentedTest {
 
         val closed = store.executeForecast(
             symbol = "BTCUSDT",
-            signal = "HOLD",
+            signal = "FLAT",
             probabilityUp = 0.50,
             price = 50_000.0,
             sourceOpenTime = openedAt + 4_000L,
