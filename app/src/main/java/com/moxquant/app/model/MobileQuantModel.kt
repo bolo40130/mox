@@ -132,6 +132,10 @@ private data class ModelData(
     val validationUpRate: Double,
     val holdoutUpRate: Double,
     val returnMae: Double,
+    val validationReturnMae: Double,
+    val validationReturnBaseline: Double,
+    val holdoutReturnBaseline: Double,
+    val returnForecastApproved: Boolean,
     val validationIndependentSamples: Int,
     val holdoutIndependentSamples: Int,
     val validationEdgeApproved: Boolean,
@@ -139,6 +143,20 @@ private data class ModelData(
 )
 
 object MobileQuantModel {
+    /** Require a meaningful (>=1%) MAE improvement over predicting zero return on both unseen slices. */
+    internal fun returnForecastPasses(
+        validationMae: Double,
+        validationZeroBaselineMae: Double,
+        holdoutMae: Double,
+        holdoutZeroBaselineMae: Double
+    ): Boolean {
+        val values = listOf(validationMae, validationZeroBaselineMae, holdoutMae, holdoutZeroBaselineMae)
+        if (values.any { !it.isFinite() || it < 0.0 }) return false
+        if (validationZeroBaselineMae <= 1e-12 || holdoutZeroBaselineMae <= 1e-12) return false
+        return validationMae <= validationZeroBaselineMae * 0.99 &&
+            holdoutMae <= holdoutZeroBaselineMae * 0.99
+    }
+
     val featureNames = listOf(
         "return_1", "return_3", "return_6", "return_12", "return_24",
         "ema_12_distance", "ema_26_distance", "ema_50_distance",
@@ -187,7 +205,7 @@ object MobileQuantModel {
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }
             .getOrNull() ?: return false
         return model.asset == asset && model.intervalMillis == intervalMillis &&
-            model.horizon == horizon && model.edgeApproved
+            model.horizon == horizon && model.edgeApproved && model.returnForecastApproved
     }
 
     fun train(
@@ -335,6 +353,8 @@ object MobileQuantModel {
         var validationBrierSum = 0.0
         val validationCalibrationPoints = ArrayList<Pair<Double, Double>>(validationRows.size)
         val validationResiduals = ArrayList<Double>(validationRows.size)
+        var validationReturnAbsoluteError = 0.0
+        var validationZeroReturnAbsoluteError = 0.0
         validationRows.forEach { row ->
             val x = normalize(row.x, means, scales)
             val rawLogit = dot(directionWeights, x) + directionBias
@@ -348,6 +368,8 @@ object MobileQuantModel {
             validationCalibrationPoints.add(probability to row.direction)
             val predictedReturn = (dot(returnWeights, x) + returnBias) * returnScale + returnMean
             validationResiduals.add(row.futureReturn - predictedReturn)
+            validationReturnAbsoluteError += abs(predictedReturn - row.futureReturn)
+            validationZeroReturnAbsoluteError += abs(row.futureReturn)
         }
         val validationCalibrationError = expectedCalibrationError(validationCalibrationPoints)
         val validationAccuracy = validationCorrect.toDouble() / validationRows.size
@@ -365,11 +387,14 @@ object MobileQuantModel {
             validationAccuracy > validationBaseline + 0.005 &&
             validationBalancedAccuracy > 0.5 &&
             validationBrier < validationBrierBaseline
+        val validationReturnMae = validationReturnAbsoluteError / validationRows.size
+        val validationReturnBaseline = validationZeroReturnAbsoluteError / validationRows.size
         var correct = 0
         var truePositive = 0
         var trueNegative = 0
         var brier = 0.0
         var absoluteError = 0.0
+        var holdoutZeroReturnAbsoluteError = 0.0
         val holdoutCalibrationPoints = ArrayList<Pair<Double, Double>>(holdoutRows.size)
         holdoutRows.forEach { row ->
             val x = normalize(row.x, means, scales)
@@ -384,12 +409,17 @@ object MobileQuantModel {
             brier += (probability - row.direction) * (probability - row.direction)
             holdoutCalibrationPoints.add(probability to row.direction)
             absoluteError += abs(predictedReturn - row.futureReturn)
+            holdoutZeroReturnAbsoluteError += abs(row.futureReturn)
         }
         val accuracy = correct.toDouble() / holdoutRows.size
         val holdoutAccuracyInterval = wilsonInterval(correct, holdoutRows.size)
         val brierScore = brier / holdoutRows.size
         val holdoutCalibrationError = expectedCalibrationError(holdoutCalibrationPoints)
         val returnMae = absoluteError / holdoutRows.size
+        val holdoutReturnBaseline = holdoutZeroReturnAbsoluteError / holdoutRows.size
+        val returnForecastApproved = returnForecastPasses(
+            validationReturnMae, validationReturnBaseline, returnMae, holdoutReturnBaseline
+        )
         val holdoutPositive = holdoutRows.count { it.direction > .5 }.toDouble() / holdoutRows.size
         val holdoutNegative = 1.0 - holdoutPositive
         val baseline = max(holdoutPositive, holdoutNegative)
@@ -401,7 +431,10 @@ object MobileQuantModel {
         val holdoutEdgeApproved = accuracy > baseline &&
             holdoutBalancedAccuracy > 0.5 &&
             brierScore < holdoutBrierBaseline
-        val edgeApproved = calibrationFitSucceeded && validationEdgeApproved && holdoutEdgeApproved
+        val directionEdgeApproved = calibrationFitSucceeded && validationEdgeApproved && holdoutEdgeApproved
+        // The regression head is an independent trading dependency: it must beat a
+        // zero-return forecast on both chronological validation and untouched holdout.
+        val edgeApproved = directionEdgeApproved && returnForecastApproved
         // Fit empirical return bounds on validation residuals only. The holdout
         // remains unseen by interval calibration and stays reserved for evaluation.
         validationResiduals.sort()
@@ -413,6 +446,7 @@ object MobileQuantModel {
             accuracy, baseline, brierScore, validationAccuracy, validationBaseline, validationBrier,
             validationCalibrationError, holdoutCalibrationError,
             trainingUpRate, calibrationUpRate, validationUpRate, holdoutUpRate, returnMae,
+            validationReturnMae, validationReturnBaseline, holdoutReturnBaseline, returnForecastApproved,
             validationRows.size, holdoutRows.size,
             validationEdgeApproved, edgeApproved
         )
@@ -1018,7 +1052,7 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 10)
+        .put("version", 11)
         .put("asset", model.asset)
         .put("horizon", model.horizon)
         .put("intervalMillis", model.intervalMillis)
@@ -1049,6 +1083,10 @@ object MobileQuantModel {
         .put("validationUpRate", model.validationUpRate)
         .put("holdoutUpRate", model.holdoutUpRate)
         .put("returnMae", model.returnMae)
+        .put("validationReturnMae", model.validationReturnMae)
+        .put("validationReturnBaseline", model.validationReturnBaseline)
+        .put("holdoutReturnBaseline", model.holdoutReturnBaseline)
+        .put("returnForecastApproved", model.returnForecastApproved)
         .put("validationIndependentSamples", model.validationIndependentSamples)
         .put("holdoutIndependentSamples", model.holdoutIndependentSamples)
         .put("validationEdgeApproved", model.validationEdgeApproved)
@@ -1058,7 +1096,8 @@ object MobileQuantModel {
         fun array(name: String) = json.getJSONArray(name).let { values ->
             DoubleArray(values.length()) { values.getDouble(it) }
         }
-        require(json.optInt("version") == 10) { "Unsupported local model version" }
+        val modelVersion = json.optInt("version")
+        require(modelVersion in 10..11) { "Unsupported local model version" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"
@@ -1076,8 +1115,12 @@ object MobileQuantModel {
             json.getDouble("trainingUpRate"), json.getDouble("calibrationUpRate"),
             json.getDouble("validationUpRate"), json.getDouble("holdoutUpRate"),
             json.getDouble("returnMae"),
+            if (modelVersion >= 11) json.getDouble("validationReturnMae") else 0.0,
+            if (modelVersion >= 11) json.getDouble("validationReturnBaseline") else 0.0,
+            if (modelVersion >= 11) json.getDouble("holdoutReturnBaseline") else 0.0,
+            modelVersion >= 11 && json.optBoolean("returnForecastApproved", false),
             json.getInt("validationIndependentSamples"), json.getInt("holdoutIndependentSamples"),
-            json.getBoolean("validationEdgeApproved"), json.getBoolean("edgeApproved")
+            json.getBoolean("validationEdgeApproved"), modelVersion >= 11 && json.getBoolean("edgeApproved")
         ).also { model ->
             require(
                 model.asset in setOf("BTC", "ETH") && model.horizon in 1..288 &&
@@ -1095,7 +1138,8 @@ object MobileQuantModel {
                 model.validationBaseline, model.validationBrier,
                 model.validationCalibrationError, model.holdoutCalibrationError,
                 model.trainingUpRate, model.calibrationUpRate, model.validationUpRate, model.holdoutUpRate,
-                model.returnMae
+                model.returnMae, model.validationReturnMae,
+                model.validationReturnBaseline, model.holdoutReturnBaseline
             )
             require(scalars.all { value -> value.isFinite() }) { "Local model contains non-finite values" }
             require(
@@ -1106,7 +1150,8 @@ object MobileQuantModel {
                 model.returnScale > 0.0 && model.returnMae >= 0.0 &&
                     model.validationIndependentSamples >= 100 && model.holdoutIndependentSamples >= 100 &&
                     model.calibrationA > 0.0 && model.residualLow <= model.residualHigh &&
-                    (!model.edgeApproved || (model.validationEdgeApproved && model.calibrationFitSucceeded))
+                    (!model.edgeApproved || (model.validationEdgeApproved && model.calibrationFitSucceeded &&
+                        model.returnForecastApproved))
             ) { "Local model calibration or approval state is invalid" }
             require(listOf(model.accuracy, model.baseline, model.brier, model.validationAccuracy,
                 model.validationBaseline, model.validationBrier,

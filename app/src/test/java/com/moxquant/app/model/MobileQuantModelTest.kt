@@ -16,6 +16,15 @@ import org.junit.Test
 
 class MobileQuantModelTest {
     @Test
+    fun returnForecastApprovalRequiresValidationAndHoldoutToBeatZeroBaseline() {
+        assertTrue(MobileQuantModel.returnForecastPasses(0.008, 0.010, 0.009, 0.011))
+        assertFalse(MobileQuantModel.returnForecastPasses(0.010, 0.010, 0.009, 0.011))
+        assertFalse(MobileQuantModel.returnForecastPasses(0.008, 0.010, 0.011, 0.011))
+        assertFalse(MobileQuantModel.returnForecastPasses(Double.NaN, 0.010, 0.009, 0.011))
+        assertFalse(MobileQuantModel.returnForecastPasses(0.0, 0.0, 0.0, 0.011))
+    }
+
+    @Test
     fun trainsAndReloadsLocalModelFromChronologicalCandles() {
         val random = Random(20261129)
         val candles = (0 until 5_000).map { index ->
@@ -52,6 +61,13 @@ class MobileQuantModelTest {
         assertFalse(MobileQuantModel.isTradingApproved(modelFile, "ETH", "5m", 4))
         assertTrue(result.holdoutAccuracy in 0.0..1.0)
         assertTrue(result.brierScore.isFinite())
+        assertTrue(result.returnMae.isFinite() && result.returnMae >= 0.0)
+        assertTrue(savedModel.getDouble("validationReturnMae").isFinite())
+        assertTrue(savedModel.getDouble("validationReturnBaseline").isFinite())
+        assertTrue(savedModel.getDouble("holdoutReturnBaseline").isFinite())
+        assertEquals(result.edgeApproved, savedModel.getBoolean("returnForecastApproved") &&
+            savedModel.getBoolean("validationEdgeApproved") && savedModel.getBoolean("calibrationFitSucceeded") &&
+            savedModel.getBoolean("edgeApproved"))
         val savedModel = JSONObject(modelFile.readText(Charsets.UTF_8))
         assertTrue(savedModel.getDouble("calibrationA").isFinite())
         assertTrue(savedModel.getDouble("calibrationA") in 0.001..100.0)
@@ -126,6 +142,18 @@ class MobileQuantModelTest {
         ))
         assertEquals(0, gatedBacktest.trades)
         assertFalse(gatedBacktest.edgeApproved)
+
+        // Version-10 models remain readable for display, but missing return-head
+        // validation evidence must never inherit an old directional approval.
+        val legacyModel = JSONObject(modelFile.readText(Charsets.UTF_8))
+            .put("version", 10)
+            .put("edgeApproved", true)
+        legacyModel.remove("validationReturnMae")
+        legacyModel.remove("validationReturnBaseline")
+        legacyModel.remove("holdoutReturnBaseline")
+        legacyModel.remove("returnForecastApproved")
+        modelFile.writeText(legacyModel.toString(), Charsets.UTF_8)
+        assertFalse(MobileQuantModel.isTradingApproved(modelFile, "BTC", "5m", 4))
 
         val calibrationRejected = JSONObject(modelFile.readText(Charsets.UTF_8))
             .put("calibrationFitSucceeded", false)
