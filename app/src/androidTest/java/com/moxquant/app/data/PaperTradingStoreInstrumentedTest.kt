@@ -105,6 +105,42 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun expectedReturnMustAgreeWithSignalDirectionBeforeOpening() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val now = System.currentTimeMillis()
+        val bullishWithNegativeReturn = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 50_000.0,
+            sourceOpenTime = now,
+            expectedReturn = -0.02
+        )
+        val bearishWithPositiveReturn = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "DOWN",
+            probabilityUp = 0.05,
+            price = 50_000.0,
+            sourceOpenTime = now + 1_000L,
+            expectedReturn = 0.02
+        )
+
+        assertFalse(bullishWithNegativeReturn.executed)
+        assertFalse(bearishWithPositiveReturn.executed)
+        assertTrue(store.positions().isEmpty())
+        val decisions = store.decisions()
+        assertEquals(2, decisions.size)
+        assertTrue(decisions.all { it.action == "HOLD" && it.rationale.contains("costGatePassed=false") })
+    }
+
+    @Test
     fun expectedReturnBelowRoundTripCostsDoesNotOpenPosition() {
         store.createAccount(10_000.0)
         store.updateSettings(
