@@ -1061,7 +1061,8 @@ object MobileQuantModel {
                 model.directionBias, model.calibrationA, model.calibrationB, model.returnBias,
                 model.returnMean, model.returnScale, model.residualLow, model.residualHigh,
                 model.accuracy, model.baseline, model.brier, model.validationAccuracy,
-                model.validationBaseline, model.validationBrier, model.returnMae
+                model.validationBaseline, model.validationBrier,
+                model.validationCalibrationError, model.holdoutCalibrationError, model.returnMae
             )
             require(scalars.all { value -> value.isFinite() }) { "Local model contains non-finite values" }
             require(

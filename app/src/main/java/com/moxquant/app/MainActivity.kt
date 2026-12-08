@@ -1840,6 +1840,7 @@ private fun ForecastPage(
                         (if (isEnglish) " vs baseline " else " · 基线 ") + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
                         (if (isEnglish) " · Holdout acc " else " · 样本外准确率 ") + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
                         " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
+                        " · ECE val/holdout " + String.format(Locale.US, "%.3f/%.3f", forecast.validationCalibrationError, forecast.holdoutCalibrationError) +
                         (if (isEnglish) " · Return MAE " else " · 收益率 MAE ") + String.format(Locale.US, "%.3f%%", forecast.returnMae * 100) +
                         (if (isEnglish) " · independent n=" else " · 独立样本数 ") +
                         forecast.validationIndependentSamples + "/" + forecast.holdoutIndependentSamples,
