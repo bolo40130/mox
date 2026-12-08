@@ -1226,11 +1226,23 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         db.beginTransaction()
         try {
             if (enabled) {
-                val status = db.rawQuery(
-                    "SELECT status FROM offline_replay_checkpoint WHERE id=1", null
-                ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                check(status == "READY") {
+                val checkpointState = db.rawQuery(
+                    "SELECT last_processed_market_time,status FROM offline_replay_checkpoint WHERE id=1",
+                    null
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getLong(0) to cursor.getString(1) else null
+                }
+                check(checkpointState?.second == "READY") {
                     "Automatic paper trading cannot start while offline replay is blocked."
+                }
+                val hasOpenPositions = db.rawQuery(
+                    "SELECT EXISTS(SELECT 1 FROM paper_positions)", null
+                ).use { cursor -> cursor.moveToFirst() && cursor.getInt(0) == 1 }
+                val replayIsStale = checkpointState != null &&
+                    now > checkpointState.first &&
+                    now - checkpointState.first >= 3_600_000L
+                check(!hasOpenPositions || !replayIsStale) {
+                    "Settle the existing positions with risk-only offline replay before enabling automatic trading."
                 }
             }
             db.execSQL(

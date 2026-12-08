@@ -1145,6 +1145,35 @@ class PaperTradingStoreInstrumentedTest {
 
 
     @Test
+    fun enablingAutomationCannotSkipStaleRiskCatchUpForExistingPositions() {
+        store.createAccount(10_000.0)
+        val now = System.currentTimeMillis()
+        val execution = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.99,
+            price = 50_000.0,
+            sourceOpenTime = now - 3L * 3_600_000L,
+            marketTimeMillis = now - 2L * 3_600_000L,
+            expectedReturn = 0.50
+        )
+        assertTrue(execution.executed)
+        val checkpointBefore = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
+
+        val failure = runCatching {
+            store.setAutoEnabled(true, "BTCUSDT")
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertFalse(requireNotNull(store.account()).autoEnabled)
+        assertEquals(
+            checkpointBefore,
+            requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
+        )
+        assertEquals(1, store.positions().size)
+    }
+
+    @Test
     fun synchronizedReplayBatchRollsBackFrameLedgerAndCheckpointTogether() {
         store.createAccount(10_000.0)
         val checkpoint = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
