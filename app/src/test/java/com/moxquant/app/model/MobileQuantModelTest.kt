@@ -348,4 +348,25 @@ class MobileQuantModelTest {
         directory.deleteRecursively()
     }
 
+
+    @Test
+    fun technicalSnapshotRejectsConflictingDuplicateCandleTimestamps() {
+        val candles = (0 until 180).map { index ->
+            val close = 100.0 + index * 0.05 + sin(index / 9.0)
+            Candle(
+                openTime = index * 300_000L,
+                open = close - 0.02,
+                high = close + 0.8,
+                low = close - 0.8,
+                close = close,
+                volume = 20.0,
+                closeTime = (index + 1) * 300_000L - 1L
+            )
+        }
+        val conflicting = candles + candles[100].copy(close = candles[100].close + 1.0)
+
+        assertNull(MobileQuantModel.technicalSnapshot(conflicting))
+        assertTrue(MobileQuantModel.technicalSnapshot(candles) != null)
+    }
+
 }

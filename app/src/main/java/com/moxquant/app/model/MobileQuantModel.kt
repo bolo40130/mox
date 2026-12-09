@@ -288,7 +288,9 @@ object MobileQuantModel {
 
     fun technicalSnapshot(candles: List<Candle>): TechnicalSnapshot? {
         if (candles.size < 51) return null
-        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val sorted = candles.sortedBy { it.openTime }
+        if (hasConflictingDuplicateCandles(sorted)) return null
+        val ordered = sorted.distinctBy { it.openTime }
         if (!validCandles(ordered)) return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
@@ -340,7 +342,11 @@ object MobileQuantModel {
         require(candles.size >= minimumCandles) { "At least $minimumCandles candles are required for this horizon and separate validation slices" }
         require(otherAssetCandles.size >= minimumCandles) { "Sync at least $minimumCandles paired BTC/ETH candles for cross-asset context" }
         require(asset in setOf("BTC", "ETH")) { "Asset must be BTC or ETH" }
-        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val sorted = candles.sortedBy { it.openTime }
+        require(!hasConflictingDuplicateCandles(sorted)) {
+            "Primary history contains conflicting candles at the same open time"
+        }
+        val ordered = sorted.distinctBy { it.openTime }
         require(validCandles(ordered)) { "Primary history contains invalid OHLCV candles" }
         require(validCandles(otherAssetCandles) && hasRegularIntervals(otherAssetCandles)) {
             "Paired-market history must contain valid, contiguous OHLCV candles"
@@ -613,7 +619,9 @@ object MobileQuantModel {
             throw IllegalArgumentException("Entry/exit fees and assumed spread must be finite, non-negative basis points")
         }
         if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
-        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val sorted = candles.sortedBy { it.openTime }
+        if (hasConflictingDuplicateCandles(sorted)) return null
+        val ordered = sorted.distinctBy { it.openTime }
         if (!validCandles(ordered) || !validCandles(otherAssetCandles) ||
             !hasRegularIntervals(otherAssetCandles)) return null
         if (fundingRows.any {
@@ -802,7 +810,9 @@ object MobileQuantModel {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         if (!modelFile.isFile || candles.size < 60 || otherAssetCandles.size < 700) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
-        val ordered = candles.sortedBy { it.openTime }.distinctBy { it.openTime }
+        val sorted = candles.sortedBy { it.openTime }
+        if (hasConflictingDuplicateCandles(sorted)) return null
+        val ordered = sorted.distinctBy { it.openTime }
         if (!validCandles(ordered) || !validCandles(otherAssetCandles) ||
             !hasRegularIntervals(otherAssetCandles)) return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
@@ -1024,6 +1034,16 @@ object MobileQuantModel {
         return candles.zipWithNext().all { (first, second) ->
             second.openTime - first.openTime == interval
         }
+    }
+
+
+    private fun hasConflictingDuplicateCandles(sortedCandles: List<Candle>): Boolean {
+        for (index in 1 until sortedCandles.size) {
+            val previous = sortedCandles[index - 1]
+            val current = sortedCandles[index]
+            if (previous.openTime == current.openTime && previous != current) return true
+        }
+        return false
     }
 
     private fun validCandles(candles: List<Candle>): Boolean {
