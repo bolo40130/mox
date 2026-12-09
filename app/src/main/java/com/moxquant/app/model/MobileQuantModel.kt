@@ -837,7 +837,7 @@ object MobileQuantModel {
         }
         val gateReasons = mutableListOf<String>()
         if (candidateSignal != "NO_EDGE") {
-            if (!context.openInterestAvailable.lastOrNull().let { it == true }) {
+            if (!context.openInterestAvailable.last()) {
                 gateReasons.add("OPEN_INTEREST_UNAVAILABLE")
             }
             if (!returnDirectionConsistent(candidateSignal, expectedReturn)) {
