@@ -103,13 +103,35 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun fundingCoverageRejectsOneMissingEightHourSettlementBeforeNextEvent() {
+        val checkpoint = 100_000_000L
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateFundingHistoryCoverage(
+                checkpoint,
+                checkpoint + 8L * 60L * 60L * 1000L + 1L,
+                listOf(FundingObservation(checkpoint - 1L, 0.001, 100.0))
+            )
+        }
+    }
+
+    @Test
+    fun fundingCoverageAcceptsAnEightHourBoundaryWithoutMissingAnEvent() {
+        val checkpoint = 100_000_000L
+        OfflineReplayPlanner.validateFundingHistoryCoverage(
+            checkpoint,
+            checkpoint + 8L * 60L * 60L * 1000L - 1L,
+            listOf(FundingObservation(checkpoint - 1L, 0.001, 100.0))
+        )
+    }
+
+    @Test
     fun fundingCoverageAcceptsContinuousHistoryAcrossCheckpointAndWindow() {
         val checkpoint = 100_000_000L
         OfflineReplayPlanner.validateFundingHistoryCoverage(
             checkpoint, checkpoint + 10L * 60L * 60L * 1000L,
             listOf(
-                FundingObservation(checkpoint - 8L * 60L * 60L * 1000L, 0.001, 100.0),
-                FundingObservation(checkpoint + 8L * 60L * 60L * 1000L, 0.001, 101.0)
+                FundingObservation(checkpoint - 4L * 60L * 60L * 1000L, 0.001, 100.0),
+                FundingObservation(checkpoint + 4L * 60L * 60L * 1000L, 0.001, 101.0)
             )
         )
     }

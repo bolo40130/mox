@@ -253,7 +253,9 @@ object OfflineReplayPlanner {
         .sortedWith(compareBy<Pair<String, FundingObservation>> { it.second.fundingTime }
             .thenBy { it.first })
 
-    const val MAX_FUNDING_EVENT_GAP_MILLIS: Long = 12L * 60L * 60L * 1000L
+    // Binance USD-M perpetual funding intervals are at most eight hours; a longer
+    // observed gap can conceal a missing settlement event and must block replay.
+    const val MAX_FUNDING_EVENT_GAP_MILLIS: Long = 8L * 60L * 60L * 1000L
 
     /**
      * A successful HTTP response with an empty/partial array is not proof that
