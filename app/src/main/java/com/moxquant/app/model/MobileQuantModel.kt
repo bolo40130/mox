@@ -189,6 +189,25 @@ object MobileQuantModel {
     }
 
     /**
+     * Offline replay forecasts from the preceding closed candle, settles the current
+     * candle's risk/funding events, then executes the AI order at that candle's close.
+     * Keep backtest entry/exit indices aligned with that same execution schedule.
+     */
+    internal fun backtestExecutionWindow(
+        signalCandleIndex: Int,
+        horizon: Int,
+        candleCount: Int
+    ): Pair<Int, Int>? {
+        if (signalCandleIndex < 0 || horizon !in 1..288 || candleCount <= 0) return null
+        val entryIndex = signalCandleIndex + 1
+        // The forecast target remains signalIndex + horizon. Since replay executes
+        // at the next candle close, horizon=1 has no post-entry target interval.
+        val exitIndex = signalCandleIndex + horizon
+        if (entryIndex >= candleCount || exitIndex <= entryIndex || exitIndex >= candleCount) return null
+        return entryIndex to exitIndex
+    }
+
+    /**
      * Backtest entry gate mirrors the live ledger's directional expected-net-return
      * check. Entry and exit fee rates are independent; assumedSpreadBps is a
      * round-trip spread assumption because historical bid/ask data is unavailable.
@@ -659,11 +678,18 @@ object MobileQuantModel {
         val calibrationEnd = (samples.size * .75).toInt().coerceAtLeast(trainEnd + horizon + 50)
         val holdoutStart = (samples.size * .85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
         if (holdoutStart >= samples.size) return null
-        val firstEntryIndex = samples[holdoutStart].candleIndex + 1
-        val lastExitIndex = samples.last().candleIndex + horizon
-        if (firstEntryIndex >= ordered.size || lastExitIndex >= ordered.size) return null
+        val firstWindow = backtestExecutionWindow(
+            samples[holdoutStart].candleIndex, horizon, ordered.size
+        ) ?: return null
+        val lastWindow = backtestExecutionWindow(
+            samples.last().candleIndex, horizon, ordered.size
+        ) ?: return null
+        val firstEntryIndex = firstWindow.first
+        val lastExitIndex = lastWindow.second
+        val firstFundingTime = ordered[firstEntryIndex].closeTime
+        if (firstFundingTime == Long.MAX_VALUE) return null
         if (!hasFundingCoverage(
-                fundingRows, ordered[firstEntryIndex].openTime, ordered[lastExitIndex].closeTime
+                fundingRows, firstFundingTime + 1L, ordered[lastExitIndex].closeTime
             )) return null
         val fundingEvents = fundingRows.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
         val fundingTimes = LongArray(fundingEvents.size) { fundingEvents[it].fundingTime }
@@ -691,9 +717,9 @@ object MobileQuantModel {
                 index++
                 continue
             }
-            val entryIndex = candleIndex + 1
-            val exitIndex = candleIndex + horizon
-            if (exitIndex >= ordered.size || entryIndex >= ordered.size) break
+            val executionWindow = backtestExecutionWindow(candleIndex, horizon, ordered.size) ?: break
+            val entryIndex = executionWindow.first
+            val exitIndex = executionWindow.second
             val x = normalize(samples[index].x, model.means, model.scales)
             val rawLogit = dot(model.directionWeights, x) + model.directionBias
             val probability = sigmoid(model.calibrationA * rawLogit + model.calibrationB)
@@ -702,12 +728,13 @@ object MobileQuantModel {
             ).coerceIn(-0.95, 0.95)
             val entry = ordered[entryIndex]
             val exit = ordered[exitIndex]
-            val entryPrice = entry.open
+            // Historical replay settles the frame first and fills the forecast
+            // at that frame's close, not its opening print.
+            val entryPrice = entry.close
             val exitPrice = exit.close
-            // The model forecasts from the signal candle close, while the
-            // backtest enters at the next candle open. Rebase the predicted
-            // target price onto the actual simulated entry price before applying
-            // the live-style cost gate; this accounts for the opening gap.
+            // The model forecasts from the signal candle close, while replay
+            // executes at the next candle close. Rebase the predicted target price
+            // onto that simulated fill reference before applying the live-style cost gate.
             val expectedReturnFromEntry = rebaseExpectedReturnForEntry(
                 ordered[candleIndex].close, expectedReturnFromSignalClose, entryPrice
             )
@@ -728,9 +755,10 @@ object MobileQuantModel {
                     (entryPrice - exitPrice) / entryPrice
                 }
                 if (!marketReturn.isFinite()) return null
-                // Include a funding event exactly at entry time conservatively:
-                // candle-open execution and funding settlement ordering is ambiguous.
-                val fundingStart = lowerBound(fundingTimes, entry.openTime)
+                // Replay settles funding in the frame before executing its close-time
+                // AI order. Exclude an event at entry close; include later events
+                // through the exit close, matching the ledger's event ordering.
+                val fundingStart = upperBound(fundingTimes, entry.closeTime)
                 val fundingEnd = upperBound(fundingTimes, exit.closeTime)
                 val fundingCost = fundingReturnCost(
                     fundingPrefix[fundingEnd] - fundingPrefix[fundingStart],
@@ -743,7 +771,7 @@ object MobileQuantModel {
                 val netReturn = (marketReturn - costs - fundingCost).coerceAtLeast(-1.0)
                 if (!netReturn.isFinite()) return null
                 netReturns.add(netReturn)
-                nextAllowedCandleIndex = candleIndex + horizon.coerceAtLeast(1)
+                nextAllowedCandleIndex = exitIndex
             }
             index++
         }
@@ -776,6 +804,7 @@ object MobileQuantModel {
     }
 
     internal fun lowerBoundForTest(values: LongArray, target: Long): Int = lowerBound(values, target)
+    internal fun upperBoundForTest(values: LongArray, target: Long): Int = upperBound(values, target)
 
     private fun lowerBound(values: LongArray, target: Long): Int {
         var low = 0

@@ -100,12 +100,22 @@ class MobileQuantModelTest {
     }
 
     @Test
-    fun fundingEventAtEntryTimestampIsIncludedConservatively() {
+    fun backtestExecutionWindowMatchesReplayCloseToCloseSchedule() {
+        assertEquals(1 to 4, MobileQuantModel.backtestExecutionWindow(0, 4, 5))
+        assertEquals(10 to 13, MobileQuantModel.backtestExecutionWindow(9, 4, 15))
+        assertNull(MobileQuantModel.backtestExecutionWindow(10, 4, 15))
+        assertNull(MobileQuantModel.backtestExecutionWindow(-1, 4, 15))
+        assertNull(MobileQuantModel.backtestExecutionWindow(0, 1, 15))
+        assertNull(MobileQuantModel.backtestExecutionWindow(0, 0, 15))
+    }
+
+    @Test
+    fun fundingEventsAtEntryCloseAreExcludedFromReplayAlignedBacktest() {
         val times = longArrayOf(100L, 200L, 300L)
-        assertEquals(0, MobileQuantModel.lowerBoundForTest(times, 100L))
-        assertEquals(1, MobileQuantModel.lowerBoundForTest(times, 150L))
-        assertEquals(1, MobileQuantModel.lowerBoundForTest(times, 200L))
-        assertEquals(3, MobileQuantModel.lowerBoundForTest(times, 400L))
+        assertEquals(1, MobileQuantModel.upperBoundForTest(times, 100L))
+        assertEquals(1, MobileQuantModel.upperBoundForTest(times, 150L))
+        assertEquals(2, MobileQuantModel.upperBoundForTest(times, 200L))
+        assertEquals(3, MobileQuantModel.upperBoundForTest(times, 400L))
     }
 
     @Test
