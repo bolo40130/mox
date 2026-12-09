@@ -45,6 +45,30 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun staleWorkerCannotSettleMarketCycleAfterAccountReset() {
+        store.createAccount(10_000.0)
+        val oldGeneration = requireNotNull(store.accountGeneration())
+
+        store.resetAccount(12_000.0)
+        var rejected = false
+        try {
+            store.settleMarketCycle(
+                markPrices = mapOf("BTCUSDT" to 50_000.0),
+                fundingRowsBySymbol = mapOf("BTCUSDT" to emptyList()),
+                marketTimeMillis = System.currentTimeMillis() + 60_000L,
+                expectedAccountGeneration = oldGeneration
+            )
+        } catch (_: IllegalStateException) {
+            rejected = true
+        }
+
+        assertTrue("A worker from the previous account generation must be rejected.", rejected)
+        assertEquals(12_000.0, requireNotNull(store.account()).cash, 0.0)
+        assertTrue(store.positions().isEmpty())
+        assertTrue(store.trades().isEmpty())
+    }
+
+    @Test
     fun automationWorkerStatusPersistsFailureAndClearsAfterSuccess() {
         store.createAccount(10_000.0)
 
