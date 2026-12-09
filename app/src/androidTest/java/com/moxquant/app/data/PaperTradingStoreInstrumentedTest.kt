@@ -1282,6 +1282,26 @@ class PaperTradingStoreInstrumentedTest {
     fun synchronizedReplayBatchRollsBackFrameLedgerAndCheckpointTogether() {
         store.createAccount(10_000.0)
         val checkpoint = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 1.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                stopLossPercent = 1.0
+            )
+        )
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 100.0,
+            sourceOpenTime = checkpoint,
+            marketTimeMillis = checkpoint + 1L,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
         val interval = 3_600_000L
         val openTime = (checkpoint / interval + 1L) * interval
         val closeTime = openTime + interval - 1L
@@ -1289,7 +1309,7 @@ class PaperTradingStoreInstrumentedTest {
             openTime = openTime,
             open = 100.0,
             high = 110.0,
-            low = 90.0,
+            low = 98.0,
             close = 105.0,
             volume = 0.0,
             closeTime = closeTime
@@ -1325,12 +1345,20 @@ class PaperTradingStoreInstrumentedTest {
             "SELECT COUNT(*) FROM paper_snapshots", null
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
         assertEquals(snapshotsBefore, snapshotsAfter)
-        assertTrue(store.positions().isEmpty())
-        assertTrue(store.trades().isEmpty())
-        val cycleCount = store.readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM paper_position_cycles", null
-        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
-        assertEquals(0, cycleCount)
+        assertEquals(1, store.positions().size)
+        assertEquals(1, store.trades().size)
+        val cycleState = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*),SUM(CASE WHEN closed_at IS NULL THEN 1 ELSE 0 END) " +
+                "FROM paper_position_cycles",
+            null
+        ).use { cursor ->
+            cursor.moveToFirst()
+            cursor.getInt(0) to cursor.getInt(1)
+        }
+        // The frame attempted a stop-loss close, but its enclosing batch failed.
+        // The active cycle, open position and checkpoint must all roll back together.
+        assertEquals(1, cycleState.first)
+        assertEquals(1, cycleState.second)
     }
 
 
