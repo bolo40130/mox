@@ -100,6 +100,32 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun backtestRequiresExactMarkPriceCoverageForEveryExecutableHoldoutCandle() {
+        val trades = (0..3).map { index ->
+            Candle(
+                openTime = index * 60_000L,
+                open = 100.0, high = 102.0, low = 98.0, close = 101.0,
+                volume = 10.0, closeTime = (index + 1) * 60_000L - 1L
+            )
+        }
+        val marks = trades.map { it.copy(open = 100.5, high = 102.5, low = 98.5, close = 101.5, volume = 0.0) }
+        assertTrue(MobileQuantModel.hasCompleteBacktestMarkPriceHistory(trades, marks, 1, 3))
+        assertFalse(MobileQuantModel.hasCompleteBacktestMarkPriceHistory(trades, marks.dropLast(1), 1, 3))
+        assertFalse(MobileQuantModel.hasCompleteBacktestMarkPriceHistory(trades, marks + marks[2], 1, 3))
+        assertFalse(MobileQuantModel.hasCompleteBacktestMarkPriceHistory(
+            trades, marks.mapIndexed { index, candle ->
+                if (index == 2) candle.copy(closeTime = candle.closeTime + 1L) else candle
+            }, 1, 3
+        ))
+        assertFalse(MobileQuantModel.hasCompleteBacktestMarkPriceHistory(
+            trades, marks.mapIndexed { index, candle ->
+                if (index == 2) candle.copy(high = candle.low - 1.0) else candle
+            }, 1, 3
+        ))
+        assertFalse(MobileQuantModel.hasCompleteBacktestMarkPriceHistory(trades, marks, -1, 3))
+    }
+
+    @Test
     fun backtestEquityReturnScalesPnlAndCostsByPositionNotional() {
         // 20% equity allocation at 5x means 1.0x account notional exposure.
         assertEquals(0.098, MobileQuantModel.backtestEquityReturn(

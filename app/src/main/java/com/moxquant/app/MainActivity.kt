@@ -697,6 +697,12 @@ private fun MoxApp() {
                                 val otherSymbol = if (testSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
                                 val otherHistory = localStore.loadAllCandles(otherSymbol, testInterval)
                                     .filter { it.closeTime < backtestNow }
+                                val markHistory = if (history.isEmpty()) emptyList() else {
+                                    localStore.loadMarkPriceCandles(
+                                        testSymbol, testInterval,
+                                        history.first().openTime, history.last().closeTime
+                                    )
+                                }
                                 val funding = localStore.loadFunding(testSymbol)
                                 val openInterest = localStore.loadOpenInterest(testSymbol, "5m")
                                 val archivedNews = localStore.loadNews()
@@ -706,6 +712,7 @@ private fun MoxApp() {
                                         funding, openInterest, archivedNews, otherHistory,
                                         openFeeBps = testPaperSettings.openFeeRate * 10_000.0,
                                         closeFeeBps = testPaperSettings.closeFeeRate * 10_000.0,
+                                        markPriceCandles = markHistory,
                                         feesEnabled = testPaperSettings.feesEnabled,
                                         positionFraction = testPaperSettings.positionFraction,
                                         leverage = testPaperSettings.leverage
@@ -714,8 +721,8 @@ private fun MoxApp() {
                                 if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
                                     mobileBacktest = result
                                     backtestMessage = if (result == null) {
-                                        if (isEnglish) "Train a local model, sync paired candles, and ensure funding history covers the full holdout window."
-                                        else "请先训练本地模型、同步配对K线，并确保资金费率历史覆盖完整样本外区间。"
+                                        if (isEnglish) "Train a local model and sync complete paired trade/mark-price candles plus funding history for the full holdout window."
+                                        else "请先训练本地模型，并同步完整的成交价/标记价格配对K线及覆盖样本外区间的资金费率历史。"
                                     } else {
                                         if (isEnglish) "Holdout simulation completed using " + result.trades + " trades."
                                         else "样本外模拟完成，共模拟 " + result.trades + " 笔交易。"

@@ -208,6 +208,36 @@ object MobileQuantModel {
     }
 
     /**
+     * Mark-price OHLC is the only accepted source for historical liquidation and
+     * stop-risk evaluation. Every trade candle in the executable holdout window
+     * must have exactly one timestamp- and close-time-aligned mark candle.
+     */
+    internal fun hasCompleteBacktestMarkPriceHistory(
+        tradeCandles: List<Candle>,
+        markCandles: List<Candle>,
+        firstIndex: Int,
+        lastIndex: Int
+    ): Boolean {
+        if (firstIndex < 0 || lastIndex < firstIndex || lastIndex >= tradeCandles.size) return false
+        val marksByOpen = markCandles.groupBy { it.openTime }
+        for (index in firstIndex..lastIndex) {
+            val trade = tradeCandles[index]
+            val matches = marksByOpen[trade.openTime] ?: return false
+            if (matches.size != 1) return false
+            val mark = matches.single()
+            if (mark.closeTime != trade.closeTime ||
+                !mark.open.isFinite() || !mark.high.isFinite() ||
+                !mark.low.isFinite() || !mark.close.isFinite() ||
+                mark.open <= 0.0 || mark.high <= 0.0 ||
+                mark.low <= 0.0 || mark.close <= 0.0 ||
+                mark.high < maxOf(mark.open, mark.close, mark.low) ||
+                mark.low > minOf(mark.open, mark.close, mark.high)
+            ) return false
+        }
+        return true
+    }
+
+    /**
      * Converts a directional price move into account-equity return using the
      * configured isolated-margin fraction and leverage. Fees, spread and funding
      * are charged on position notional, not on the whole account. Loss is capped
@@ -668,6 +698,7 @@ object MobileQuantModel {
         openInterestRows: List<OpenInterestObservation> = emptyList(),
         newsRows: List<NewsHeadline> = emptyList(),
         otherAssetCandles: List<Candle> = emptyList(),
+        markPriceCandles: List<Candle> = emptyList(),
         openFeeBps: Double = 7.0,
         closeFeeBps: Double = 7.0,
         feesEnabled: Boolean = true,
@@ -727,6 +758,9 @@ object MobileQuantModel {
         ) ?: return null
         val firstEntryIndex = firstWindow.first
         val lastExitIndex = lastWindow.second
+        if (!hasCompleteBacktestMarkPriceHistory(
+                ordered, markPriceCandles, firstEntryIndex, lastExitIndex
+            )) return null
         val firstFundingTime = ordered[firstEntryIndex].closeTime
         if (firstFundingTime == Long.MAX_VALUE) return null
         if (!hasFundingCoverage(
