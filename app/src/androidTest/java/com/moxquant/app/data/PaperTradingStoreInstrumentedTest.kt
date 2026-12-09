@@ -1587,4 +1587,93 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(0.0, requireNotNull(summary.winRate), 1e-8)
     }
 
+
+    @Test
+    fun reversalAllocatesClosingAndOpeningFeesToTheirOwnPositionCycles() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 1.0,
+                feesEnabled = true,
+                openFeeRate = 0.01,
+                closeFeeRate = 0.02
+            )
+        )
+        val start = System.currentTimeMillis() + 10_000L
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 100.0, sourceOpenTime = start,
+            marketTimeMillis = start, expectedReturn = 0.20
+        ).executed)
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "DOWN", probabilityUp = 0.05,
+            price = 90.0, sourceOpenTime = start + 60_000L,
+            markPrices = mapOf("BTCUSDT" to 90.0),
+            marketTimeMillis = start + 60_000L, expectedReturn = -0.20
+        ).executed)
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "CLOSE", probabilityUp = 0.50,
+            price = 80.0, sourceOpenTime = start + 120_000L,
+            markPrices = mapOf("BTCUSDT" to 80.0),
+            marketTimeMillis = start + 120_000L, expectedReturn = 0.0
+        ).executed)
+
+        val cycleRows = store.readableDatabase.rawQuery(
+            "SELECT net_pnl,fees FROM paper_position_cycles ORDER BY id", null
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getDouble(0) to cursor.getDouble(1))
+            }
+        }
+        assertEquals(2, cycleRows.size)
+        // Old long: -100 realized, 10 opening fee and 18 closing fee.
+        assertEquals(-128.0, cycleRows[0].first, 1e-6)
+        assertEquals(28.0, cycleRows[0].second, 1e-6)
+        // New short: its own 9.89 opening fee plus the later short closing fee.
+        assertEquals(82.4166666667, cycleRows[1].first, 1e-5)
+        assertEquals(27.4722222222, cycleRows[1].second, 1e-5)
+    }
+
+    @Test
+    fun versionElevenMigrationExcludesAnAlreadyOpenLegacyCycleFromWinRate() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 1.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val start = System.currentTimeMillis() + 10_000L
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 100.0, sourceOpenTime = start,
+            marketTimeMillis = start, expectedReturn = 0.10
+        ).executed)
+
+        // Recreate the database boundary immediately before the v12 migration.
+        store.writableDatabase.execSQL("DROP TABLE paper_position_cycles")
+        store.writableDatabase.execSQL("PRAGMA user_version=11")
+        store.close()
+        store = PaperTradingStore(context)
+
+        assertTrue(store.account() != null) // Opens the database and runs v11 -> v12.
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "CLOSE", probabilityUp = 0.50,
+            price = 110.0, sourceOpenTime = start + 60_000L,
+            markPrices = mapOf("BTCUSDT" to 110.0),
+            marketTimeMillis = start + 60_000L, expectedReturn = 0.0
+        ).executed)
+
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(0, summary.closedCycles)
+        assertEquals(0, summary.winningCycles)
+        assertEquals(0, summary.losingCycles)
+        assertEquals(null, summary.winRate)
+    }
+
 }
