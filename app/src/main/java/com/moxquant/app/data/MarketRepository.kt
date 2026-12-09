@@ -38,14 +38,14 @@ class MarketRepository(
         val startIndex = (checkpointTime / intervalMillis - lookbackBars - 1L).coerceAtLeast(0L)
         val startTime = Math.multiplyExact(startIndex, intervalMillis)
         val endExclusive = Math.addExact(checkpointTime, 1L)
-        val rows = api.fetchHistoricalCandlesBetween(
+        val expectedLastOpen = Math.multiplyExact(checkpointTime / intervalMillis, intervalMillis)
+        val downloaded = api.fetchHistoricalCandlesBetween(
             symbol, interval, startTime, endExclusive
-        ).filter { isValidCandle(it, interval) }
-            .distinctBy { it.openTime }
-            .sortedBy { it.openTime }
-        require(rows.isNotEmpty()) {
-            "No pre-checkpoint context candles were returned for $symbol."
-        }
+        )
+        val rows = OfflineReplayPlanner.validateContextHistory(
+            downloaded, startTime, expectedLastOpen, intervalMillis
+        )
+        // Cache only a complete, contiguous, duplicate-free context window.
         local.saveCandles(symbol, interval, rows)
         return rows
     }

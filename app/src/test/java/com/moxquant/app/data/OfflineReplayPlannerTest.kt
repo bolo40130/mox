@@ -392,6 +392,48 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun historicalAiContextRequiresEveryExpectedCandleExactlyOnce() {
+        val rows = listOf(candle(60_000L), candle(120_000L), candle(180_000L))
+        assertEquals(
+            listOf(60_000L, 120_000L, 180_000L),
+            OfflineReplayPlanner.validateContextHistory(rows, 60_000L, 180_000L, 60_000L)
+                .map { it.openTime }
+        )
+    }
+
+    @Test
+    fun historicalAiContextRejectsMissingOrDuplicateCandles() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateContextHistory(
+                listOf(candle(60_000L), candle(180_000L)),
+                60_000L, 180_000L, 60_000L
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateContextHistory(
+                listOf(candle(60_000L), candle(120_000L), candle(120_000L), candle(180_000L)),
+                60_000L, 180_000L, 60_000L
+            )
+        }
+    }
+
+    @Test
+    fun historicalAiContextRejectsInvalidAndMisalignedCandles() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateContextHistory(
+                listOf(candle(60_000L), candle(120_000L).copy(closeTime = 179_998L)),
+                60_000L, 120_000L, 60_000L
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateContextHistory(
+                listOf(candle(60_000L), candle(120_000L)),
+                60_000L, 180_000L, 60_000L
+            )
+        }
+    }
+
+    @Test
     fun historicalForecastUsesImmediatelyPrecedingClosedCandle() {
         assertEquals(
             3_600_000L,

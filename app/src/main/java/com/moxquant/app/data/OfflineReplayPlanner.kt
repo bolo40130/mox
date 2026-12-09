@@ -342,6 +342,39 @@ object OfflineReplayPlanner {
     }
 
     /**
+     * Validates the exact pre-checkpoint candle window used for historical AI
+     * inference. A merely non-empty response is insufficient: every expected
+     * interval must be present exactly once, including the immediately prior
+     * fully closed signal candle.
+     */
+    fun validateContextHistory(
+        candles: List<Candle>,
+        firstOpenTime: Long,
+        lastOpenTime: Long,
+        intervalMillis: Long
+    ): List<Candle> {
+        require(intervalMillis > 0L && firstOpenTime >= 0L &&
+            lastOpenTime >= firstOpenTime &&
+            firstOpenTime % intervalMillis == 0L &&
+            lastOpenTime % intervalMillis == 0L
+        ) { "Historical AI context bounds are invalid." }
+        val expectedCount = (lastOpenTime - firstOpenTime) / intervalMillis + 1L
+        require(expectedCount <= 5_000L) { "Historical AI context window is too large." }
+        val ordered = candles.sortedBy { it.openTime }
+        require(ordered.size.toLong() == expectedCount) {
+            "Historical AI context contains missing or duplicate candles; inference is blocked."
+        }
+        var expectedOpen = firstOpenTime
+        ordered.forEach { candle ->
+            require(isValidClosedCandle(candle, expectedOpen, intervalMillis)) {
+                "Historical AI context is incomplete or invalid at $expectedOpen."
+            }
+            expectedOpen = Math.addExact(expectedOpen, intervalMillis)
+        }
+        return ordered
+    }
+
+    /**
      * Validates a complete synchronized batch before any account mutation.
      * Every frame must contain exactly the requested symbols in both price
      * domains, with identical contiguous open/close timestamps.
