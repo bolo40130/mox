@@ -177,4 +177,27 @@ class PaperSummaryTest {
         assertEquals(25.0, summary?.fees ?: 0.0, 1e-8)
         assertEquals(4.0, summary?.fundingPnl ?: 0.0, 1e-8)
     }
+    @Test
+    fun cashReconcilesToNetRealizedPnlAndFundingWithoutDoubleCounting() {
+        // Fees are already included in net realized PnL; funding is tracked separately.
+        val summary = PaperSummaryCalculator.calculate(
+            account = account,
+            positions = emptyList(),
+            markPrices = emptyMap(),
+            grossRealizedPnl = 80.0,
+            fees = 10.0,
+            fundingPnl = -120.0,
+            snapshotEquities = emptyList()
+        )
+
+        assertEquals(70.0, summary?.realizedPnl ?: 0.0, 1e-8)
+        val result = requireNotNull(summary)
+        assertEquals(
+            account.initialCash + result.realizedPnl + result.fundingPnl,
+            result.cash,
+            1e-8
+        )
+        assertEquals(950.0, result.cash, 1e-8)
+    }
+
 }
