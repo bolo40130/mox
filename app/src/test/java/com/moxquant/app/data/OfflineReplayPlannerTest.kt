@@ -385,6 +385,19 @@ class OfflineReplayPlannerTest {
 
 
     @Test
+    fun synchronizedReplayCanBeEmptyWhenNoClosedHistoricalBarsAreAvailable() {
+        val result = OfflineReplayPlanner.planSynchronized(
+            checkpointTime = 59_999L,
+            endTime = 120_000L,
+            intervalMillis = 60_000L,
+            tradeCandlesBySymbol = mapOf("BTCUSDT" to emptyList()),
+            markCandlesBySymbol = mapOf("BTCUSDT" to emptyList())
+        )
+
+        assertEquals(emptyList<SynchronizedReplayFrame>(), result.frames)
+    }
+
+    @Test
     fun synchronizedReplayAlignsTradeAndMarkBarsAcrossSymbols() {
         val btcTrade = candle(60_000L)
         val ethTrade = candle(60_000L).copy(open = 200.0, high = 220.0, low = 180.0, close = 205.0)

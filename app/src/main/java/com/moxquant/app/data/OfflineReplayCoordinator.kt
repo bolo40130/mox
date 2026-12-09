@@ -151,7 +151,15 @@ class OfflineReplayCoordinator(
             markBySymbol
         )
         if (window.frames.isEmpty()) {
-            return OfflineReplayResult(0, checkpoint.lastProcessedMarketTime, emptyList())
+            // The caller must not continue with a fresh live mark settlement when
+            // an expected historical interval has no synchronized closed candles.
+            // Doing so could write newer risk events ahead of the missing replay window.
+            return OfflineReplayResult(
+                0,
+                checkpoint.lastProcessedMarketTime,
+                emptyList(),
+                "Historical replay data contains no synchronized closed candles for the required interval; risk settlement is paused."
+            )
         }
         val withFunding = OfflineReplayPlanner.attachFundingEvents(
             window, checkpoint.lastProcessedMarketTime, fundingBySymbol
