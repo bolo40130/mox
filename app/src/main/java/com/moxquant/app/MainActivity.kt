@@ -133,6 +133,7 @@ private fun MoxApp() {
     var paperPositions by remember { mutableStateOf(emptyList<PaperPosition>()) }
     var paperTrades by remember { mutableStateOf(emptyList<PaperTrade>()) }
     var paperDecisions by remember { mutableStateOf(emptyList<PaperDecision>()) }
+    var paperCashAdjustments by remember { mutableStateOf(emptyList<PaperCashAdjustment>()) }
     var paperMessage by remember { mutableStateOf<String?>(null) }
     var paperBusy by remember { mutableStateOf(false) }
     var paperWorkInfo by remember { mutableStateOf<WorkInfo?>(null) }
@@ -228,6 +229,7 @@ private fun MoxApp() {
         paperPositions = snapshot.second
         paperTrades = snapshot.third
         paperDecisions = withContext(Dispatchers.IO) { paperStore.decisions(100) }
+        paperCashAdjustments = withContext(Dispatchers.IO) { paperStore.cashAdjustments().take(10) }
         paperSummary = withContext(Dispatchers.IO) { paperStore.summary(prices) }
         paperSettings = withContext(Dispatchers.IO) { paperStore.settings() }
         paperAutomationStatus = withContext(Dispatchers.IO) { paperStore.automationStatus() }
@@ -776,6 +778,7 @@ private fun MoxApp() {
                     onAdjustmentAmount = { paperCashAdjustmentAmount = it },
                     adjustmentReason = paperCashAdjustmentReason,
                     onAdjustmentReason = { paperCashAdjustmentReason = it },
+                    cashAdjustments = paperCashAdjustments,
                     busy = paperBusy, message = paperMessage,
                     autoSupported = interval == "1h" && horizon == 4,
                     workInfo = paperWorkInfo,
@@ -1085,6 +1088,7 @@ private fun PaperTradingPage(
     onAdjustmentAmount: (String) -> Unit,
     adjustmentReason: String,
     onAdjustmentReason: (String) -> Unit,
+    cashAdjustments: List<PaperCashAdjustment>,
     busy: Boolean,
     message: String?,
     autoSupported: Boolean,
@@ -1210,6 +1214,36 @@ private fun PaperTradingPage(
                             color = Down, fontSize = 9.sp
                         )
                     }
+                    Text(
+                        if (isEnglish) "Recent cash adjustment history" else "最近资金调整记录",
+                        color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold
+                    )
+                    if (cashAdjustments.isEmpty()) {
+                        Text(if (isEnglish) "No cash adjustments recorded." else "暂无资金调整记录。", color = TextMuted, fontSize = 9.sp)
+                    } else {
+                        cashAdjustments.take(5).forEach { adjustment ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(adjustment.reason, color = TextMain, fontSize = 10.sp)
+                                    Text(
+                                        java.text.DateFormat.getDateTimeInstance().format(java.util.Date(adjustment.createdAt)),
+                                        color = TextMuted, fontSize = 8.sp
+                                    )
+                                }
+                                Text(
+                                    (if (adjustment.amount > 0.0) "+" else "") +
+                                        String.format(Locale.US, "%.2f", adjustment.amount),
+                                    color = if (adjustment.amount > 0.0) Up else Down,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        if (isEnglish) "ROI and drawdown exclude these external cash flows." else "收益率和最大回撤已剔除这些外部资金流。",
+                        color = TextMuted, fontSize = 8.sp
+                    )
                     Divider(color = Stroke)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
