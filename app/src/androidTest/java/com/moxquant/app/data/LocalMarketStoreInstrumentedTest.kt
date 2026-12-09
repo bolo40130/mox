@@ -9,6 +9,19 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LocalMarketStoreInstrumentedTest {
     @Test
+    fun validatedReplayFundingBatchPersistsEverySymbol() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val local = LocalMarketStore(context)
+        val btc = listOf(FundingObservation(1_700_000_000_000L, 0.0001, 50_000.0))
+        val eth = listOf(FundingObservation(1_700_000_000_000L, -0.0002, 2_500.0))
+
+        local.saveReplayFundingBatch(mapOf("BTCUSDT" to btc, "ETHUSDT" to eth))
+
+        assertEquals(btc, local.loadFunding("BTCUSDT").filter { it.fundingTime == btc.single().fundingTime })
+        assertEquals(eth, local.loadFunding("ETHUSDT").filter { it.fundingTime == eth.single().fundingTime })
+    }
+
+    @Test
     fun replayPricePairPersistsMatchingTradeAndMarkRows() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val local = LocalMarketStore(context)
