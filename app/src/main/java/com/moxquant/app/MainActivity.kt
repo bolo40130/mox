@@ -706,7 +706,9 @@ private fun MoxApp() {
                                         funding, openInterest, archivedNews, otherHistory,
                                         openFeeBps = testPaperSettings.openFeeRate * 10_000.0,
                                         closeFeeBps = testPaperSettings.closeFeeRate * 10_000.0,
-                                        feesEnabled = testPaperSettings.feesEnabled
+                                        feesEnabled = testPaperSettings.feesEnabled,
+                                        positionFraction = testPaperSettings.positionFraction,
+                                        leverage = testPaperSettings.leverage
                                     )
                                 }
                                 if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
@@ -2643,7 +2645,7 @@ private fun HistoryPage(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(if (isEnglish) "Backtest assumptions: next-bar open entry, horizon-close exit, current fee toggle and entry/exit rates, a 4 bps assumed round-trip spread and archived funding events. Each trade uses an unleveraged 1x directional return, compounded sequentially; account position sizing, leverage, isolated margin and liquidation are not modeled, so these results are not directly comparable with paper-account ROI. Historical bid/ask spread is unavailable; 4 bps is a fixed assumption, not observed market spread. Full market impact and exchange fills are not simulated." else "回测假设：下一根K线开盘入场、预测跨度结束时收盘退出，使用当前手续费开关及开仓/平仓费率、假设双边总价差4 bps及已存档资金费率。每笔交易按未杠杆1倍方向收益计算，并按交易顺序复利；不模拟账户仓位比例、杠杆、逐仓保证金或强平，因此不能与模拟账户ROI直接比较。历史买卖价差不可得，4 bps是固定假设而非实测价差；完整市场冲击和交易所实际成交也未模拟。",
+        Text(if (isEnglish) "Backtest assumptions: next-bar close entry, horizon-close exit, configured position fraction and leverage applied to account-equity returns, current fee toggle and entry/exit rates, a 4 bps assumed round-trip spread and archived funding events. Trades compound sequentially and losses are capped at allocated isolated margin, but intrabar stop-loss, liquidation, maintenance tiers and exact ledger event reconciliation are not yet modeled; these results are not final paper-account ROI. Historical bid/ask spread is unavailable; 4 bps is a fixed assumption, not observed market spread. Full market impact and exchange fills are not simulated." else "回测假设：下一根K线收盘入场、预测跨度结束时收盘退出；按当前仓位比例和杠杆计算账户权益收益，使用当前手续费开关及开仓/平仓费率、假设双边总价差4 bps及已存档资金费率。交易按顺序复利，亏损最多计入分配的逐仓保证金；但尚未模拟K线内止损、强平、维持保证金档位，也未与账本逐事件对账，因此这还不是最终模拟账户ROI。历史买卖价差不可得，4 bps是固定假设而非实测价差；完整市场冲击和交易所实际成交也未模拟。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         Text(if (isEnglish) "Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome." else "只有找到精确匹配的未来K线时才会评估预测。缺失K线区间会保持待评估，不会伪造结果。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))

@@ -100,6 +100,44 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun backtestEquityReturnScalesPnlAndCostsByPositionNotional() {
+        // 20% equity allocation at 5x means 1.0x account notional exposure.
+        assertEquals(0.098, MobileQuantModel.backtestEquityReturn(
+            marketReturn = 0.10, fundingReturnOnNotional = 0.0,
+            positionFraction = 0.20, leverage = 5.0,
+            openFeeBps = 10.0, closeFeeBps = 10.0,
+            assumedSpreadBps = 0.0, feesEnabled = true
+        ), 1e-12)
+        // 10% allocation at 2x means 20% notional exposure; 1% loss is 0.2% equity.
+        assertEquals(-0.002, MobileQuantModel.backtestEquityReturn(
+            marketReturn = -0.01, fundingReturnOnNotional = 0.0,
+            positionFraction = 0.10, leverage = 2.0,
+            openFeeBps = 0.0, closeFeeBps = 0.0,
+            assumedSpreadBps = 0.0, feesEnabled = true
+        ), 1e-12)
+        // Funding and fees are also charged against position notional.
+        assertEquals(0.0032, MobileQuantModel.backtestEquityReturn(
+            marketReturn = 0.01, fundingReturnOnNotional = 0.001,
+            positionFraction = 0.20, leverage = 2.0,
+            openFeeBps = 5.0, closeFeeBps = 5.0,
+            assumedSpreadBps = 0.0, feesEnabled = true
+        ), 1e-12)
+        // Isolated loss cannot consume more than the allocated margin.
+        assertEquals(-0.20, MobileQuantModel.backtestEquityReturn(
+            marketReturn = -1.0, fundingReturnOnNotional = 0.0,
+            positionFraction = 0.20, leverage = 20.0,
+            openFeeBps = 0.0, closeFeeBps = 0.0,
+            assumedSpreadBps = 0.0, feesEnabled = true
+        ), 1e-12)
+        assertTrue(MobileQuantModel.backtestEquityReturn(
+            marketReturn = 0.01, fundingReturnOnNotional = 0.0,
+            positionFraction = 0.20, leverage = 201.0,
+            openFeeBps = 0.0, closeFeeBps = 0.0,
+            assumedSpreadBps = 0.0, feesEnabled = true
+        ).isNaN())
+    }
+
+    @Test
     fun backtestExecutionWindowMatchesReplayCloseToCloseSchedule() {
         assertEquals(1 to 4, MobileQuantModel.backtestExecutionWindow(0, 4, 5))
         assertEquals(10 to 13, MobileQuantModel.backtestExecutionWindow(9, 4, 15))

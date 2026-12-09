@@ -208,6 +208,39 @@ object MobileQuantModel {
     }
 
     /**
+     * Converts a directional price move into account-equity return using the
+     * configured isolated-margin fraction and leverage. Fees, spread and funding
+     * are charged on position notional, not on the whole account. Loss is capped
+     * at the allocated isolated margin; intrabar liquidation is modeled separately.
+     */
+    internal fun backtestEquityReturn(
+        marketReturn: Double,
+        fundingReturnOnNotional: Double,
+        positionFraction: Double,
+        leverage: Double,
+        openFeeBps: Double,
+        closeFeeBps: Double,
+        assumedSpreadBps: Double,
+        feesEnabled: Boolean
+    ): Double {
+        val values = listOf(
+            marketReturn, fundingReturnOnNotional, positionFraction, leverage,
+            openFeeBps, closeFeeBps, assumedSpreadBps
+        )
+        if (values.any { !it.isFinite() } ||
+            positionFraction !in 0.01..1.0 || leverage !in 1.0..200.0 ||
+            openFeeBps < 0.0 || closeFeeBps < 0.0 || assumedSpreadBps < 0.0
+        ) return Double.NaN
+        val notionalToEquity = positionFraction * leverage
+        val roundTripCost = (
+            (if (feesEnabled) openFeeBps + closeFeeBps else 0.0) + assumedSpreadBps
+        ) / 10_000.0
+        val result = notionalToEquity * (marketReturn - fundingReturnOnNotional - roundTripCost)
+        if (!result.isFinite()) return Double.NaN
+        return result.coerceAtLeast(-positionFraction)
+    }
+
+    /**
      * Backtest entry gate mirrors the live ledger's directional expected-net-return
      * check. Entry and exit fee rates are independent; assumedSpreadBps is a
      * round-trip spread assumption because historical bid/ask data is unavailable.
@@ -638,7 +671,9 @@ object MobileQuantModel {
         openFeeBps: Double = 7.0,
         closeFeeBps: Double = 7.0,
         feesEnabled: Boolean = true,
-        assumedSpreadBps: Double = 4.0
+        assumedSpreadBps: Double = 4.0,
+        positionFraction: Double = 0.20,
+        leverage: Double = 1.0
     ): MobileBacktestResult? {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         if (!openFeeBps.isFinite() || openFeeBps < 0.0 ||
@@ -646,6 +681,12 @@ object MobileQuantModel {
             !assumedSpreadBps.isFinite() || assumedSpreadBps < 0.0
         ) {
             throw IllegalArgumentException("Entry/exit fees and assumed spread must be finite, non-negative basis points")
+        }
+        require(positionFraction.isFinite() && positionFraction in 0.01..1.0) {
+            "Backtest position fraction must be between 1% and 100%."
+        }
+        require(leverage.isFinite() && leverage in 1.0..200.0) {
+            "Backtest leverage must be between 1x and 200x."
         }
         if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
         val sorted = candles.sortedBy { it.openTime }
@@ -765,10 +806,16 @@ object MobileQuantModel {
                     entryPrice, position
                 )
                 if (!fundingCost.isFinite()) return null
-                val costs = (
-                    (if (feesEnabled) openFeeBps + closeFeeBps else 0.0) + assumedSpreadBps
-                ) / 10_000.0
-                val netReturn = (marketReturn - costs - fundingCost).coerceAtLeast(-1.0)
+                val netReturn = backtestEquityReturn(
+                    marketReturn = marketReturn,
+                    fundingReturnOnNotional = fundingCost,
+                    positionFraction = positionFraction,
+                    leverage = leverage,
+                    openFeeBps = openFeeBps,
+                    closeFeeBps = closeFeeBps,
+                    assumedSpreadBps = assumedSpreadBps,
+                    feesEnabled = feesEnabled
+                )
                 if (!netReturn.isFinite()) return null
                 netReturns.add(netReturn)
                 nextAllowedCandleIndex = exitIndex
