@@ -129,6 +129,39 @@ class PaperSummaryTest {
     }
 
     @Test
+    fun overflowInNetRealizedPnlInvalidatesSummary() {
+        val summary = PaperSummaryCalculator.calculate(
+            account = account,
+            positions = emptyList(),
+            markPrices = emptyMap(),
+            grossRealizedPnl = -Double.MAX_VALUE,
+            fees = Double.MAX_VALUE,
+            fundingPnl = 0.0,
+            snapshotEquities = emptyList()
+        )
+
+        assertNull(summary)
+    }
+
+    @Test
+    fun overflowInReturnOnTinyInitialCapitalInvalidatesSummary() {
+        val summary = PaperSummaryCalculator.calculate(
+            account = account.copy(
+                initialCash = Double.MIN_VALUE,
+                cash = Double.MAX_VALUE
+            ),
+            positions = emptyList(),
+            markPrices = emptyMap(),
+            grossRealizedPnl = 0.0,
+            fees = 0.0,
+            fundingPnl = 0.0,
+            snapshotEquities = emptyList()
+        )
+
+        assertNull(summary)
+    }
+
+    @Test
     fun feesAreSubtractedOnceFromGrossRealizedPnl() {
         val summary = PaperSummaryCalculator.calculate(
             account = account,

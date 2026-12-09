@@ -46,15 +46,20 @@ internal object PaperSummaryCalculator {
         }
         peak = max(peak, equity)
         maxDrawdown = minOf(maxDrawdown, equity / peak - 1.0)
+        val netRealizedPnl = grossRealizedPnl - fees
+        val roi = equity / account.initialCash - 1.0
+        if (!netRealizedPnl.isFinite() || !roi.isFinite() || !maxDrawdown.isFinite()) {
+            return null
+        }
         return PaperSummary(
             initialCash = account.initialCash,
             cash = account.cash,
             equity = equity,
             unrealizedPnl = unrealized,
-            realizedPnl = grossRealizedPnl - fees,
+            realizedPnl = netRealizedPnl,
             fees = fees,
             fundingPnl = fundingPnl,
-            roi = equity / account.initialCash - 1.0,
+            roi = roi,
             maxDrawdown = maxDrawdown,
             grossExposure = grossExposure
         )
