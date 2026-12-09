@@ -763,7 +763,7 @@ class PaperTradingStoreInstrumentedTest {
                 signal = "UP",
                 probabilityUp = 0.95,
                 price = 50_000.0,
-                sourceOpenTime = System.currentTimeMillis() + 1_000L
+                sourceOpenTime = System.currentTimeMillis() + 1_000L,
                 expectedReturn = 0.25
             )
         }.exceptionOrNull()
