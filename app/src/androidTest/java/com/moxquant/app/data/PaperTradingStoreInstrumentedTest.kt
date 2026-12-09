@@ -1193,6 +1193,7 @@ class PaperTradingStoreInstrumentedTest {
 
         // Increase the same long before funding. The second opening fee and
         // weighted entry must remain in this one position cycle.
+        val quantityBeforeAdd = store.positions().single().quantity
         store.updateSettings(store.settings().copy(positionFraction = 0.20))
         val addedAt = openedAt + 1_000L
         val added = store.executeForecast(
@@ -1207,7 +1208,7 @@ class PaperTradingStoreInstrumentedTest {
         )
         assertTrue(added.executed)
         assertTrue(kotlin.math.abs(store.positions().single().quantity) >
-            kotlin.math.abs(opened.let { store.positions().single().quantity }))
+            kotlin.math.abs(quantityBeforeAdd))
 
         val quantityBeforeFunding = store.positions().single().quantity
         val fundingTime = openedAt + 2_000L
