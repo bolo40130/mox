@@ -1272,4 +1272,74 @@ class PaperTradingStoreInstrumentedTest {
     }
 
 
+    @Test
+    fun cashDepositIsAuditedAndExcludedFromPerformanceReturn() {
+        store.createAccount(10_000.0)
+
+        store.adjustCash(500.0, "Test deposit")
+
+        assertEquals(10_500.0, requireNotNull(store.account()).cash, 1e-8)
+        val adjustment = store.cashAdjustments().single()
+        assertEquals(500.0, adjustment.amount, 1e-8)
+        assertEquals("Test deposit", adjustment.reason)
+        assertEquals(10_500.0, adjustment.cashAfter, 1e-8)
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(10_500.0, summary.equity, 1e-8)
+        assertEquals(0.0, summary.roi, 1e-8)
+        assertEquals(0.0, summary.maxDrawdown, 1e-8)
+    }
+
+    @Test
+    fun cashWithdrawalIsAuditedAndDoesNotCreateArtificialLoss() {
+        store.createAccount(10_000.0)
+
+        store.adjustCash(-400.0, "Test withdrawal")
+
+        assertEquals(9_600.0, requireNotNull(store.account()).cash, 1e-8)
+        assertEquals(-400.0, store.cashAdjustments().single().amount, 1e-8)
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(0.0, summary.roi, 1e-8)
+        assertEquals(0.0, summary.maxDrawdown, 1e-8)
+    }
+
+    @Test
+    fun cashAdjustmentRejectsInvalidOrNonPositiveResultingBalance() {
+        store.createAccount(100.0)
+
+        assertTrue(runCatching { store.adjustCash(0.0, "zero") }.isFailure)
+        assertTrue(runCatching { store.adjustCash(Double.NaN, "nan") }.isFailure)
+        assertTrue(runCatching { store.adjustCash(-100.0, "empty account") }.isFailure)
+        assertTrue(store.cashAdjustments().isEmpty())
+        assertEquals(100.0, requireNotNull(store.account()).cash, 1e-8)
+    }
+
+    @Test
+    fun cashAdjustmentRequiresAutomationDisabledAndNoOpenPositions() {
+        store.createAccount(10_000.0)
+        store.writableDatabase.execSQL("UPDATE paper_account SET auto_enabled=1 WHERE id=1")
+        assertTrue(runCatching { store.adjustCash(100.0, "automation enabled") }.isFailure)
+        store.writableDatabase.execSQL("UPDATE paper_account SET auto_enabled=0 WHERE id=1")
+        store.writableDatabase.execSQL(
+            """INSERT INTO paper_positions(
+                symbol,quantity,average_entry,leverage,isolated_margin,
+                accumulated_funding,updated_at
+            ) VALUES('BTCUSDT',0.01,50000,2,250,0,1000)"""
+        )
+        assertTrue(runCatching { store.adjustCash(100.0, "position open") }.isFailure)
+        assertTrue(store.cashAdjustments().isEmpty())
+        assertEquals(10_000.0, requireNotNull(store.account()).cash, 1e-8)
+    }
+
+    @Test
+    fun resetAccountClearsCashAdjustmentAuditHistory() {
+        store.createAccount(10_000.0)
+        store.adjustCash(250.0, "Temporary test deposit")
+
+        store.resetAccount(12_000.0)
+
+        assertTrue(store.cashAdjustments().isEmpty())
+        assertEquals(12_000.0, requireNotNull(store.account()).cash, 1e-8)
+        assertEquals(0.0, requireNotNull(store.summary(emptyMap())).roi, 1e-8)
+    }
+
 }
