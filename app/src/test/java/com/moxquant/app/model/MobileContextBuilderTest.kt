@@ -112,4 +112,47 @@ class MobileContextBuilderTest {
         assertEquals(context.crossAssetReturn1[1], unchangedPrefix.crossAssetReturn1[1], 0.0)
     }
 
+
+    @Test
+    fun futureExternalObservationsDoNotChangeEarlierReplayFeatures() {
+        val hour = 3_600_000L
+        val primary = listOf(
+            Candle(0L, 100.0, 101.0, 99.0, 100.0, 10.0, hour - 1L),
+            Candle(hour, 100.0, 102.0, 99.0, 101.0, 12.0, 2L * hour - 1L),
+            Candle(2L * hour, 101.0, 103.0, 100.0, 102.0, 14.0, 3L * hour - 1L)
+        )
+        val funding = listOf(FundingObservation(hour + hour / 2L, 0.0003, 101.5))
+        val openInterest = listOf(
+            OpenInterestObservation(hour / 2L, 100.0, 100.0),
+            OpenInterestObservation(hour + hour / 2L, 150.0, 150.0),
+            OpenInterestObservation(2L * hour + hour / 2L, 900.0, 900.0)
+        )
+        val news = listOf(
+            NewsHeadline("future-news", "feed", "Future event", "https://example.com",
+                hour + hour / 2L, "BTC", 0.8)
+        )
+
+        val context = MobileContextBuilder.build(
+            primary, "BTC", funding, openInterest, news
+        )
+
+        assertEquals(0.0, context.fundingRate[0], 0.0)
+        assertEquals(0.0003, context.fundingRate[1], 0.0)
+        assertEquals(0.0, context.newsCount1h[0], 0.0)
+        assertEquals(ln(2.0), context.newsCount1h[1], 1e-9)
+        assertEquals(0.0, context.openInterestChange1h[0], 0.0)
+        assertEquals(0.5, context.openInterestChange1h[1], 1e-9)
+
+        val changedFuture = MobileContextBuilder.build(
+            primary, "BTC",
+            funding + FundingObservation(2L * hour + hour / 2L, 0.9, 999.0),
+            openInterest + OpenInterestObservation(2L * hour + hour / 2L, 9_000.0, 9_000.0),
+            news + NewsHeadline("later-news", "feed", "Later event", "https://example.com",
+                2L * hour + hour / 2L, "BTC", -0.9)
+        )
+        assertEquals(context.fundingRate[1], changedFuture.fundingRate[1], 0.0)
+        assertEquals(context.openInterestChange1h[1], changedFuture.openInterestChange1h[1], 0.0)
+        assertEquals(context.newsSentiment1h[1], changedFuture.newsSentiment1h[1], 0.0)
+    }
+
 }
