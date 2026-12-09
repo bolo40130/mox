@@ -111,8 +111,20 @@ data class PaperSummary(
     val fundingPnl: Double,
     val roi: Double,
     val maxDrawdown: Double,
-    val grossExposure: Double
-)
+    val grossExposure: Double,
+    val closedCycles: Int,
+    val winningCycles: Int,
+    val losingCycles: Int,
+    val breakevenCycles: Int
+) {
+    /** Break-even cycles are reported separately and excluded from the win-rate denominator. */
+    val winRate: Double?
+        get() {
+            val decisiveCycles = winningCycles + losingCycles
+            return if (decisiveCycles == 0) null
+            else winningCycles.toDouble() / decisiveCycles
+        }
+}
 
 data class PaperExecution(
     val action: String,
@@ -128,7 +140,7 @@ data class ManualPaperCycleResult(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 11
+    context.applicationContext, "mox-paper.db", null, 12
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -205,6 +217,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         createSettingsTable(db)
         createAutomationStatusTable(db)
         createCashAdjustmentsTable(db)
+        createPositionCyclesTable(db)
     }
 
     private fun createPositionEventsTable(db: SQLiteDatabase) {
@@ -392,6 +405,42 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             )
         }
         if (oldVersion < 11) createCashAdjustmentsTable(db)
+        if (oldVersion < 12) createPositionCyclesTable(db)
+    }
+
+    private fun createPositionCyclesTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS paper_position_cycles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            direction INTEGER NOT NULL CHECK(direction IN (-1,1)),
+            opened_at INTEGER NOT NULL,
+            closed_at INTEGER,
+            net_pnl REAL NOT NULL DEFAULT 0.0,
+            gross_realized_pnl REAL NOT NULL DEFAULT 0.0,
+            fees REAL NOT NULL DEFAULT 0.0,
+            funding_pnl REAL NOT NULL DEFAULT 0.0,
+            is_complete INTEGER NOT NULL DEFAULT 1,
+            close_reason TEXT
+        )""")
+        db.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS index_paper_position_cycles_open_symbol " +
+                "ON paper_position_cycles(symbol) WHERE closed_at IS NULL"
+        )
+        // A position already open during upgrade has no fully auditable opening
+        // cost history. Keep it as an incomplete active cycle and exclude it from
+        // win-rate statistics even after it eventually closes.
+        db.execSQL("""INSERT INTO paper_position_cycles(
+            symbol,direction,opened_at,net_pnl,gross_realized_pnl,fees,
+            funding_pnl,is_complete
+        )
+        SELECT p.symbol,CASE WHEN p.quantity>0 THEN 1 ELSE -1 END,p.updated_at,
+            0.0,0.0,0.0,p.accumulated_funding,0
+        FROM paper_positions p
+        WHERE ABS(p.quantity)>=1e-12
+          AND NOT EXISTS (
+              SELECT 1 FROM paper_position_cycles c
+              WHERE c.symbol=p.symbol AND c.closed_at IS NULL
+          )""")
     }
 
     private fun createCashAdjustmentsTable(db: SQLiteDatabase) {
@@ -402,6 +451,125 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             created_at INTEGER NOT NULL UNIQUE,
             cash_after REAL NOT NULL
         )""")
+    }
+
+    private fun createPositionCycle(
+        db: SQLiteDatabase,
+        symbol: String,
+        direction: Int,
+        openedAt: Long,
+        openingFee: Double
+    ) {
+        require(symbol.isNotBlank() && direction in setOf(-1, 1) && openedAt > 0L)
+        require(openingFee.isFinite() && openingFee >= 0.0)
+        db.insertOrThrow("paper_position_cycles", null, ContentValues().apply {
+            put("symbol", symbol)
+            put("direction", direction)
+            put("opened_at", openedAt)
+            put("net_pnl", -openingFee)
+            put("gross_realized_pnl", 0.0)
+            put("fees", openingFee)
+            put("funding_pnl", 0.0)
+            put("is_complete", 1)
+        })
+    }
+
+    private fun updateOpenPositionCycle(
+        db: SQLiteDatabase,
+        symbol: String,
+        eventTime: Long,
+        realizedDelta: Double = 0.0,
+        feeDelta: Double = 0.0,
+        fundingDelta: Double = 0.0,
+        closeReason: String? = null
+    ) {
+        require(eventTime > 0L && realizedDelta.isFinite() &&
+            feeDelta.isFinite() && feeDelta >= 0.0 && fundingDelta.isFinite())
+        val cycle = db.rawQuery(
+            "SELECT id,opened_at,net_pnl,gross_realized_pnl,fees,funding_pnl " +
+                "FROM paper_position_cycles WHERE symbol=? AND closed_at IS NULL",
+            arrayOf(symbol)
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) null else doubleArrayOf(
+                cursor.getLong(0).toDouble(), cursor.getLong(1).toDouble(),
+                cursor.getDouble(2), cursor.getDouble(3), cursor.getDouble(4),
+                cursor.getDouble(5)
+            )
+        } ?: throw IllegalStateException(
+            "No active audited position cycle exists for $symbol; cycle accounting stopped."
+        )
+        check(eventTime >= cycle[1].toLong()) {
+            "Position-cycle event predates its recorded opening; cycle accounting stopped."
+        }
+        val nextGross = cycle[3] + realizedDelta
+        val nextFees = cycle[4] + feeDelta
+        val nextFunding = cycle[5] + fundingDelta
+        val nextNet = cycle[2] + realizedDelta - feeDelta + fundingDelta
+        require(nextGross.isFinite() && nextFees.isFinite() &&
+            nextFunding.isFinite() && nextNet.isFinite()) {
+            "Position-cycle accounting overflowed; the ledger transaction was rejected."
+        }
+        val values = ContentValues().apply {
+            put("net_pnl", nextNet)
+            put("gross_realized_pnl", nextGross)
+            put("fees", nextFees)
+            put("funding_pnl", nextFunding)
+            if (closeReason != null) {
+                put("closed_at", eventTime)
+                put("close_reason", closeReason)
+            }
+        }
+        val updated = db.update(
+            "paper_position_cycles", values,
+            "id=? AND closed_at IS NULL", arrayOf(cycle[0].toLong().toString())
+        )
+        check(updated == 1) {
+            "Position cycle changed during accounting; the ledger transaction was rejected."
+        }
+    }
+
+    private fun recordPositionCycleAdjustment(
+        db: SQLiteDatabase,
+        symbol: String,
+        currentQuantity: Double,
+        nextQuantity: Double,
+        adjustment: PaperPositionAdjustment,
+        eventTime: Long
+    ) {
+        val wasOpen = abs(currentQuantity) >= 1e-12
+        val remainsOpen = abs(nextQuantity) >= 1e-12
+        val reversed = wasOpen && remainsOpen && currentQuantity * nextQuantity < 0.0
+        if (!wasOpen) {
+            check(adjustment.closingQuantity == 0.0 && adjustment.openingQuantity > 0.0)
+            createPositionCycle(
+                db, symbol, if (nextQuantity > 0.0) 1 else -1,
+                eventTime, adjustment.openingFee
+            )
+            return
+        }
+
+        if (adjustment.closingQuantity > 0.0) {
+            updateOpenPositionCycle(
+                db, symbol, eventTime,
+                realizedDelta = adjustment.realizedPnl,
+                feeDelta = adjustment.closingFee,
+                closeReason = if (!remainsOpen || reversed) {
+                    if (reversed) "REVERSED" else "CLOSED"
+                } else null
+            )
+        }
+        if (adjustment.openingQuantity > 0.0) {
+            if (reversed) {
+                createPositionCycle(
+                    db, symbol, if (nextQuantity > 0.0) 1 else -1,
+                    eventTime, adjustment.openingFee
+                )
+            } else {
+                updateOpenPositionCycle(
+                    db, symbol, eventTime, feeDelta = adjustment.openingFee
+                )
+            }
+        }
     }
 
     private fun netCashAdjustmentsAt(db: SQLiteDatabase, timestamp: Long): Double =
@@ -764,7 +932,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             listOf(
                 "paper_positions", "paper_trades", "paper_decisions",
                 "paper_snapshots", "paper_funding_cursors", "paper_funding_payments",
-                "paper_position_events", "paper_cash_adjustments"
+                "paper_position_events", "paper_cash_adjustments",
+                "paper_position_cycles"
             ).forEach { table -> db.delete(table, null, null) }
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                 put("timestamp", now); put("equity", initialCash)
@@ -1035,6 +1204,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     put("decision_id", decisionId); put("created_at", marketTimeMillis)
                 })
                 db.delete("paper_positions", "symbol=?", arrayOf(position.symbol))
+                updateOpenPositionCycle(
+                    db, position.symbol, marketTimeMillis,
+                    realizedDelta = realized, feeDelta = closeFee,
+                    closeReason = "STOP_LOSS"
+                )
                 recordPositionEvent(db, position.symbol, marketTimeMillis, "STOP_LOSS", positionEventOrder)
                 stopped += position.symbol
             }
@@ -1633,6 +1807,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     snapshotOverride = fundingSnapshot,
                     snapshotOverrideProvided = true
                 )
+                if (snapshot != null && payment != 0.0) {
+                    updateOpenPositionCycle(
+                        db, symbol, event.fundingTime, fundingDelta = payment
+                    )
+                }
                 latest = event.fundingTime
             }
 
@@ -2107,6 +2286,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     },
                     positionEventOrder
                 )
+                recordPositionCycleAdjustment(
+                    db, symbol, current, nextQuantity, adjustment, marketTimeMillis
+                )
                 orderId = db.insertOrThrow("paper_trades", null, ContentValues().apply {
                     put("symbol", symbol); put("side", action); put("quantity", quantity); put("price", executionPrice)
                     put("notional", notional); put("fee", fee); put("realized_pnl", realized)
@@ -2264,6 +2446,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             val netCashAdjustments = db.rawQuery(
                 "SELECT COALESCE(SUM(amount),0) FROM paper_cash_adjustments", null
             ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
+            val cycleStats = db.rawQuery(
+                """SELECT
+                    COUNT(*),
+                    COALESCE(SUM(CASE WHEN net_pnl > 0.00000001 THEN 1 ELSE 0 END),0),
+                    COALESCE(SUM(CASE WHEN net_pnl < -0.00000001 THEN 1 ELSE 0 END),0),
+                    COALESCE(SUM(CASE WHEN ABS(net_pnl) <= 0.00000001 THEN 1 ELSE 0 END),0)
+                FROM paper_position_cycles
+                WHERE closed_at IS NOT NULL AND is_complete=1""".trimIndent(),
+                null
+            ).use { cursor ->
+                cursor.moveToFirst()
+                intArrayOf(cursor.getInt(0), cursor.getInt(1), cursor.getInt(2), cursor.getInt(3))
+            }
             val result = PaperSummaryCalculator.calculate(
                 account = currentAccount,
                 positions = currentPositions,
@@ -2272,7 +2467,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 fees = totals.second,
                 fundingPnl = fundingPnl,
                 snapshotEquities = snapshotEquities,
-                netCashAdjustments = netCashAdjustments
+                netCashAdjustments = netCashAdjustments,
+                closedCycles = cycleStats[0],
+                winningCycles = cycleStats[1],
+                losingCycles = cycleStats[2],
+                breakevenCycles = cycleStats[3]
             )
             db.setTransactionSuccessful()
             return result
@@ -2391,6 +2590,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     put("realized_pnl", netRealized + chargedFees); put("signal", "LIQUIDATION")
                     put("decision_id", decisionId); put("created_at", now)
                 })
+                updateOpenPositionCycle(
+                    db, position.symbol, now,
+                    realizedDelta = netRealized + chargedFees,
+                    feeDelta = chargedFees,
+                    closeReason = "LIQUIDATION"
+                )
                 db.delete("paper_positions", "symbol=?", arrayOf(position.symbol))
                 recordPositionEvent(db, position.symbol, now, "LIQUIDATION", positionEventOrder)
                 liquidated += position.symbol

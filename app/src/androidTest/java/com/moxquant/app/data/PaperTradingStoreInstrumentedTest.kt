@@ -1463,4 +1463,128 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(10_000.0, requireNotNull(store.account()).cash, 1e-8)
     }
 
+
+    @Test
+    fun partialClosesAccumulateIntoOneCompletedPositionCycle() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.20,
+                leverage = 1.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val start = System.currentTimeMillis() + 10_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 100.0, sourceOpenTime = start,
+            targetFraction = 0.20, marketTimeMillis = start,
+            expectedReturn = 0.10
+        )
+        assertTrue(opened.executed)
+
+        val reduced = store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 110.0, sourceOpenTime = start + 60_000L,
+            targetFraction = 0.10,
+            markPrices = mapOf("BTCUSDT" to 110.0),
+            marketTimeMillis = start + 60_000L,
+            expectedReturn = 0.10
+        )
+        assertTrue(reduced.executed)
+        assertTrue(store.positions().isNotEmpty())
+        assertEquals(0, requireNotNull(store.summary(mapOf("BTCUSDT" to 110.0))).closedCycles)
+
+        val closed = store.executeForecast(
+            symbol = "BTCUSDT", signal = "CLOSE", probabilityUp = 0.50,
+            price = 120.0, sourceOpenTime = start + 120_000L,
+            markPrices = mapOf("BTCUSDT" to 120.0),
+            marketTimeMillis = start + 120_000L,
+            expectedReturn = 0.0
+        )
+        assertTrue(closed.executed)
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(1, summary.closedCycles)
+        assertEquals(1, summary.winningCycles)
+        assertEquals(0, summary.losingCycles)
+        assertEquals(1.0, requireNotNull(summary.winRate), 1e-8)
+    }
+
+    @Test
+    fun reversalClosesOldCycleAndStartsANewIndependentCycle() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 1.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val start = System.currentTimeMillis() + 10_000L
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 100.0, sourceOpenTime = start,
+            marketTimeMillis = start, expectedReturn = 0.10
+        ).executed)
+
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "DOWN", probabilityUp = 0.05,
+            price = 90.0, sourceOpenTime = start + 60_000L,
+            markPrices = mapOf("BTCUSDT" to 90.0),
+            marketTimeMillis = start + 60_000L, expectedReturn = -0.10
+        ).executed)
+        val afterReverse = requireNotNull(store.summary(mapOf("BTCUSDT" to 90.0)))
+        assertEquals(1, afterReverse.closedCycles)
+        assertEquals(1, afterReverse.losingCycles)
+        assertEquals(0, afterReverse.winningCycles)
+
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "CLOSE", probabilityUp = 0.50,
+            price = 80.0, sourceOpenTime = start + 120_000L,
+            markPrices = mapOf("BTCUSDT" to 80.0),
+            marketTimeMillis = start + 120_000L, expectedReturn = 0.0
+        ).executed)
+        val finalSummary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(2, finalSummary.closedCycles)
+        assertEquals(1, finalSummary.winningCycles)
+        assertEquals(1, finalSummary.losingCycles)
+        assertEquals(0.5, requireNotNull(finalSummary.winRate), 1e-8)
+    }
+
+    @Test
+    fun stopLossCompletesThePositionCycleAndCountsItsNetOutcome() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 1.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                stopLossPercent = 1.0
+            )
+        )
+        val start = System.currentTimeMillis() + 10_000L
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 100.0, sourceOpenTime = start,
+            marketTimeMillis = start, expectedReturn = 0.10
+        ).executed)
+
+        val stopped = store.closeStopLossPositions(
+            markPrices = mapOf("BTCUSDT" to 98.0),
+            marketTimeMillis = start + 60_000L
+        )
+        assertEquals(listOf("BTCUSDT"), stopped)
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(1, summary.closedCycles)
+        assertEquals(1, summary.losingCycles)
+        assertEquals(0, summary.winningCycles)
+        assertEquals(0.0, requireNotNull(summary.winRate), 1e-8)
+    }
+
 }

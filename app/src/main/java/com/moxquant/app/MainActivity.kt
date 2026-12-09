@@ -1169,6 +1169,15 @@ private fun PaperTradingPage(
                         PaperMetric(if (isEnglish) "Exposure" else "总敞口", value?.let { compact(it.grossExposure) } ?: "—")
                         PaperMetric(if (isEnglish) "Currency" else "币种", account.quoteCurrency)
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PaperMetric(if (isEnglish) "Audited closed cycles" else "有效平仓周期", value?.closedCycles?.toString() ?: "—")
+                        PaperMetric(if (isEnglish) "Cycle win rate" else "持仓周期胜率", value?.winRate?.let { String.format(Locale.US, "%.1f%%", it * 100.0) } ?: "—")
+                        PaperMetric(if (isEnglish) "W / L / BE" else "盈 / 亏 / 平", value?.let { "${it.winningCycles} / ${it.losingCycles} / ${it.breakevenCycles}" } ?: "—")
+                    }
+                    Text(
+                        if (isEnglish) "Win rate is calculated from complete position lifecycles, including allocated opening/closing fees and funding. Break-even cycles are excluded from the win-rate denominator; legacy positions without a complete cost history are excluded." else "胜率按完整持仓周期统计，包含分摊后的开仓/平仓手续费和资金费。持平周期不计入胜率分母；缺少完整成本历史的旧持仓不纳入统计。",
+                        color = TextMuted, fontSize = 8.sp, lineHeight = 12.sp
+                    )
                     Divider(color = Stroke)
                     Text(if (isEnglish) "Virtual cash adjustment" else "虚拟资金调整", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                     Text(

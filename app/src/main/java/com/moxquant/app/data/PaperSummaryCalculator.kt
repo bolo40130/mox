@@ -15,12 +15,18 @@ internal object PaperSummaryCalculator {
         // Snapshot equities must already have external cash flows removed,
         // as PaperTradingStore.summary() does using each snapshot's timestamp.
         snapshotEquities: List<Double>,
-        netCashAdjustments: Double = 0.0
+        netCashAdjustments: Double = 0.0,
+        closedCycles: Int = 0,
+        winningCycles: Int = 0,
+        losingCycles: Int = 0,
+        breakevenCycles: Int = 0
     ): PaperSummary? {
         if (!account.initialCash.isFinite() || account.initialCash <= 0.0 ||
             !account.cash.isFinite() || !grossRealizedPnl.isFinite() ||
             !fees.isFinite() || fees < 0.0 || !fundingPnl.isFinite() ||
-            !netCashAdjustments.isFinite()
+            !netCashAdjustments.isFinite() || closedCycles < 0 ||
+            winningCycles < 0 || losingCycles < 0 || breakevenCycles < 0 ||
+            winningCycles + losingCycles + breakevenCycles != closedCycles
         ) return null
 
         var unrealized = 0.0
@@ -69,7 +75,11 @@ internal object PaperSummaryCalculator {
             fundingPnl = fundingPnl,
             roi = roi,
             maxDrawdown = maxDrawdown,
-            grossExposure = grossExposure
+            grossExposure = grossExposure,
+            closedCycles = closedCycles,
+            winningCycles = winningCycles,
+            losingCycles = losingCycles,
+            breakevenCycles = breakevenCycles
         )
     }
 }
