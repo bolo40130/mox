@@ -107,28 +107,33 @@ class PaperSummaryTest {
             grossRealizedPnl = 0.0,
             fees = 0.0,
             fundingPnl = 0.0,
-            snapshotEquities = listOf(1_000.0, 1_100.0, 1_450.0),
+            // The store passes performance-normalized snapshots: the final
+            // 1,450 raw equity includes a 400 deposit, so its performance
+            // equity is 1,050 and the decline from 1,100 remains visible.
+            snapshotEquities = listOf(1_000.0, 1_100.0, 1_050.0),
             netCashAdjustments = 400.0
         )
 
         assertEquals(1_450.0, summary?.equity ?: 0.0, 1e-8)
         assertEquals(0.05, summary?.roi ?: 0.0, 1e-8)
-        assertEquals(0.0, summary?.maxDrawdown ?: -1.0, 1e-8)
+        assertEquals(1_050.0 / 1_100.0 - 1.0, summary?.maxDrawdown ?: 0.0, 1e-8)
     }
 
     @Test
     fun externalCashWithdrawalsDoNotCreateArtificialDrawdown() {
         val summary = PaperSummaryCalculator.calculate(
-            account = account.copy(cash = 750.0),
+            account = account.copy(cash = 800.0),
             positions = emptyList(),
             markPrices = emptyMap(),
             grossRealizedPnl = 0.0,
             fees = 0.0,
             fundingPnl = 0.0,
-            snapshotEquities = listOf(1_000.0, 750.0),
+            // The 200 withdrawal is removed from the raw 800 cash balance.
+            snapshotEquities = listOf(1_000.0, 1_000.0),
             netCashAdjustments = -200.0
         )
 
+        assertEquals(800.0, summary?.equity ?: 0.0, 1e-8)
         assertEquals(0.0, summary?.roi ?: -1.0, 1e-8)
         assertEquals(0.0, summary?.maxDrawdown ?: -1.0, 1e-8)
     }

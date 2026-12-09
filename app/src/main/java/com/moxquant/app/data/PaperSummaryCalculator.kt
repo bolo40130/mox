@@ -12,6 +12,8 @@ internal object PaperSummaryCalculator {
         grossRealizedPnl: Double,
         fees: Double,
         fundingPnl: Double,
+        // Snapshot equities must already have external cash flows removed,
+        // as PaperTradingStore.summary() does using each snapshot's timestamp.
         snapshotEquities: List<Double>,
         netCashAdjustments: Double = 0.0
     ): PaperSummary? {
