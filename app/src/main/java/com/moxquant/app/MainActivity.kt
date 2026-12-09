@@ -143,6 +143,8 @@ private fun MoxApp() {
     var paperModelApproved by remember { mutableStateOf(false) }
     var paperReplayReady by remember { mutableStateOf(false) }
     var paperInitialCapital by remember { mutableStateOf("10000") }
+    var paperCashAdjustmentAmount by remember { mutableStateOf("100") }
+    var paperCashAdjustmentReason by remember { mutableStateOf("Manual virtual capital adjustment") }
     var paperLoadedInitialCapital by remember { mutableStateOf<Double?>(null) }
     val modelFile = remember(symbol, interval, horizon) {
         File(context.filesDir, "models/" + symbol + "_" + interval + "_" + horizon + ".json")
@@ -770,6 +772,10 @@ private fun MoxApp() {
                         }
                     },
                     initialCapital = paperInitialCapital, onInitialCapital = { paperInitialCapital = it },
+                    adjustmentAmount = paperCashAdjustmentAmount,
+                    onAdjustmentAmount = { paperCashAdjustmentAmount = it },
+                    adjustmentReason = paperCashAdjustmentReason,
+                    onAdjustmentReason = { paperCashAdjustmentReason = it },
                     busy = paperBusy, message = paperMessage,
                     autoSupported = interval == "1h" && horizon == 4,
                     workInfo = paperWorkInfo,
@@ -827,6 +833,28 @@ private fun MoxApp() {
                                 }
                                 refreshPaperState()
                             }.onFailure { paperMessage = it.message ?: if (isEnglish) "Could not update automatic paper trading." else "自动模拟交易设置失败" }
+                            paperBusy = false
+                        }
+                    },
+                    onAdjustCash = { amount, reason ->
+                        if (!paperBusy) scope.launch {
+                            paperBusy = true
+                            runCatching {
+                                withContext(Dispatchers.IO) { paperStore.adjustCash(amount, reason) }
+                                refreshPaperState()
+                                paperMessage = if (isEnglish) {
+                                    (if (amount > 0.0) "Added " else "Withdrew ") +
+                                        String.format(Locale.US, "%.2f USDT", kotlin.math.abs(amount)) +
+                                        " from virtual cash. Performance statistics exclude this external cash flow."
+                                } else {
+                                    (if (amount > 0.0) "已追加 " else "已扣减 ") +
+                                        String.format(Locale.US, "%.2f USDT", kotlin.math.abs(amount)) +
+                                        " 虚拟资金；收益率和回撤不会把这笔外部资金计作交易收益。"
+                                }
+                            }.onFailure {
+                                paperMessage = (if (isEnglish) "Cash adjustment failed: " else "资金调整失败：") +
+                                    (it.message ?: if (isEnglish) "Unknown error" else "未知错误")
+                            }
                             paperBusy = false
                         }
                     },
@@ -1053,6 +1081,10 @@ private fun PaperTradingPage(
     markPrice: Double?,
     initialCapital: String,
     onInitialCapital: (String) -> Unit,
+    adjustmentAmount: String,
+    onAdjustmentAmount: (String) -> Unit,
+    adjustmentReason: String,
+    onAdjustmentReason: (String) -> Unit,
     busy: Boolean,
     message: String?,
     autoSupported: Boolean,
@@ -1062,6 +1094,7 @@ private fun PaperTradingPage(
     openPositionMarksFresh: Boolean,
     networkConnected: Boolean,
     onAutoToggle: (Boolean) -> Unit,
+    onAdjustCash: (Double, String) -> Unit,
     onResetAccount: () -> Unit,
     onCreateAccount: () -> Unit,
     onRunDecision: () -> Unit,
@@ -1131,6 +1164,51 @@ private fun PaperTradingPage(
                         PaperMetric(if (isEnglish) "Funding PnL" else "资金费率盈亏", value?.let { String.format(Locale.US, "%+.3f", it.fundingPnl) } ?: "—")
                         PaperMetric(if (isEnglish) "Exposure" else "总敞口", value?.let { compact(it.grossExposure) } ?: "—")
                         PaperMetric(if (isEnglish) "Currency" else "币种", account.quoteCurrency)
+                    }
+                    Divider(color = Stroke)
+                    Text(if (isEnglish) "Virtual cash adjustment" else "虚拟资金调整", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    Text(
+                        if (isEnglish) "Deposits and withdrawals are audit-logged and excluded from trading return. Adjustments require automation off and no open positions." else "充值和扣款都会记录流水，并从交易收益统计中剔除。调整前必须关闭自动交易并平掉所有持仓。",
+                        color = TextMuted, fontSize = 9.sp
+                    )
+                    OutlinedTextField(
+                        value = adjustmentAmount,
+                        onValueChange = onAdjustmentAmount,
+                        label = { Text(if (isEnglish) "Amount (USDT)" else "调整金额 (USDT)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy
+                    )
+                    OutlinedTextField(
+                        value = adjustmentReason,
+                        onValueChange = onAdjustmentReason,
+                        label = { Text(if (isEnglish) "Reason (required)" else "调整原因（必填）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy
+                    )
+                    val adjustmentValue = adjustmentAmount.toDoubleOrNull()
+                    val canAdjustCash = !busy && positions.isEmpty() && !account.autoEnabled &&
+                        adjustmentValue != null && adjustmentValue.isFinite() &&
+                        adjustmentValue > 0.0 && adjustmentReason.isNotBlank()
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onAdjustCash(requireNotNull(adjustmentValue), adjustmentReason) },
+                            enabled = canAdjustCash,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)
+                        ) { Text(if (isEnglish) "Add funds" else "追加资金") }
+                        OutlinedButton(
+                            onClick = { onAdjustCash(-requireNotNull(adjustmentValue), adjustmentReason) },
+                            enabled = canAdjustCash,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (isEnglish) "Withdraw" else "扣减资金") }
+                    }
+                    if (account.autoEnabled || positions.isNotEmpty()) {
+                        Text(
+                            if (isEnglish) "Close all positions and disable automation before adjusting cash." else "请先平掉全部持仓并关闭自动交易，才能调整资金。",
+                            color = Down, fontSize = 9.sp
+                        )
                     }
                     Divider(color = Stroke)
                     Row(verticalAlignment = Alignment.CenterVertically) {
