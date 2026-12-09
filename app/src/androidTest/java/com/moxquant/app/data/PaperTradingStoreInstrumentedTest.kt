@@ -1359,4 +1359,16 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(10_250.0, requireNotNull(store.account()).cash, 1e-8)
     }
 
+    @Test
+    fun cashAdjustmentIsRejectedWhenReplayCheckpointIsBlocked() {
+        store.createAccount(10_000.0)
+        store.writableDatabase.execSQL(
+            "UPDATE offline_replay_checkpoint SET status='BLOCKED' WHERE id=1"
+        )
+
+        assertTrue(runCatching { store.adjustCash(100.0, "Replay blocked") }.isFailure)
+        assertTrue(store.cashAdjustments().isEmpty())
+        assertEquals(10_000.0, requireNotNull(store.account()).cash, 1e-8)
+    }
+
 }
