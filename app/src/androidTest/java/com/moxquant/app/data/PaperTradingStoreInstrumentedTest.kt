@@ -176,6 +176,27 @@ class PaperTradingStoreInstrumentedTest {
             positionEventOrder = 20
         )
         assertEquals(listOf("BTCUSDT"), stopped)
+        val completedCycle = store.readableDatabase.rawQuery(
+            "SELECT net_pnl,funding_pnl,closed_at,close_reason FROM paper_position_cycles " +
+                "WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            listOf(cursor.getDouble(0), cursor.getDouble(1),
+                cursor.getLong(2).toDouble()) to cursor.getString(3)
+        }
+        val fundingBooked = store.readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(payment),0) FROM paper_funding_payments WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
+        val tradeNet = store.readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(realized_pnl-fee),0) FROM paper_trades WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
+        assertEquals("STOP_LOSS", completedCycle.second)
+        assertEquals(fundingBooked, completedCycle.first[1], 1e-8)
+        assertEquals(tradeNet + fundingBooked, completedCycle.first[0], 1e-6)
+        assertEquals(fundingTime.toDouble(), completedCycle.first[2], 0.0)
 
         val orderedEvents = store.readableDatabase.rawQuery(
             "SELECT event_type,event_order FROM paper_position_events " +
@@ -353,6 +374,15 @@ class PaperTradingStoreInstrumentedTest {
             null
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
         assertEquals(firstPayment, store.positions().single().accumulatedFunding, 1e-8)
+        val cycleFunding = store.readableDatabase.rawQuery(
+            "SELECT funding_pnl,net_pnl FROM paper_position_cycles WHERE closed_at IS NULL",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            cursor.getDouble(0) to cursor.getDouble(1)
+        }
+        assertEquals(firstPayment, cycleFunding.first, 1e-8)
+        assertEquals(firstPayment, cycleFunding.second, 1e-8)
     }
 
     @Test
@@ -612,6 +642,20 @@ class PaperTradingStoreInstrumentedTest {
             1e-8
         )
         assertTrue(summary.fundingPnl < 0.0)
+        val cycle = store.readableDatabase.rawQuery(
+            "SELECT net_pnl,funding_pnl,close_reason FROM paper_position_cycles WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            Triple(cursor.getDouble(0), cursor.getDouble(1), cursor.getString(2))
+        }
+        assertEquals(summary.fundingPnl, cycle.second, 1e-8)
+        assertEquals("LIQUIDATION", cycle.third)
+        val cycleTradeNet = store.readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(realized_pnl-fee),0) FROM paper_trades WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
+        assertEquals(cycleTradeNet + cycle.second, cycle.first, 1e-6)
     }
 
     @Test
@@ -677,6 +721,20 @@ class PaperTradingStoreInstrumentedTest {
             1e-8
         )
         assertTrue(summary.fundingPnl < 0.0)
+        val cycle = store.readableDatabase.rawQuery(
+            "SELECT net_pnl,funding_pnl,close_reason FROM paper_position_cycles WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            Triple(cursor.getDouble(0), cursor.getDouble(1), cursor.getString(2))
+        }
+        assertEquals(summary.fundingPnl, cycle.second, 1e-8)
+        assertEquals("LIQUIDATION", cycle.third)
+        val cycleTradeNet = store.readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(realized_pnl-fee),0) FROM paper_trades WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
+        assertEquals(cycleTradeNet + cycle.second, cycle.first, 1e-6)
     }
 
     @Test
@@ -1269,6 +1327,10 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(snapshotsBefore, snapshotsAfter)
         assertTrue(store.positions().isEmpty())
         assertTrue(store.trades().isEmpty())
+        val cycleCount = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_position_cycles", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(0, cycleCount)
     }
 
 
