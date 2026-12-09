@@ -164,6 +164,9 @@ class OfflineReplayCoordinator(
         val withFunding = OfflineReplayPlanner.attachFundingEvents(
             window, checkpoint.lastProcessedMarketTime, fundingBySymbol
         )
+        // Do not poison the reusable local cache with a partial/invalid funding
+        // response. Persist every replay symbol only after coverage validation.
+        localStore.saveReplayFundingBatch(fundingBySymbol)
 
         val primaryHistory = if (autoSymbol != null) {
             localStore.loadAllCandles(autoSymbol, interval)

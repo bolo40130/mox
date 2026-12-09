@@ -112,6 +112,17 @@ interface MarketDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putFunding(rows: List<FundingEntity>)
 
+    /** Writes the complete synchronized replay funding cache in one transaction. */
+    @Transaction
+    suspend fun putReplayFundingBatch(rowsBySymbol: Map<String, List<FundingEntity>>) {
+        require(rowsBySymbol.isNotEmpty())
+        rowsBySymbol.forEach { (symbol, rows) ->
+            require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+            require(rows.all { it.symbol == symbol })
+            if (rows.isNotEmpty()) putFunding(rows)
+        }
+    }
+
     @Query("SELECT * FROM funding_observations WHERE symbol = :symbol ORDER BY fundingTime ASC")
     suspend fun funding(symbol: String): List<FundingEntity>
 
@@ -367,6 +378,25 @@ class LocalMarketStore(context: Context) {
             it.markPrice.isFinite() && it.markPrice >= 0.0
         }) { "Invalid replay funding history." }
         dao.putFunding(rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
+    }
+
+    /**
+     * Persists all symbols only after synchronized replay coverage validation.
+     * The transaction prevents a process death from leaving a mixed-symbol
+     * funding cache generation.
+     */
+    suspend fun saveReplayFundingBatch(rowsBySymbol: Map<String, List<FundingObservation>>) {
+        require(rowsBySymbol.isNotEmpty())
+        val entities = rowsBySymbol.mapValues { (symbol, rows) ->
+            require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+            require(rows.map { it.fundingTime }.distinct().size == rows.size)
+            require(rows.all {
+                it.fundingTime > 0L && it.fundingRate.isFinite() &&
+                    it.markPrice.isFinite() && it.markPrice >= 0.0
+            }) { "Invalid replay funding history for $symbol." }
+            rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) }
+        }
+        dao.putReplayFundingBatch(entities)
     }
 
     suspend fun loadFunding(symbol: String): List<FundingObservation> = dao.funding(symbol).map {

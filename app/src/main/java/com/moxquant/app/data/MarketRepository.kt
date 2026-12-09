@@ -117,7 +117,7 @@ class MarketRepository(
         return funding.size to openInterest.size
     }
 
-    /** Downloads and persists all funding events inside an offline replay window. */
+    /** Downloads funding events; persistence is deferred until synchronized coverage validates. */
     suspend fun syncReplayFundingHistory(
         symbol: String,
         checkpointTime: Long,
@@ -127,9 +127,7 @@ class MarketRepository(
         // The planner uses it to prove that the fetched funding timeline is continuous.
         val historyStart = (checkpointTime - OfflineReplayPlanner.MAX_FUNDING_EVENT_GAP_MILLIS)
             .coerceAtLeast(1L)
-        val rows = api.fetchFundingHistoryBetween(symbol, historyStart, endTimeMillis)
-        local.saveReplayFunding(symbol, rows)
-        return rows
+        return api.fetchFundingHistoryBetween(symbol, historyStart, endTimeMillis)
     }
 
     /** Cached historical funding events used by the replay settlement layer. */
