@@ -382,21 +382,30 @@ object MobileQuantModel {
         // correct when buildSamples() thins long histories to bound on-device memory.
         val calibrationBoundary = samples[calibrationEnd].candleIndex
         val validationBoundary = samples[holdoutStart].candleIndex
+        // Keep chronological slice boundaries based on the complete candle timeline,
+        // then admit only decision rows whose OI was available at that candle close.
+        // This avoids evaluating a model on conditions in which live trading is gated.
         val trainRows = samples.subList(0, trainEnd).filter {
-            it.candleIndex + horizon < samples[trainEnd].candleIndex
+            it.candleIndex + horizon < samples[trainEnd].candleIndex &&
+                context.openInterestAvailable[it.candleIndex]
         }
         val calibrationCandidates = samples.subList(trainEnd, calibrationEnd).filter {
-            it.candleIndex + horizon < calibrationBoundary
+            it.candleIndex + horizon < calibrationBoundary &&
+                context.openInterestAvailable[it.candleIndex]
         }
         val validationCandidates = samples.subList(calibrationEnd, holdoutStart).filter {
-            it.candleIndex + horizon < validationBoundary
+            it.candleIndex + horizon < validationBoundary &&
+                context.openInterestAvailable[it.candleIndex]
+        }
+        val holdoutCandidates = samples.subList(holdoutStart, samples.size).filter {
+            context.openInterestAvailable[it.candleIndex]
         }
         val calibrationRows = nonOverlappingRows(calibrationCandidates, horizon)
         val validationRows = nonOverlappingRows(validationCandidates, horizon)
-        val holdoutRows = nonOverlappingRows(samples.subList(holdoutStart, samples.size), horizon)
+        val holdoutRows = nonOverlappingRows(holdoutCandidates, horizon)
         require(trainRows.size >= 250 && calibrationRows.size >= minimumIndependentRows &&
             validationRows.size >= minimumIndependentRows && holdoutRows.size >= minimumIndependentRows) {
-            "Not enough independent horizon windows: need at least 100 each for calibration, validation and holdout; sync more history"
+            "Insufficient fresh open-interest coverage: need at least 250 training rows and 100 independent calibration, validation and holdout rows"
         }
 
         val means = DoubleArray(featureNames.size)

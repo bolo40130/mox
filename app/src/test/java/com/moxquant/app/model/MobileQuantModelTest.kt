@@ -167,9 +167,24 @@ class MobileQuantModelTest {
         val otherCandles = candles.map { it.copy(
             open = it.open * .5, high = it.high * .5, low = it.low * .5, close = it.close * .5
         ) }
+        val openInterestRows = candles.mapIndexed { index, candle ->
+            OpenInterestObservation(candle.closeTime, 50_000.0 + index, 5_000_000.0 + index * 100.0)
+        }
+        val missingOiFailure = runCatching {
+            MobileQuantModel.train(
+                candles, 4, File(directory, "missing-oi-model.json"),
+                otherAssetCandles = otherCandles
+            )
+        }.exceptionOrNull()
+        assertTrue(missingOiFailure is IllegalArgumentException &&
+            missingOiFailure.message.orEmpty().contains("open-interest coverage"))
 
-        val result = MobileQuantModel.train(candles, 4, modelFile, otherAssetCandles = otherCandles)
-        val forecast = MobileQuantModel.predict(candles, 4, modelFile, otherAssetCandles = otherCandles)
+        val result = MobileQuantModel.train(
+            candles, 4, modelFile, openInterestRows = openInterestRows, otherAssetCandles = otherCandles
+        )
+        val forecast = MobileQuantModel.predict(
+            candles, 4, modelFile, openInterestRows = openInterestRows, otherAssetCandles = otherCandles
+        )
 
         assertTrue(modelFile.isFile)
         assertTrue(result.samples > 1_000)
@@ -253,7 +268,8 @@ class MobileQuantModelTest {
             FundingObservation(index * 300_000L + 1L, 0.0001, candles[index].close)
         }
         val backtest = requireNotNull(MobileQuantModel.backtest(
-            candles, 4, modelFile, fundingRows = fundingRows, otherAssetCandles = otherCandles
+            candles, 4, modelFile, fundingRows = fundingRows,
+            openInterestRows = openInterestRows, otherAssetCandles = otherCandles
         ))
         assertEquals(0, backtest.trades)
         assertTrue(backtest.totalReturn.isFinite())
