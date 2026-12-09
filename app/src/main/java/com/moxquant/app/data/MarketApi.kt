@@ -393,7 +393,7 @@ class MarketApi {
             kotlinx.coroutines.delay(120)
             if (pages > 400) throw IllegalStateException("Mark-price history pagination safety limit reached")
         }
-        result.distinctBy { it.openTime }.sortedBy { it.openTime }
+        OfflineReplayPlanner.validateUniqueCandles(result)
     }
 
     suspend fun fetchCandles(symbol: String, interval: String, limit: Int = 240): List<Candle> =
