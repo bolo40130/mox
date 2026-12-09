@@ -254,7 +254,7 @@ class MobileQuantModelTest {
         val backtest = requireNotNull(MobileQuantModel.backtest(
             candles, 4, modelFile, fundingRows = fundingRows, otherAssetCandles = otherCandles
         ))
-        assertTrue(backtest.trades >= 0)
+        assertEquals(0, backtest.trades)
         assertTrue(backtest.totalReturn.isFinite())
         assertTrue(backtest.maxDrawdown in 0.0..1.0)
         assertNull(MobileQuantModel.backtest(candles, 4, modelFile, otherAssetCandles = otherCandles))
@@ -271,8 +271,8 @@ class MobileQuantModelTest {
         assertEquals(0, gatedBacktest.trades)
         assertFalse(gatedBacktest.edgeApproved)
 
-        // Version-10 models remain readable for display, but missing return-head
-        // validation evidence must never inherit an old directional approval.
+        // Older model files use a different feature schema and must be retrained;
+        // they must never inherit trading approval after the schema change.
         val legacyModel = JSONObject(modelFile.readText(Charsets.UTF_8))
             .put("version", 10)
             .put("edgeApproved", true)

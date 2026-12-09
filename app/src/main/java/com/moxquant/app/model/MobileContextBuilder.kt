@@ -169,21 +169,30 @@ object MobileContextBuilder {
                     oiAvailable[index] = true
                     while (oiLagIndex + 1 <= oiIndex && oiLagIndex + 1 < oi.size &&
                         oi[oiLagIndex + 1].timestamp <= time - 60L * 60 * 1000) oiLagIndex++
-                    if (oiLagIndex >= 0 && oi[oiLagIndex].openInterestValue > 0) {
-                        oiChange[index] = current.openInterestValue / oi[oiLagIndex].openInterestValue - 1.0
+                    if (oiLagIndex >= 0 && oi[oiLagIndex].openInterestValue > 0.0) {
+                        val lagAge = time - 60L * 60 * 1000 - oi[oiLagIndex].timestamp
+                        if (lagAge in 0L..(2L * 60 * 60 * 1000)) {
+                            oiChange[index] = current.openInterestValue / oi[oiLagIndex].openInterestValue - 1.0
+                        }
                     }
                     val from = max(0, oiIndex - 23)
-                    val count = oiIndex - from + 1
-                    var sum = 0.0
-                    for (j in from..oiIndex) sum += oi[j].openInterestValue
-                    val mean = sum / count
-                    var variance = 0.0
-                    for (j in from..oiIndex) {
-                        val delta = oi[j].openInterestValue - mean
-                        variance += delta * delta
+                    val oiWindowIsRecent = current.timestamp - oi[from].timestamp <= 24L * 60 * 60 * 1000 &&
+                        (from until oiIndex).all {
+                            oi[it + 1].timestamp - oi[it].timestamp <= 2L * 60 * 60 * 1000
+                        }
+                    if (oiWindowIsRecent) {
+                        val count = oiIndex - from + 1
+                        var sum = 0.0
+                        for (j in from..oiIndex) sum += oi[j].openInterestValue
+                        val mean = sum / count
+                        var variance = 0.0
+                        for (j in from..oiIndex) {
+                            val delta = oi[j].openInterestValue - mean
+                            variance += delta * delta
+                        }
+                        val std = sqrt(variance / count)
+                        if (std > 1e-9) oiZ[index] = (current.openInterestValue - mean) / std
                     }
-                    val std = sqrt(variance / count)
-                    if (std > 1e-9) oiZ[index] = (current.openInterestValue - mean) / std
                 }
             }
 

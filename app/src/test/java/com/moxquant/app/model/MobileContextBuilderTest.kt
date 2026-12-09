@@ -157,6 +157,28 @@ class MobileContextBuilderTest {
 
 
     @Test
+    fun openInterestChangeDoesNotCompareAgainstAnAncientLagObservation() {
+        val hour = 3_600_000L
+        val candles = listOf(
+            Candle(0L, 100.0, 101.0, 99.0, 100.0, 10.0, hour - 1L),
+            Candle(hour, 100.0, 102.0, 99.0, 101.0, 12.0, 2L * hour - 1L)
+        )
+        val context = MobileContextBuilder.build(
+            candles = candles,
+            asset = "BTC",
+            fundingRows = emptyList(),
+            openInterestRows = listOf(
+                OpenInterestObservation(1L, 100.0, 100.0),
+                OpenInterestObservation(hour + hour / 2L, 150.0, 150.0)
+            ),
+            newsRows = emptyList()
+        )
+
+        assertTrue(context.openInterestAvailable.last())
+        assertEquals(0.0, context.openInterestChange1h.last(), 0.0)
+    }
+
+    @Test
     fun openInterestAvailabilityDistinguishesMissingFreshAndStaleCache() {
         val hour = 3_600_000L
         val candles = listOf(
