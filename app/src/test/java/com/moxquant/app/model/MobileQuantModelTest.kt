@@ -243,6 +243,10 @@ class MobileQuantModelTest {
         assertNull(MobileQuantModel.predict(
             candles, 4, modelFile, asset = "ETH", otherAssetCandles = otherCandles
         ))
+        // A one-bar-stale paired market must not silently pass as synchronized.
+        assertNull(MobileQuantModel.predict(
+            candles, 4, modelFile, otherAssetCandles = otherCandles.dropLast(1)
+        ))
 
         val fundingRows = (0..candles.lastIndex step 96).map { index ->
             FundingObservation(index * 300_000L + 1L, 0.0001, candles[index].close)
