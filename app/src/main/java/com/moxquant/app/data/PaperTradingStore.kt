@@ -1239,9 +1239,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val hasOpenPositions = db.rawQuery(
                     "SELECT EXISTS(SELECT 1 FROM paper_positions)", null
                 ).use { cursor -> cursor.moveToFirst() && cursor.getInt(0) == 1 }
+                // Enabling moves the strategy watermark to "now" so past
+                // candles are not traded retroactively. Even a short gap is unsafe
+                // when positions are open: it would skip their intervening stop,
+                // funding and liquidation checks.
                 val replayIsStale = checkpointState != null &&
-                    now > checkpointState.first &&
-                    now - checkpointState.first >= 3_600_000L
+                    now > checkpointState.first
                 check(!hasOpenPositions || !replayIsStale) {
                     "Settle the existing positions with risk-only offline replay before enabling automatic trading."
                 }

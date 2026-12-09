@@ -1187,22 +1187,23 @@ class PaperTradingStoreInstrumentedTest {
 
 
     @Test
-    fun enablingAutomationCannotSkipStaleRiskCatchUpForExistingPositions() {
+    fun enablingAutomationCannotSkipEvenShortRiskCatchUpForExistingPositions() {
         store.createAccount(10_000.0)
         val now = System.currentTimeMillis()
+        val staleCheckpoint = now - 2L * 60_000L
         val execution = store.executeForecast(
             symbol = "BTCUSDT",
             signal = "UP",
             probabilityUp = 0.99,
             price = 50_000.0,
-            sourceOpenTime = now - 3L * 3_600_000L,
-            marketTimeMillis = now - 2L * 3_600_000L,
+            sourceOpenTime = staleCheckpoint - 3_600_000L,
+            marketTimeMillis = staleCheckpoint,
             expectedReturn = 0.50
         )
         assertTrue(execution.executed)
         store.writableDatabase.execSQL(
             "UPDATE offline_replay_checkpoint SET last_processed_market_time=? WHERE id=1",
-            arrayOf(now - 2L * 3_600_000L)
+            arrayOf(staleCheckpoint)
         )
         val checkpointBefore = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
 
