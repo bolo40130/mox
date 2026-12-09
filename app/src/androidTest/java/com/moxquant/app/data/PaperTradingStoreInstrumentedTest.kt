@@ -2146,4 +2146,54 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(replayTradesAfterFirstApply, store.trades().size)
     }
 
+    @Test
+    fun staleReplayGenerationCannotSettleOrBlockTheResetAccount() {
+        store.createAccount(10_000.0)
+        val staleGeneration = requireNotNull(store.accountGeneration())
+
+        store.resetAccount(12_000.0)
+        val currentGeneration = requireNotNull(store.accountGeneration())
+        val checkpoint = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
+        assertTrue(currentGeneration > staleGeneration)
+
+        val interval = 3_600_000L
+        val openTime = (checkpoint / interval + 1L) * interval
+        val closeTime = openTime + interval - 1L
+        val candle = Candle(
+            openTime = openTime,
+            open = 100.0,
+            high = 105.0,
+            low = 95.0,
+            close = 102.0,
+            volume = 1.0,
+            closeTime = closeTime
+        )
+        val frame = SynchronizedReplayFrame(
+            openTime = openTime,
+            closeTime = closeTime,
+            tradeCandles = mapOf("BTCUSDT" to candle),
+            markCandles = mapOf("BTCUSDT" to candle)
+        )
+
+        val staleBatch = runCatching {
+            store.applySynchronizedReplayBatch(
+                expectedCheckpointTime = checkpoint,
+                endTime = closeTime + 1L,
+                intervalMillis = interval,
+                symbols = listOf("BTCUSDT"),
+                frames = listOf(frame),
+                expectedAccountGeneration = staleGeneration
+            ) { store.settleReplayFrame(it) }
+        }.exceptionOrNull()
+
+        assertTrue(staleBatch is IllegalStateException)
+        assertFalse(store.markReplayBlocked(checkpoint, staleGeneration))
+        assertEquals("READY", requireNotNull(store.replayCheckpoint()).status)
+        assertEquals(checkpoint, requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime)
+        assertEquals(12_000.0, requireNotNull(store.account()).cash, 0.0)
+        assertTrue(store.positions().isEmpty())
+        assertTrue(store.trades().isEmpty())
+        assertTrue(store.cashAdjustments().isEmpty())
+    }
+
 }
