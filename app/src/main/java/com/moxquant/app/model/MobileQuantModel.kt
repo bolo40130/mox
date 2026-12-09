@@ -1009,10 +1009,11 @@ object MobileQuantModel {
         pairedCandles: List<Candle>,
         intervalMillis: Long
     ): Boolean {
+        if (inferIntervalMillis(pairedCandles) != intervalMillis) return false
         val latestCompleted = pairedCandles.asSequence()
             .filter { it.closeTime <= decisionCloseTime }
             .maxOfOrNull { it.closeTime } ?: return false
-        return decisionCloseTime - latestCompleted in 0L..intervalMillis
+        return latestCompleted == decisionCloseTime
     }
 
     private fun hasRegularIntervals(candles: List<Candle>): Boolean {

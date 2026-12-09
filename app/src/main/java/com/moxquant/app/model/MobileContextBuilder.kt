@@ -86,8 +86,8 @@ object MobileContextBuilder {
         candles.forEachIndexed { index, candle ->
             val time = candle.closeTime
             while (otherIndex + 1 < other.size && other[otherIndex + 1].closeTime <= time) otherIndex++
-            val alignedIndex = if (otherIndex >= 0 && otherIntervalMillis != null &&
-                time - other[otherIndex].closeTime <= otherIntervalMillis) otherIndex else -1
+            val alignedIndex = if (otherIndex >= 0 && otherIntervalMillis == targetIntervalMillis &&
+                other[otherIndex].closeTime == time) otherIndex else -1
             alignedOther[index] = alignedIndex
             if (alignedIndex >= 1 && otherWindowIsContiguous(alignedIndex, 2)) {
                 crossReturn1[index] = otherClose[alignedIndex] / otherClose[alignedIndex - 1] - 1.0
