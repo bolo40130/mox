@@ -141,7 +141,8 @@ class MarketApi {
             kotlinx.coroutines.delay(120)
             if (pages > 400) throw IllegalStateException("Funding pagination safety limit reached")
         }
-        result.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
+        OfflineReplayPlanner.validateUniqueFundingEvents(result)
+        result.sortedBy { it.fundingTime }
     }
 
     /** Exact funding-event history for the requested replay interval. */
@@ -179,7 +180,8 @@ class MarketApi {
             kotlinx.coroutines.delay(120)
             if (pages > 400) throw IllegalStateException("Funding history pagination safety limit reached")
         }
-        result.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
+        OfflineReplayPlanner.validateUniqueFundingEvents(result)
+        result.sortedBy { it.fundingTime }
     }
     suspend fun fetchOpenInterestHistory(
         symbol: String, period: String = "5m", days: Int = 30

@@ -77,6 +77,30 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun fundingHistoryRejectsDuplicateTimestampsInsteadOfSilentlyKeepingOne() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateUniqueFundingEvents(listOf(
+                FundingObservation(90_000L, 0.001, 100.0),
+                FundingObservation(90_000L, -0.001, 101.0)
+            ))
+        }
+    }
+
+    @Test
+    fun fundingHistoryRejectsInvalidMarkPriceAndRate() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateUniqueFundingEvents(listOf(
+                FundingObservation(90_000L, Double.NaN, 100.0)
+            ))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateUniqueFundingEvents(listOf(
+                FundingObservation(90_000L, 0.001, Double.POSITIVE_INFINITY)
+            ))
+        }
+    }
+
+    @Test
     fun fundingCoverageRequiresPriorEventAndRejectsMissingSettlementIntervals() {
         val checkpoint = 100_000_000L
         assertThrows(IllegalArgumentException::class.java) {

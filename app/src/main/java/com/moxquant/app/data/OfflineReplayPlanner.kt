@@ -257,6 +257,18 @@ object OfflineReplayPlanner {
     // observed gap can conceal a missing settlement event and must block replay.
     const val MAX_FUNDING_EVENT_GAP_MILLIS: Long = 8L * 60L * 60L * 1000L
 
+    /** Reject duplicate or malformed exchange funding rows before cache persistence. */
+    fun validateUniqueFundingEvents(observations: List<FundingObservation>) {
+        require(observations.map { it.fundingTime }.distinct().size == observations.size) {
+            "Duplicate funding events prevent reliable replay reconciliation."
+        }
+        observations.forEach { event ->
+            require(event.fundingTime > 0L && event.fundingRate.isFinite() &&
+                event.markPrice.isFinite() && event.markPrice >= 0.0
+            ) { "Historical funding data contains an invalid event." }
+        }
+    }
+
     /**
      * A successful HTTP response with an empty/partial array is not proof that
      * no funding occurred. Require a prior observation and bounded event gaps
@@ -304,13 +316,10 @@ object OfflineReplayPlanner {
         if (window.frames.isEmpty()) return window
         val eventsBySymbol = window.symbols.associateWith { symbol ->
             val rows = fundingBySymbol.getValue(symbol)
-            require(rows.map { it.fundingTime }.distinct().size == rows.size) {
-                "Duplicate funding events for $symbol; replay is blocked."
-            }
-            rows.forEach { event ->
-                require(event.fundingTime > 0L && event.fundingRate.isFinite() &&
-                    event.markPrice.isFinite() && event.markPrice >= 0.0
-                ) { "Invalid historical funding event for $symbol." }
+            try {
+                validateUniqueFundingEvents(rows)
+            } catch (failure: IllegalArgumentException) {
+                throw IllegalArgumentException("Invalid funding history for $symbol: ${failure.message}", failure)
             }
             validateFundingHistoryCoverage(checkpointTime, window.throughCloseTime, rows)
             rows.sortedBy { it.fundingTime }.filter { event ->
