@@ -2084,4 +2084,66 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(1.0, cycle[4] as Double, 0.0)
     }
 
+    @Test
+    fun synchronizedReplayBatchCannotBeAppliedTwiceAfterCheckpointAdvances() {
+        store.createAccount(10_000.0)
+        val checkpoint = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
+        val interval = 60_000L
+        val openTime = (checkpoint / interval + 1L) * interval
+        val closeTime = openTime + interval - 1L
+        val candle = Candle(
+            openTime = openTime,
+            open = 100.0,
+            high = 105.0,
+            low = 95.0,
+            close = 102.0,
+            volume = 1.0,
+            closeTime = closeTime
+        )
+        val frame = SynchronizedReplayFrame(
+            openTime = openTime,
+            closeTime = closeTime,
+            tradeCandles = mapOf("BTCUSDT" to candle),
+            markCandles = mapOf("BTCUSDT" to candle)
+        )
+        val generation = requireNotNull(store.accountGeneration())
+
+        val advanced = store.applySynchronizedReplayBatch(
+            expectedCheckpointTime = checkpoint,
+            endTime = closeTime + 1L,
+            intervalMillis = interval,
+            symbols = listOf("BTCUSDT"),
+            frames = listOf(frame),
+            expectedAccountGeneration = generation
+        ) { store.settleReplayFrame(it) }
+        assertEquals(closeTime, advanced)
+        assertEquals(closeTime, requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime)
+
+        val snapshotsAfterFirstApply = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_snapshots", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        val replayTradesAfterFirstApply = store.trades().size
+
+        val duplicateFailure = runCatching {
+            store.applySynchronizedReplayBatch(
+                expectedCheckpointTime = checkpoint,
+                endTime = closeTime + 1L,
+                intervalMillis = interval,
+                symbols = listOf("BTCUSDT"),
+                frames = listOf(frame),
+                expectedAccountGeneration = generation
+            ) { store.settleReplayFrame(it) }
+        }.exceptionOrNull()
+
+        assertTrue(duplicateFailure is IllegalStateException)
+        assertEquals(closeTime, requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime)
+        assertEquals(
+            snapshotsAfterFirstApply,
+            store.readableDatabase.rawQuery(
+                "SELECT COUNT(*) FROM paper_snapshots", null
+            ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        )
+        assertEquals(replayTradesAfterFirstApply, store.trades().size)
+    }
+
 }
