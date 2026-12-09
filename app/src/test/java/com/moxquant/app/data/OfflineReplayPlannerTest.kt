@@ -17,6 +17,25 @@ class OfflineReplayPlannerTest {
         )
 
     @Test
+    fun identicalDuplicateCandlesCollapseToOneOrderedObservation() {
+        val first = candle(60_000L)
+        val later = candle(120_000L)
+        assertEquals(
+            listOf(first, later),
+            OfflineReplayPlanner.validateUniqueCandles(listOf(later, first, first))
+        )
+    }
+
+    @Test
+    fun conflictingDuplicateCandlesAreRejectedBeforeDeduplication() {
+        val original = candle(60_000L)
+        val conflicting = original.copy(close = 106.0, high = 111.0)
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateUniqueCandles(listOf(original, conflicting))
+        }
+    }
+
+    @Test
     fun fundingEventsInsideAnOpenPositionCandleRequireFinerResolution() {
         assertThrows(IllegalArgumentException::class.java) {
             OfflineReplayPlanner.validateFundingEventBoundaries(

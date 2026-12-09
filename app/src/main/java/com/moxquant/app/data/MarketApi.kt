@@ -268,7 +268,7 @@ class MarketApi {
             kotlinx.coroutines.delay(120)
             if (pages > 400) throw IllegalStateException("History pagination safety limit reached")
         }
-        collected.distinctBy { it.openTime }.sortedBy { it.openTime }
+        OfflineReplayPlanner.validateUniqueCandles(collected)
     }
 
     /**
@@ -334,7 +334,7 @@ class MarketApi {
             kotlinx.coroutines.delay(120)
             if (pages > 400) throw IllegalStateException("Trade history pagination safety limit reached")
         }
-        result.distinctBy { it.openTime }.sortedBy { it.openTime }
+        OfflineReplayPlanner.validateUniqueCandles(result)
     }
     /**
      * Historical mark-price candles are separate from trade-price candles because

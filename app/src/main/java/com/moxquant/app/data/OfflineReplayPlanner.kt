@@ -566,6 +566,21 @@ object OfflineReplayPlanner {
         return sourceOpen
     }
 
+    /**
+     * Rejects conflicting observations that share a candle open timestamp.
+     * Byte-for-byte equivalent data-class duplicates are harmless and collapse
+     * to one row; conflicting OHLCV/close-time values fail closed.
+     */
+    fun validateUniqueCandles(candles: List<Candle>): List<Candle> {
+        val byOpenTime = candles.groupBy { it.openTime }
+        byOpenTime.forEach { (openTime, rows) ->
+            require(rows.all { it == rows.first() }) {
+                "Conflicting historical candles share open time $openTime; market data is rejected."
+            }
+        }
+        return byOpenTime.values.map { it.first() }.sortedBy { it.openTime }
+    }
+
     fun legacyCheckpointTime(latestLedgerEventTime: Long?, accountCreatedAt: Long?): Long {
         return latestLedgerEventTime?.takeIf { it > 0L }
             ?: accountCreatedAt?.takeIf { it > 0L }

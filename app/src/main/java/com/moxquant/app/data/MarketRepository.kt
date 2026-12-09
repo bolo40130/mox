@@ -154,11 +154,10 @@ class MarketRepository(
         return ticker to candles
     }
 
-    private fun validateCandles(rows: List<Candle>, interval: String): List<Candle> = rows.asSequence()
-        .filter { isValidCandle(it, interval) }
-        .distinctBy { it.openTime }
-        .sortedBy { it.openTime }
-        .toList()
+    private fun validateCandles(rows: List<Candle>, interval: String): List<Candle> =
+        OfflineReplayPlanner.validateUniqueCandles(
+            rows.filter { isValidCandle(it, interval) }
+        )
 
     companion object {
         fun isValidCandle(candle: Candle, interval: String): Boolean {
