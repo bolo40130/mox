@@ -31,16 +31,21 @@ internal object PaperSummaryCalculator {
         }
         if (!unrealized.isFinite() || !grossExposure.isFinite()) return null
 
-        var peak = 0.0
+        val equity = account.cash + unrealized
+        if (!equity.isFinite() || equity <= 0.0) return null
+
+        // The initial deposit anchors the first drawdown interval, while the
+        // live mark-to-market equity is always the newest point. Otherwise a
+        // loss between throttled snapshots is invisible to the risk summary.
+        var peak = account.initialCash
         var maxDrawdown = 0.0
         snapshotEquities.forEach { snapshotEquity ->
-            if (!snapshotEquity.isFinite()) return null
+            if (!snapshotEquity.isFinite() || snapshotEquity <= 0.0) return null
             peak = max(peak, snapshotEquity)
-            if (peak > 0.0) maxDrawdown = minOf(maxDrawdown, snapshotEquity / peak - 1.0)
+            maxDrawdown = minOf(maxDrawdown, snapshotEquity / peak - 1.0)
         }
-
-        val equity = account.cash + unrealized
-        if (!equity.isFinite()) return null
+        peak = max(peak, equity)
+        maxDrawdown = minOf(maxDrawdown, equity / peak - 1.0)
         return PaperSummary(
             initialCash = account.initialCash,
             cash = account.cash,

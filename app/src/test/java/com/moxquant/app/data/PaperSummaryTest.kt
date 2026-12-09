@@ -67,6 +67,52 @@ class PaperSummaryTest {
     }
 
     @Test
+    fun currentMarkToMarketLossContributesToDrawdownBetweenSnapshots() {
+        val summary = PaperSummaryCalculator.calculate(
+            account = account,
+            positions = listOf(PaperPosition("BTCUSDT", 0.01, 50_000.0, 5.0)),
+            markPrices = mapOf("BTCUSDT" to 45_000.0),
+            grossRealizedPnl = 0.0,
+            fees = 0.0,
+            fundingPnl = 0.0,
+            snapshotEquities = listOf(1_000.0)
+        )
+
+        assertEquals(900.0, summary?.equity ?: 0.0, 1e-8)
+        assertEquals(-0.10, summary?.maxDrawdown ?: 0.0, 1e-8)
+    }
+
+    @Test
+    fun currentEquityHighSetsPeakBeforeSubsequentCurrentDrawdown() {
+        val summary = PaperSummaryCalculator.calculate(
+            account = account.copy(cash = 1_100.0),
+            positions = emptyList(),
+            markPrices = emptyMap(),
+            grossRealizedPnl = 0.0,
+            fees = 0.0,
+            fundingPnl = 0.0,
+            snapshotEquities = listOf(1_000.0, 1_050.0)
+        )
+
+        assertEquals(0.0, summary?.maxDrawdown ?: -1.0, 1e-8)
+    }
+
+    @Test
+    fun nonPositiveHistoricalEquityInvalidatesSummary() {
+        val summary = PaperSummaryCalculator.calculate(
+            account = account,
+            positions = emptyList(),
+            markPrices = emptyMap(),
+            grossRealizedPnl = 0.0,
+            fees = 0.0,
+            fundingPnl = 0.0,
+            snapshotEquities = listOf(1_000.0, 0.0)
+        )
+
+        assertNull(summary)
+    }
+
+    @Test
     fun invalidPersistedPositionValuesInvalidateSummary() {
         val summary = PaperSummaryCalculator.calculate(
             account = account,
