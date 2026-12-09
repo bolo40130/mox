@@ -1273,6 +1273,30 @@ class PaperTradingStoreInstrumentedTest {
 
 
     @Test
+    fun cashDepositDoesNotEraseDrawdownFromPreAdjustmentPeak() {
+        store.createAccount(10_000.0)
+        val checkpointTime = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime
+        val peakTime = checkpointTime + 1_000L
+        store.writableDatabase.insertOrThrow(
+            "paper_snapshots",
+            null,
+            android.content.ContentValues().apply {
+                put("timestamp", peakTime)
+                put("equity", 11_000.0)
+                put("roi", 0.10)
+                put("gross_exposure", 0.0)
+            }
+        )
+
+        store.adjustCash(500.0, "Deposit after drawdown")
+
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(10_500.0, summary.equity, 1e-8)
+        assertEquals(0.0, summary.roi, 1e-8)
+        assertEquals(10_000.0 / 11_000.0 - 1.0, summary.maxDrawdown, 1e-8)
+    }
+
+    @Test
     fun cashDepositIsAuditedAndExcludedFromPerformanceReturn() {
         store.createAccount(10_000.0)
 
