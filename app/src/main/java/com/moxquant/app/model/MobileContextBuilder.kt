@@ -14,6 +14,7 @@ data class MobileContextFeatures(
     val markBasis: DoubleArray,
     val openInterestChange1h: DoubleArray,
     val openInterestZScore: DoubleArray,
+    val openInterestAvailable: BooleanArray,
     val newsSentiment1h: DoubleArray,
     val newsCount1h: DoubleArray,
     val newsSentiment24h: DoubleArray,
@@ -40,6 +41,7 @@ object MobileContextBuilder {
         val basis = DoubleArray(n)
         val oiChange = DoubleArray(n)
         val oiZ = DoubleArray(n)
+        val oiAvailable = BooleanArray(n)
         val newsSentiment1h = DoubleArray(n)
         val newsCount1h = DoubleArray(n)
         val newsSentiment24h = DoubleArray(n)
@@ -162,7 +164,8 @@ object MobileContextBuilder {
             while (oiIndex + 1 < oi.size && oi[oiIndex + 1].timestamp <= time) oiIndex++
             if (oiIndex >= 0) {
                 val current = oi[oiIndex]
-                if (time - current.timestamp <= 2L * 60 * 60 * 1000) {
+                if (time - current.timestamp in 0L..(2L * 60 * 60 * 1000)) {
+                    oiAvailable[index] = true
                     while (oiLagIndex + 1 <= oiIndex && oiLagIndex + 1 < oi.size &&
                         oi[oiLagIndex + 1].timestamp <= time - 60L * 60 * 1000) oiLagIndex++
                     if (oiLagIndex >= 0 && oi[oiLagIndex].openInterestValue > 0) {
@@ -199,7 +202,7 @@ object MobileContextBuilder {
         }
 
         return MobileContextFeatures(
-            fundingRate, fundingZ, basis, oiChange, oiZ,
+            fundingRate, fundingZ, basis, oiChange, oiZ, oiAvailable,
             newsSentiment1h, newsCount1h, newsSentiment24h, newsCount24h,
             crossReturn1, crossReturn12, crossVolatility20, crossEma20Distance, crossCorrelation20
         )
