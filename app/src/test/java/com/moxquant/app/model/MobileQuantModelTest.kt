@@ -236,7 +236,8 @@ class MobileQuantModelTest {
         assertTrue(prediction.riskLevel in setOf("NORMAL", "HIGH"))
         assertTrue(prediction.atrPercentile in 0.0..100.0)
         assertTrue(prediction.contextGateReasons.all { it in setOf(
-            "HIGH_VOLATILITY", "CONFLICTING_TREND", "NEAR_RESISTANCE", "NEAR_SUPPORT"
+            "HIGH_VOLATILITY", "CONFLICTING_TREND", "NEAR_RESISTANCE", "NEAR_SUPPORT",
+            "OPEN_INTEREST_UNAVAILABLE", "RETURN_DIRECTION_CONFLICT"
         ) })
         assertTrue(prediction.signal in setOf("NO_EDGE", "BULLISH_BIAS", "BEARISH_BIAS"))
         assertNull(MobileQuantModel.predict(candles, 3, modelFile, otherAssetCandles = otherCandles))
