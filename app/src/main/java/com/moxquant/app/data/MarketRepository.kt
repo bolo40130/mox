@@ -104,8 +104,9 @@ class MarketRepository(
             checkpointTime, endTimeMillis, intervalMillis,
             mapOf(symbol to trade), mapOf(symbol to mark)
         )
-        local.saveCandles(symbol, interval, trade)
-        local.saveMarkPriceCandles(symbol, interval, mark)
+        // Both domains have passed synchronized validation. Persist them
+        // atomically so a crash cannot leave a mixed-generation cache pair.
+        local.saveReplayPricePair(symbol, interval, trade, mark)
         return trade to mark
     }
     suspend fun syncDerivatives(symbol: String, days: Int = 365): Pair<Int, Int> {

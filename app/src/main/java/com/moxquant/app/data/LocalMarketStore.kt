@@ -11,6 +11,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
@@ -68,6 +69,24 @@ interface MarketDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putMarkCandles(rows: List<MarkPriceCandleEntity>)
+
+    /**
+     * Keep the two price domains for a replay symbol in one Room transaction.
+     * A process death must not leave a newly cached trade series paired with
+     * an older mark-price series (or vice versa).
+     */
+    @Transaction
+    suspend fun putReplayPricePair(
+        tradeRows: List<CandleEntity>,
+        markRows: List<MarkPriceCandleEntity>
+    ) {
+        require(tradeRows.isNotEmpty() && markRows.isNotEmpty())
+        require(tradeRows.map { it.openTime } == markRows.map { it.openTime }) {
+            "Replay trade and mark-price cache rows must have identical timestamps."
+        }
+        putCandles(tradeRows)
+        putMarkCandles(markRows)
+    }
 
     @Query("SELECT * FROM mark_price_candles WHERE symbol = :symbol AND interval = :interval AND openTime >= :fromTime AND closeTime <= :toTime ORDER BY openTime ASC")
     suspend fun markCandles(symbol: String, interval: String, fromTime: Long, toTime: Long): List<MarkPriceCandleEntity>
@@ -258,6 +277,29 @@ class LocalMarketStore(context: Context) {
         dao.putMarkCandles(rows.map {
             MarkPriceCandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.closeTime)
         })
+    }
+
+    /** Atomically persists the validated trade/mark pair used by offline replay. */
+    suspend fun saveReplayPricePair(
+        symbol: String,
+        interval: String,
+        tradeRows: List<Candle>,
+        markRows: List<Candle>
+    ) {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(interval.isNotBlank())
+        require(tradeRows.isNotEmpty() && markRows.isNotEmpty())
+        require(tradeRows.map { it.openTime } == markRows.map { it.openTime }) {
+            "Replay trade and mark-price cache rows must have identical timestamps."
+        }
+        dao.putReplayPricePair(
+            tradeRows.map {
+                CandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
+            },
+            markRows.map {
+                MarkPriceCandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.closeTime)
+            }
+        )
     }
 
     suspend fun loadMarkPriceCandles(
