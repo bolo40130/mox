@@ -343,6 +343,21 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun accumulatedFundingDebitMovesLongLiquidationThresholdAgainstThePosition() {
+        val noFunding = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
+        // A debit is persisted as negative accumulated funding. It reduces the
+        // isolated wallet and moves the long liquidation threshold upward.
+        val fundingDebit = noFunding.copy(accumulatedFunding = -1.0)
+        val bar = Candle(60_000L, 100.0, 102.0, 91.0, 99.0, 0.0, 119_999L)
+
+        assertEquals(null, OfflineReplayPlanner.evaluatePositionRisk(noFunding, bar, null))
+        assertEquals(
+            ReplayExitReason.LIQUIDATION,
+            OfflineReplayPlanner.evaluatePositionRisk(fundingDebit, bar, null)?.reason
+        )
+    }
+
+    @Test
     fun combinedPositionRiskRejectsMalformedMarkBarsAndFundingState() {
         val position = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
         val bar = candle(60_000L)
