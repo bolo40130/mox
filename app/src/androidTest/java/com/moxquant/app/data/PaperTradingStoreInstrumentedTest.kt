@@ -1342,4 +1342,21 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(0.0, requireNotNull(store.summary(emptyMap())).roi, 1e-8)
     }
 
+    @Test
+    fun cashAdjustmentInvalidatesWorkersStartedAgainstPreviousAccountGeneration() {
+        store.createAccount(10_000.0)
+        val oldGeneration = requireNotNull(store.accountGeneration())
+        store.recordAutomationStarted(expectedAccountGeneration = oldGeneration)
+
+        store.adjustCash(250.0, "Generation boundary")
+        store.recordAutomationFailure(
+            "Stale worker failure",
+            expectedAccountGeneration = oldGeneration
+        )
+
+        assertTrue(requireNotNull(store.accountGeneration()) > oldGeneration)
+        assertEquals(null, store.automationStatus())
+        assertEquals(10_250.0, requireNotNull(store.account()).cash, 1e-8)
+    }
+
 }

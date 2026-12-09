@@ -484,9 +484,11 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 createdAt = now,
                 cashAfter = nextCash
             )
+            // Bump the account generation so an already-running worker from
+            // before this adjustment cannot settle against the changed cash balance.
             db.execSQL(
-                "UPDATE paper_account SET cash=? WHERE id=1",
-                arrayOf(nextCash)
+                "UPDATE paper_account SET cash=?,created_at=? WHERE id=1",
+                arrayOf(nextCash, now)
             )
             db.insertOrThrow("paper_cash_adjustments", null, ContentValues().apply {
                 put("id", adjustment.id)
