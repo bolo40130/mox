@@ -1723,6 +1723,12 @@ class PaperTradingStoreInstrumentedTest {
         // New short: its own 9.89 opening fee plus the later short closing fee.
         assertEquals(82.4166666667, cycleRows[1].first, 1e-5)
         assertEquals(27.4722222222, cycleRows[1].second, 1e-5)
+        val summary = requireNotNull(store.summary(emptyMap()))
+        val allCycleNet = store.readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(net_pnl),0) FROM paper_position_cycles",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
+        assertEquals(summary.realizedPnl + summary.fundingPnl, allCycleNet, 1e-5)
     }
 
     @Test
@@ -1764,6 +1770,54 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(0, summary.winningCycles)
         assertEquals(0, summary.losingCycles)
         assertEquals(null, summary.winRate)
+    }
+
+
+    @Test
+    fun resetAccountClearsCompletedAndOpenPositionCycles() {
+        store.createAccount(10_000.0)
+        val start = System.currentTimeMillis() + 10_000L
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 1.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 100.0, sourceOpenTime = start,
+            marketTimeMillis = start, expectedReturn = 0.20
+        ).executed)
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "CLOSE", probabilityUp = 0.50,
+            price = 110.0, sourceOpenTime = start + 60_000L,
+            markPrices = mapOf("BTCUSDT" to 110.0),
+            marketTimeMillis = start + 60_000L, expectedReturn = 0.0
+        ).executed)
+        assertEquals(1, requireNotNull(store.summary(emptyMap())).closedCycles)
+
+        assertTrue(store.executeForecast(
+            symbol = "ETHUSDT", signal = "UP", probabilityUp = 0.95,
+            price = 2_000.0, sourceOpenTime = start + 120_000L,
+            marketTimeMillis = start + 120_000L, expectedReturn = 0.20
+        ).executed)
+        val beforeReset = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_position_cycles", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(2, beforeReset)
+
+        store.resetAccount(12_000.0)
+        val afterReset = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_position_cycles", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(0, afterReset)
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(0, summary.closedCycles)
+        assertEquals(null, summary.winRate)
+        assertTrue(store.positions().isEmpty())
     }
 
 }
