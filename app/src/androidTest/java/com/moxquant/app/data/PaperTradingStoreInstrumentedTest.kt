@@ -1175,9 +1175,9 @@ class PaperTradingStoreInstrumentedTest {
             PaperTradingSettings(
                 positionFraction = 0.10,
                 leverage = 2.0,
-                feesEnabled = false,
-                openFeeRate = 0.0,
-                closeFeeRate = 0.0
+                feesEnabled = true,
+                openFeeRate = 0.001,
+                closeFeeRate = 0.002
             )
         )
         val opened = store.executeForecast(
@@ -1191,8 +1191,8 @@ class PaperTradingStoreInstrumentedTest {
         )
         assertTrue(opened.executed)
 
-        // Increase the same long before funding. The second opening fee and
-        // weighted entry must remain in this one position cycle.
+        // Increase the same long before funding. The add and weighted entry
+        // must remain in this one position cycle, with its own opening fee.
         val quantityBeforeAdd = store.positions().single().quantity
         store.updateSettings(store.settings().copy(positionFraction = 0.20))
         val addedAt = openedAt + 1_000L
@@ -1219,7 +1219,12 @@ class PaperTradingStoreInstrumentedTest {
         )
         assertTrue(fundingPayment < 0.0)
         val cashAfterFunding = requireNotNull(store.account()).cash
-        assertEquals(initialCash + fundingPayment, cashAfterFunding, 1e-8)
+        assertEquals(
+            initialCash + fundingPayment +
+                store.trades().sumOf { it.realizedPnl - it.fee },
+            cashAfterFunding,
+            1e-8
+        )
 
         // Reduce the target size after funding. The remaining position must retain
         // only its pro-rata funding attribution; cash must not be debited again.
@@ -1243,8 +1248,13 @@ class PaperTradingStoreInstrumentedTest {
             remaining.accumulatedFunding,
             1e-8
         )
-        assertEquals(cashAfterFunding, requireNotNull(store.account()).cash -
-            store.trades().drop(1).sumOf { it.realizedPnl - it.fee }, 1e-8)
+        val partialTrade = store.trades().last()
+        assertEquals(
+            cashAfterFunding,
+            requireNotNull(store.account()).cash -
+                (partialTrade.realizedPnl - partialTrade.fee),
+            1e-8
+        )
 
         val finalCloseTime = openedAt + 4_000L
         val closed = store.executeForecast(
@@ -1287,6 +1297,7 @@ class PaperTradingStoreInstrumentedTest {
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
         assertEquals(summary.realizedPnl + summary.fundingPnl, cycle[0], 1e-7)
         assertEquals(summary.fees, cycle[1], 1e-7)
+        assertTrue("The add and both exits must produce non-zero audited fees.", cycle[1] > 0.0)
         assertEquals(summary.fundingPnl, cycle[2], 1e-8)
         assertTrue(cycle[3] > 0.0)
         assertEquals(1.0, cycle[4], 0.0)
