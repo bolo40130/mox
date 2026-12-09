@@ -281,6 +281,7 @@ object MobileQuantModel {
         "atr_percent", "volume_zscore", "realized_volatility_20",
         "candle_body_percent", "candle_range_percent",
         "funding_rate", "funding_zscore", "mark_basis", "oi_change_1h", "oi_zscore",
+        "oi_available",
         "news_sentiment_1h", "news_count_1h", "news_sentiment_24h", "news_count_24h",
         "cross_asset_return_1", "cross_asset_return_12", "cross_asset_volatility_20",
         "cross_asset_ema20_distance", "cross_asset_correlation_20"
@@ -671,6 +672,12 @@ object MobileQuantModel {
         var nextAllowedCandleIndex = 0
         while (index < samples.size) {
             val candleIndex = samples[index].candleIndex
+            // Match live inference: a backtest must not open a position when
+            // the signal-time OI observation is absent or stale.
+            if (!context.openInterestAvailable[candleIndex]) {
+                index++
+                continue
+            }
             if (candleIndex < nextAllowedCandleIndex) {
                 index++
                 continue
@@ -1168,6 +1175,7 @@ object MobileQuantModel {
             (current.high - current.low) / closePrice,
             context.fundingRate[i], context.fundingZScore[i], context.markBasis[i],
             context.openInterestChange1h[i], context.openInterestZScore[i],
+            if (context.openInterestAvailable[i]) 1.0 else 0.0,
             context.newsSentiment1h[i], context.newsCount1h[i],
             context.newsSentiment24h[i], context.newsCount24h[i],
             context.crossAssetReturn1[i], context.crossAssetReturn12[i],
@@ -1262,7 +1270,7 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 11)
+        .put("version", 12)
         .put("asset", model.asset)
         .put("horizon", model.horizon)
         .put("intervalMillis", model.intervalMillis)
@@ -1307,7 +1315,7 @@ object MobileQuantModel {
             DoubleArray(values.length()) { values.getDouble(it) }
         }
         val modelVersion = json.optInt("version")
-        require(modelVersion in 10..11) { "Unsupported local model version" }
+        require(modelVersion == 12) { "Unsupported local model version; retraining is required" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"

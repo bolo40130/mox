@@ -217,7 +217,7 @@ class MarketApi {
             kotlinx.coroutines.delay(150)
             if (pages > 100) throw IllegalStateException("Open-interest pagination safety limit reached")
         }
-        result.distinctBy { it.timestamp }.sortedBy { it.timestamp }
+        OfflineReplayPlanner.validateUniqueOpenInterestObservations(result)
     }
 
     suspend fun fetchHistoricalCandles(

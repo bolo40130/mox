@@ -257,6 +257,31 @@ object OfflineReplayPlanner {
     // observed gap can conceal a missing settlement event and must block replay.
     const val MAX_FUNDING_EVENT_GAP_MILLIS: Long = 8L * 60L * 60L * 1000L
 
+    /**
+     * Validate OI observations before feature construction or cache persistence.
+     * Exact page-overlap duplicates collapse; conflicting values at one timestamp fail closed.
+     */
+    fun validateUniqueOpenInterestObservations(
+        observations: List<OpenInterestObservation>
+    ): List<OpenInterestObservation> {
+        val ordered = observations.sortedBy { it.timestamp }
+        val validated = ArrayList<OpenInterestObservation>(ordered.size)
+        ordered.forEach { row ->
+            require(row.timestamp > 0L && row.openInterest.isFinite() &&
+                row.openInterestValue.isFinite() && row.openInterest > 0.0 && row.openInterestValue > 0.0
+            ) { "Historical open-interest data contains an invalid observation." }
+            val previous = validated.lastOrNull()
+            if (previous != null && previous.timestamp == row.timestamp) {
+                require(previous == row) {
+                    "Conflicting open-interest observations share the same timestamp."
+                }
+            } else {
+                validated.add(row)
+            }
+        }
+        return validated
+    }
+
     /** Reject duplicate or malformed exchange funding rows before cache persistence. */
     fun validateUniqueFundingEvents(observations: List<FundingObservation>) {
         require(observations.map { it.fundingTime }.distinct().size == observations.size) {

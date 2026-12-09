@@ -206,7 +206,7 @@ class MobileQuantModelTest {
         assertTrue(result.holdoutCalibrationError in 0.0..1.0)
         assertTrue(savedModel.getDouble("validationCalibrationError") in 0.0..1.0)
         assertTrue(savedModel.getDouble("holdoutCalibrationError") in 0.0..1.0)
-        assertEquals(11, savedModel.getInt("version"))
+        assertEquals(12, savedModel.getInt("version"))
         assertTrue(result.trainingUpRate in 0.0..1.0)
         assertTrue(result.calibrationUpRate in 0.0..1.0)
         assertTrue(result.validationUpRate in 0.0..1.0)

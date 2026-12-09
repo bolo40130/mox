@@ -622,6 +622,30 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun openInterestValidationCollapsesExactDuplicatesAndRejectsConflictsOrInvalidValues() {
+        val row = OpenInterestObservation(60_000L, 10.0, 1_000.0)
+        assertEquals(
+            listOf(row),
+            OfflineReplayPlanner.validateUniqueOpenInterestObservations(listOf(row, row))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateUniqueOpenInterestObservations(
+                listOf(row, row.copy(openInterestValue = 1_001.0))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateUniqueOpenInterestObservations(
+                listOf(row.copy(openInterest = Double.NaN))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateUniqueOpenInterestObservations(
+                listOf(row.copy(timestamp = 0L))
+            )
+        }
+    }
+
+    @Test
     fun planIgnoresCurrentIncompleteBarWhenEndTimeIsInsideIt() {
         val result = OfflineReplayPlanner.plan(
             checkpointTime = 59_999L,

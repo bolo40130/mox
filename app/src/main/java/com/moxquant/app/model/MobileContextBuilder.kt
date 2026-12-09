@@ -4,6 +4,7 @@ import com.moxquant.app.data.Candle
 import com.moxquant.app.data.FundingObservation
 import com.moxquant.app.data.NewsHeadline
 import com.moxquant.app.data.OpenInterestObservation
+import com.moxquant.app.data.OfflineReplayPlanner
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -61,7 +62,7 @@ object MobileContextBuilder {
 
         val funding = fundingRows.sortedBy { it.fundingTime }
         var fundingIndex = -1
-        val oi = openInterestRows.sortedBy { it.timestamp }
+        val oi = OfflineReplayPlanner.validateUniqueOpenInterestObservations(openInterestRows)
         var oiIndex = -1
         var oiLagIndex = -1
         val news = newsRows.filter {
