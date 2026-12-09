@@ -1324,12 +1324,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     ?: throw IllegalStateException(
                         "Historical mark candle missing for open position ${position.symbol}."
                     )
-                val liquidationTrigger = OfflineReplayPlanner.liquidationTriggerPrice(
-                    position, candle, maintenanceMarginRate
-                )
-                val stopPrice = OfflineReplayPlanner.stopLossPrice(position, stopLossPercent)
-                position.symbol to OfflineReplayPlanner.intrabarExit(
-                    candle, position.quantity, liquidationTrigger, stopPrice
+                position.symbol to OfflineReplayPlanner.evaluatePositionRisk(
+                    position, candle, stopLossPercent, maintenanceMarginRate
                 )
             }
 
