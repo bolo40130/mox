@@ -327,6 +327,20 @@ class PaperTradingStoreInstrumentedTest {
             }
         }
         assertEquals(listOf("STOP_LOSS" to 10, "FUNDING" to 20), orderedEvents)
+        val cycle = store.readableDatabase.rawQuery(
+            "SELECT net_pnl,funding_pnl,close_reason FROM paper_position_cycles WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            Triple(cursor.getDouble(0), cursor.getDouble(1), cursor.getString(2))
+        }
+        assertEquals(0.0, cycle.second, 1e-12)
+        assertEquals("STOP_LOSS", cycle.third)
+        val tradeNet = store.readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(realized_pnl-fee),0) FROM paper_trades WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
+        assertEquals(tradeNet, cycle.first, 1e-8)
     }
 
     @Test
