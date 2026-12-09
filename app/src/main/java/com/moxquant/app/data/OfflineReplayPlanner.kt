@@ -553,6 +553,38 @@ object OfflineReplayPlanner {
     }
 
     /**
+     * Evaluates both stop-loss and liquidation against one historical mark-price bar.
+     * Liquidation is intentionally evaluated first by intrabarExit when both levels
+     * are crossed; OHLC data cannot establish a safer intrabar ordering.
+     */
+    fun evaluatePositionRisk(
+        position: PaperPosition,
+        markCandle: Candle,
+        stopLossPercent: Double?,
+        maintenanceMarginRate: Double = 0.005
+    ): ReplayIntrabarExit? {
+        require(position.quantity.isFinite() && position.quantity != 0.0)
+        require(position.averageEntry.isFinite() && position.averageEntry > 0.0)
+        require(position.leverage.isFinite() && position.leverage in 1.0..200.0)
+        require(position.isolatedMargin.isFinite() && position.isolatedMargin >= 0.0)
+        require(position.accumulatedFunding.isFinite())
+        require(markCandle.open.isFinite() && markCandle.high.isFinite() &&
+            markCandle.low.isFinite() && markCandle.close.isFinite() &&
+            markCandle.open > 0.0 && markCandle.high > 0.0 &&
+            markCandle.low > 0.0 && markCandle.close > 0.0 &&
+            markCandle.high >= maxOf(markCandle.open, markCandle.close, markCandle.low) &&
+            markCandle.low <= minOf(markCandle.open, markCandle.close, markCandle.high)
+        ) { "Invalid historical mark-price candle; position risk evaluation is blocked." }
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
+
+        val liquidationPrice = liquidationTriggerPrice(
+            position, markCandle, maintenanceMarginRate
+        )
+        val stopPrice = stopLossPrice(position, stopLossPercent)
+        return intrabarExit(markCandle, position.quantity, liquidationPrice, stopPrice)
+    }
+
+    /**
      * Legacy direction-agnostic helper retained for existing callers/tests.
      * New replay settlement must use intrabarExit with the position side.
      */

@@ -309,6 +309,55 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun combinedPositionRiskUsesMarkPriceForLongAndShortStopLoss() {
+        val long = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
+        val short = PaperPosition("ETHUSDT", -1.0, 100.0, 10.0, 10.0, 0.0)
+        val longStopBar = Candle(60_000L, 100.0, 102.0, 94.0, 99.0, 0.0, 119_999L)
+        val shortStopBar = Candle(60_000L, 100.0, 106.0, 98.0, 101.0, 0.0, 119_999L)
+
+        assertEquals(
+            ReplayIntrabarExit(ReplayExitReason.STOP_LOSS, 95.0),
+            OfflineReplayPlanner.evaluatePositionRisk(long, longStopBar, 5.0)
+        )
+        assertEquals(
+            ReplayIntrabarExit(ReplayExitReason.STOP_LOSS, 105.0),
+            OfflineReplayPlanner.evaluatePositionRisk(short, shortStopBar, 5.0)
+        )
+        assertEquals(null, OfflineReplayPlanner.evaluatePositionRisk(long, longStopBar, null))
+    }
+
+    @Test
+    fun combinedPositionRiskKeepsLiquidationPriorityWhenBothLevelsAreCrossed() {
+        val long = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
+        val short = PaperPosition("ETHUSDT", -1.0, 100.0, 10.0, 10.0, 0.0)
+        val longBar = Candle(60_000L, 100.0, 112.0, 80.0, 101.0, 0.0, 119_999L)
+        val shortBar = Candle(60_000L, 100.0, 120.0, 88.0, 101.0, 0.0, 119_999L)
+
+        val longExit = OfflineReplayPlanner.evaluatePositionRisk(long, longBar, 5.0)
+        val shortExit = OfflineReplayPlanner.evaluatePositionRisk(short, shortBar, 5.0)
+
+        org.junit.Assert.assertNotNull(longExit)
+        org.junit.Assert.assertNotNull(shortExit)
+        assertEquals(ReplayExitReason.LIQUIDATION, longExit!!.reason)
+        assertEquals(ReplayExitReason.LIQUIDATION, shortExit!!.reason)
+    }
+
+    @Test
+    fun combinedPositionRiskRejectsMalformedMarkBarsAndFundingState() {
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
+        val bar = candle(60_000L)
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.evaluatePositionRisk(position, bar.copy(high = 80.0), 5.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.evaluatePositionRisk(position.copy(accumulatedFunding = Double.NaN), bar, 5.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.evaluatePositionRisk(position, bar, 99.1)
+        }
+    }
+
+    @Test
     fun intrabarExitRejectsInvalidRiskInputs() {
         val bar = candle(60_000L)
         assertThrows(IllegalArgumentException::class.java) {
