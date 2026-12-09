@@ -404,6 +404,12 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         )""")
     }
 
+    private fun netCashAdjustmentsAt(db: SQLiteDatabase, timestamp: Long): Double =
+        db.rawQuery(
+            "SELECT COALESCE(SUM(amount),0) FROM paper_cash_adjustments WHERE created_at<=?",
+            arrayOf(timestamp.toString())
+        ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
+
     fun cashAdjustments(): List<PaperCashAdjustment> =
         readableDatabase.rawQuery(
             "SELECT id,amount,reason,created_at,cash_after FROM paper_cash_adjustments ORDER BY created_at DESC",
@@ -456,9 +462,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             ).use { cursor ->
                 if (!cursor.moveToFirst()) null else cursor.getLong(0) to cursor.getString(1)
             }
-            check(checkpoint?.second == "READY") {
-                "Historical replay must be healthy before adjusting virtual cash."
-            }
+            val checkpointTime = checkpoint?.takeIf { it.second == "READY" }?.first
+                ?: throw IllegalStateException(
+                    "Historical replay must be healthy before adjusting virtual cash."
+                )
             val nextCash = account.first + amount
             require(account.first.isFinite() && nextCash.isFinite() && nextCash > 0.0) {
                 "The adjustment must leave a positive, finite cash balance."
@@ -466,7 +473,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             val lastSnapshotAt = db.rawQuery(
                 "SELECT COALESCE(MAX(timestamp),0) FROM paper_snapshots", null
             ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) }
-            val now = maxOf(System.currentTimeMillis(), lastSnapshotAt + 1L, checkpoint.first + 1L)
+            check(lastSnapshotAt < Long.MAX_VALUE && checkpointTime < Long.MAX_VALUE) {
+                "Stored market timestamps are out of range; cash adjustment stopped."
+            }
+            val now = maxOf(System.currentTimeMillis(), lastSnapshotAt + 1L, checkpointTime + 1L)
             val adjustment = PaperCashAdjustment(
                 id = UUID.randomUUID().toString(),
                 amount = amount,
@@ -1042,7 +1052,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     require(unrealized.isFinite() && exposure.isFinite() && equity.isFinite())
                     db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                         put("timestamp", marketTimeMillis); put("equity", equity)
-                        put("roi", equity / account.first - 1.0)
+                        put("roi", (equity - netCashAdjustmentsAt(db, marketTimeMillis)) / account.first - 1.0)
                         put("gross_exposure", exposure)
                     })
                 }
@@ -2108,7 +2118,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             ) { "Final account snapshot is invalid; trading stopped." }
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                 put("timestamp", marketTimeMillis); put("equity", finalEquity)
-                put("roi", finalEquity / initialCash - 1.0); put("gross_exposure", exposure)
+                put("roi", (finalEquity - netCashAdjustmentsAt(db, marketTimeMillis)) / initialCash - 1.0); put("gross_exposure", exposure)
             })
             db.setTransactionSuccessful()
             return PaperExecution(action, orderId != null, orderId, rationale)
@@ -2175,7 +2185,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             if (!equity.isFinite()) return false
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                 put("timestamp", now); put("equity", equity)
-                put("roi", equity / account.first - 1.0)
+                put("roi", (equity - netCashAdjustmentsAt(db, now)) / account.first - 1.0)
                 put("gross_exposure", grossExposure)
             })
             db.setTransactionSuccessful()
@@ -2400,7 +2410,9 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     ) { "Post-liquidation snapshot is invalid; liquidation stopped." }
                     db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                         put("timestamp", marketTimeMillis); put("equity", snapshotEquity)
-                        put("roi", if (initial > 0.0) snapshotEquity / initial - 1.0 else 0.0)
+                        put("roi", if (initial > 0.0) {
+                            (snapshotEquity - netCashAdjustmentsAt(db, marketTimeMillis)) / initial - 1.0
+                        } else 0.0)
                         put("gross_exposure", remainingGross)
                     })
                 }
