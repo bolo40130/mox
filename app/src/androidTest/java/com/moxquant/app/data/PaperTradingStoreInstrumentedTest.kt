@@ -1190,8 +1190,26 @@ class PaperTradingStoreInstrumentedTest {
             expectedReturn = 0.25
         )
         assertTrue(opened.executed)
-        val quantityBeforeFunding = store.positions().single().quantity
 
+        // Increase the same long before funding. The second opening fee and
+        // weighted entry must remain in this one position cycle.
+        store.updateSettings(store.settings().copy(positionFraction = 0.20))
+        val addedAt = openedAt + 1_000L
+        val added = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 50_500.0,
+            sourceOpenTime = addedAt,
+            marketTimeMillis = addedAt + 1L,
+            markPrices = mapOf("BTCUSDT" to 50_500.0),
+            expectedReturn = 0.25
+        )
+        assertTrue(added.executed)
+        assertTrue(kotlin.math.abs(store.positions().single().quantity) >
+            kotlin.math.abs(opened.let { store.positions().single().quantity }))
+
+        val quantityBeforeFunding = store.positions().single().quantity
         val fundingTime = openedAt + 2_000L
         val fundingPayment = store.applyFunding(
             "BTCUSDT",
@@ -1248,6 +1266,30 @@ class PaperTradingStoreInstrumentedTest {
             1e-8
         )
         assertEquals(fundingPayment, summary.fundingPnl, 1e-8)
+
+        // The entire open -> add -> funded partial reduction -> close sequence
+        // must reconcile to one auditable cycle without duplicating funding or fees.
+        val cycle = store.readableDatabase.rawQuery(
+            "SELECT net_pnl,fees,funding_pnl,closed_at,is_complete " +
+                "FROM paper_position_cycles WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            doubleArrayOf(
+                cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2),
+                cursor.getLong(3).toDouble(), cursor.getInt(4).toDouble()
+            )
+        }
+        assertEquals(1, store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_position_cycles WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+        assertEquals(summary.realizedPnl + summary.fundingPnl, cycle[0], 1e-7)
+        assertEquals(summary.fees, cycle[1], 1e-7)
+        assertEquals(summary.fundingPnl, cycle[2], 1e-8)
+        assertTrue(cycle[3] > 0.0)
+        assertEquals(1.0, cycle[4], 0.0)
+
         assertEquals(
             1,
             store.readableDatabase.rawQuery(
