@@ -12,11 +12,13 @@ internal object PaperSummaryCalculator {
         grossRealizedPnl: Double,
         fees: Double,
         fundingPnl: Double,
-        snapshotEquities: List<Double>
+        snapshotEquities: List<Double>,
+        netCashAdjustments: Double = 0.0
     ): PaperSummary? {
         if (!account.initialCash.isFinite() || account.initialCash <= 0.0 ||
             !account.cash.isFinite() || !grossRealizedPnl.isFinite() ||
-            !fees.isFinite() || fees < 0.0 || !fundingPnl.isFinite()
+            !fees.isFinite() || fees < 0.0 || !fundingPnl.isFinite() ||
+            !netCashAdjustments.isFinite()
         ) return null
 
         var unrealized = 0.0
@@ -32,7 +34,10 @@ internal object PaperSummaryCalculator {
         if (!unrealized.isFinite() || !grossExposure.isFinite()) return null
 
         val equity = account.cash + unrealized
-        if (!equity.isFinite() || equity <= 0.0) return null
+        val performanceEquity = equity - netCashAdjustments
+        if (!equity.isFinite() || equity <= 0.0 ||
+            !performanceEquity.isFinite() || performanceEquity <= 0.0
+        ) return null
 
         // The initial deposit anchors the first drawdown interval, while the
         // live mark-to-market equity is always the newest point. Otherwise a
@@ -44,10 +49,11 @@ internal object PaperSummaryCalculator {
             peak = max(peak, snapshotEquity)
             maxDrawdown = minOf(maxDrawdown, snapshotEquity / peak - 1.0)
         }
-        peak = max(peak, equity)
-        maxDrawdown = minOf(maxDrawdown, equity / peak - 1.0)
+        peak = max(peak, performanceEquity)
+        maxDrawdown = minOf(maxDrawdown, performanceEquity / peak - 1.0)
         val netRealizedPnl = grossRealizedPnl - fees
-        val roi = equity / account.initialCash - 1.0
+        // External deposits/withdrawals change cash, not trading performance.
+        val roi = performanceEquity / account.initialCash - 1.0
         if (!netRealizedPnl.isFinite() || !roi.isFinite() || !maxDrawdown.isFinite()) {
             return null
         }

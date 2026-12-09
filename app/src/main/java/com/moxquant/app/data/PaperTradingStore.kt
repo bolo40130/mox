@@ -24,6 +24,14 @@ data class PaperAccount(
     val autoSymbol: String?
 )
 
+data class PaperCashAdjustment(
+    val id: String,
+    val amount: Double,
+    val reason: String,
+    val createdAt: Long,
+    val cashAfter: Double
+)
+
 data class PaperAutomationStatus(
     val status: String,
     val lastAttemptAt: Long?,
@@ -120,7 +128,7 @@ data class ManualPaperCycleResult(
 
 /** Device-local virtual portfolio. This store has no broker or exchange order integration. */
 class PaperTradingStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "mox-paper.db", null, 10
+    context.applicationContext, "mox-paper.db", null, 11
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE paper_account (
@@ -196,6 +204,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         createPositionEventsTable(db)
         createSettingsTable(db)
         createAutomationStatusTable(db)
+        createCashAdjustmentsTable(db)
     }
 
     private fun createPositionEventsTable(db: SQLiteDatabase) {
@@ -381,6 +390,125 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "CREATE INDEX IF NOT EXISTS index_paper_position_events_symbol_time " +
                     "ON paper_position_events(symbol,event_time,event_order,id)"
             )
+        }
+        if (oldVersion < 11) createCashAdjustmentsTable(db)
+    }
+
+    private fun createCashAdjustmentsTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS paper_cash_adjustments (
+            id TEXT PRIMARY KEY,
+            amount REAL NOT NULL,
+            reason TEXT NOT NULL,
+            created_at INTEGER NOT NULL UNIQUE,
+            cash_after REAL NOT NULL
+        )""")
+    }
+
+    fun cashAdjustments(): List<PaperCashAdjustment> =
+        readableDatabase.rawQuery(
+            "SELECT id,amount,reason,created_at,cash_after FROM paper_cash_adjustments ORDER BY created_at DESC",
+            null
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(
+                    PaperCashAdjustment(
+                        id = cursor.getString(0),
+                        amount = cursor.getDouble(1),
+                        reason = cursor.getString(2),
+                        createdAt = cursor.getLong(3),
+                        cashAfter = cursor.getDouble(4)
+                    )
+                )
+            }
+        }
+
+    /**
+     * Adds or withdraws virtual cash without rewriting trade history.
+     * Adjustments are accepted only with automation off, no open positions and a
+     * healthy replay checkpoint, so they cannot silently alter an active margin wallet.
+     */
+    fun adjustCash(amount: Double, reason: String) {
+        require(amount.isFinite() && amount != 0.0) {
+            "Cash adjustment must be a finite, non-zero amount."
+        }
+        val cleanReason = reason.trim()
+        require(cleanReason.isNotEmpty() && cleanReason.length <= 200) {
+            "A reason of 1–200 characters is required."
+        }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val account = db.rawQuery(
+                "SELECT cash,auto_enabled FROM paper_account WHERE id=1", null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getDouble(0) to (cursor.getInt(1) == 1)
+            } ?: throw IllegalStateException("Create a virtual account before adjusting cash.")
+            check(!account.second) { "Disable automatic paper trading before adjusting cash." }
+            val openPositionCount = db.rawQuery(
+                "SELECT COUNT(*) FROM paper_positions", null
+            ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+            check(openPositionCount == 0) {
+                "Close all open positions before adjusting virtual cash."
+            }
+            val checkpoint = db.rawQuery(
+                "SELECT last_processed_market_time,status FROM offline_replay_checkpoint WHERE id=1",
+                null
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getLong(0) to cursor.getString(1)
+            }
+            check(checkpoint?.second == "READY") {
+                "Historical replay must be healthy before adjusting virtual cash."
+            }
+            val nextCash = account.first + amount
+            require(account.first.isFinite() && nextCash.isFinite() && nextCash > 0.0) {
+                "The adjustment must leave a positive, finite cash balance."
+            }
+            val lastSnapshotAt = db.rawQuery(
+                "SELECT COALESCE(MAX(timestamp),0) FROM paper_snapshots", null
+            ).use { cursor -> cursor.moveToFirst(); cursor.getLong(0) }
+            val now = maxOf(System.currentTimeMillis(), lastSnapshotAt + 1L, checkpoint.first + 1L)
+            val adjustment = PaperCashAdjustment(
+                id = UUID.randomUUID().toString(),
+                amount = amount,
+                reason = cleanReason,
+                createdAt = now,
+                cashAfter = nextCash
+            )
+            db.execSQL(
+                "UPDATE paper_account SET cash=? WHERE id=1",
+                arrayOf(nextCash)
+            )
+            db.insertOrThrow("paper_cash_adjustments", null, ContentValues().apply {
+                put("id", adjustment.id)
+                put("amount", adjustment.amount)
+                put("reason", adjustment.reason)
+                put("created_at", adjustment.createdAt)
+                put("cash_after", adjustment.cashAfter)
+            })
+            // With no positions and automation disabled, advancing the checkpoint
+            // prevents pre-adjustment empty-market history from being replayed later.
+            db.execSQL(
+                "UPDATE offline_replay_checkpoint SET last_processed_market_time=?,updated_at=?,status='READY' WHERE id=1",
+                arrayOf(now, now)
+            )
+            val netAdjustments = db.rawQuery(
+                "SELECT COALESCE(SUM(amount),0) FROM paper_cash_adjustments", null
+            ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
+            val performanceEquity = nextCash - netAdjustments
+            require(performanceEquity.isFinite() && performanceEquity > 0.0) {
+                "The adjustment would make performance equity invalid."
+            }
+            db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
+                put("timestamp", now)
+                put("equity", nextCash)
+                put("roi", performanceEquity / db.rawQuery(
+                    "SELECT initial_cash FROM paper_account WHERE id=1", null
+                ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) } - 1.0)
+                put("gross_exposure", 0.0)
+            })
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
@@ -624,7 +752,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             listOf(
                 "paper_positions", "paper_trades", "paper_decisions",
                 "paper_snapshots", "paper_funding_cursors", "paper_funding_payments",
-                "paper_position_events"
+                "paper_position_events", "paper_cash_adjustments"
             ).forEach { table -> db.delete(table, null, null) }
             db.insertOrThrow("paper_snapshots", null, ContentValues().apply {
                 put("timestamp", now); put("equity", initialCash)
@@ -2095,12 +2223,18 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 "SELECT COALESCE(SUM(payment),0) FROM paper_funding_payments", null
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getDouble(0) else 0.0 }
             val snapshotEquities = db.rawQuery(
-                "SELECT equity FROM paper_snapshots ORDER BY id", null
+                """SELECT s.equity - COALESCE((
+                    SELECT SUM(a.amount) FROM paper_cash_adjustments a
+                    WHERE a.created_at <= s.timestamp
+                ),0) FROM paper_snapshots s ORDER BY s.id""".trimIndent(), null
             ).use { cursor ->
                 buildList {
                     while (cursor.moveToNext()) add(cursor.getDouble(0))
                 }
             }
+            val netCashAdjustments = db.rawQuery(
+                "SELECT COALESCE(SUM(amount),0) FROM paper_cash_adjustments", null
+            ).use { cursor -> cursor.moveToFirst(); cursor.getDouble(0) }
             val result = PaperSummaryCalculator.calculate(
                 account = currentAccount,
                 positions = currentPositions,
@@ -2108,7 +2242,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 grossRealizedPnl = totals.first,
                 fees = totals.second,
                 fundingPnl = fundingPnl,
-                snapshotEquities = snapshotEquities
+                snapshotEquities = snapshotEquities,
+                netCashAdjustments = netCashAdjustments
             )
             db.setTransactionSuccessful()
             return result

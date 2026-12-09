@@ -99,6 +99,41 @@ class PaperSummaryTest {
     }
 
     @Test
+    fun externalCashDepositsDoNotArtificiallyIncreaseRoiOrHideDrawdown() {
+        val summary = PaperSummaryCalculator.calculate(
+            account = account.copy(cash = 1_450.0),
+            positions = emptyList(),
+            markPrices = emptyMap(),
+            grossRealizedPnl = 0.0,
+            fees = 0.0,
+            fundingPnl = 0.0,
+            snapshotEquities = listOf(1_000.0, 1_100.0, 1_450.0),
+            netCashAdjustments = 400.0
+        )
+
+        assertEquals(1_450.0, summary?.equity ?: 0.0, 1e-8)
+        assertEquals(0.05, summary?.roi ?: 0.0, 1e-8)
+        assertEquals(0.0, summary?.maxDrawdown ?: -1.0, 1e-8)
+    }
+
+    @Test
+    fun externalCashWithdrawalsDoNotCreateArtificialDrawdown() {
+        val summary = PaperSummaryCalculator.calculate(
+            account = account.copy(cash = 750.0),
+            positions = emptyList(),
+            markPrices = emptyMap(),
+            grossRealizedPnl = 0.0,
+            fees = 0.0,
+            fundingPnl = 0.0,
+            snapshotEquities = listOf(1_000.0, 750.0),
+            netCashAdjustments = -200.0
+        )
+
+        assertEquals(0.0, summary?.roi ?: -1.0, 1e-8)
+        assertEquals(0.0, summary?.maxDrawdown ?: -1.0, 1e-8)
+    }
+
+    @Test
     fun nonPositiveHistoricalEquityInvalidatesSummary() {
         val summary = PaperSummaryCalculator.calculate(
             account = account,
