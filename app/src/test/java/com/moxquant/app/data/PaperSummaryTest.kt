@@ -83,18 +83,19 @@ class PaperSummaryTest {
     }
 
     @Test
-    fun currentEquityHighSetsPeakBeforeSubsequentCurrentDrawdown() {
+    fun currentEquityDeclineFromHistoricalPeakContributesToDrawdown() {
         val summary = PaperSummaryCalculator.calculate(
-            account = account.copy(cash = 1_100.0),
+            account = account.copy(cash = 1_050.0),
             positions = emptyList(),
             markPrices = emptyMap(),
             grossRealizedPnl = 0.0,
             fees = 0.0,
             fundingPnl = 0.0,
-            snapshotEquities = listOf(1_000.0, 1_050.0)
+            snapshotEquities = listOf(1_000.0, 1_100.0)
         )
 
-        assertEquals(0.0, summary?.maxDrawdown ?: -1.0, 1e-8)
+        assertEquals(1_050.0, summary?.equity ?: 0.0, 1e-8)
+        assertEquals(1_050.0 / 1_100.0 - 1.0, summary?.maxDrawdown ?: 0.0, 1e-8)
     }
 
     @Test
