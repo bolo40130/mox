@@ -1985,4 +1985,103 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(1.0, cycle[4] as Double, 0.0)
     }
 
+    @Test
+    fun stopLossAfterAddsFundingAndPartialReductionReconcilesOnePositionCycle() {
+        val start = System.currentTimeMillis() + 10_000L
+        val initialCash = 10_000.0
+        store.createAccount(initialCash)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 5.0,
+                feesEnabled = true,
+                openFeeRate = 0.001,
+                closeFeeRate = 0.002,
+                stopLossPercent = 1.0,
+                maxExposureMultiple = 200.0
+            )
+        )
+
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.99,
+            price = 50_000.0, sourceOpenTime = start,
+            marketTimeMillis = start + 1L, expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+
+        store.updateSettings(store.settings().copy(positionFraction = 0.20))
+        val added = store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.99,
+            price = 50_000.0, sourceOpenTime = start + 1_000L,
+            marketTimeMillis = start + 1_001L,
+            markPrices = mapOf("BTCUSDT" to 50_000.0),
+            expectedReturn = 0.25
+        )
+        assertTrue(added.executed)
+        val quantityAfterAdd = store.positions().single().quantity
+        assertTrue(quantityAfterAdd > 0.0)
+
+        val fundingTime = start + 2_000L
+        val funding = store.applyFunding(
+            "BTCUSDT",
+            listOf(FundingObservation(fundingTime, 0.001, 50_000.0)),
+            50_000.0
+        )
+        assertTrue(funding < 0.0)
+        assertEquals(funding, store.positions().single().accumulatedFunding, 1e-8)
+
+        store.updateSettings(store.settings().copy(positionFraction = 0.05))
+        val partial = store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.99,
+            price = 50_000.0, sourceOpenTime = start + 3_000L,
+            marketTimeMillis = start + 3_001L,
+            markPrices = mapOf("BTCUSDT" to 50_000.0),
+            expectedReturn = 0.25
+        )
+        assertTrue(partial.executed)
+        val remaining = store.positions().single()
+        assertTrue(kotlin.math.abs(remaining.quantity) < quantityAfterAdd)
+        assertEquals(
+            funding * kotlin.math.abs(remaining.quantity / quantityAfterAdd),
+            remaining.accumulatedFunding,
+            1e-8
+        )
+
+        val stopTime = start + 4_000L
+        val stopped = store.closeStopLossPositions(
+            markPrices = mapOf("BTCUSDT" to 49_000.0),
+            marketTimeMillis = stopTime,
+            forcedStopPrices = mapOf("BTCUSDT" to 49_000.0)
+        )
+        assertEquals(listOf("BTCUSDT"), stopped)
+        assertTrue(store.positions().isEmpty())
+
+        val summary = requireNotNull(store.summary(emptyMap()))
+        assertEquals(
+            initialCash + summary.realizedPnl + summary.fundingPnl,
+            summary.cash,
+            1e-7
+        )
+        val cycle = store.readableDatabase.rawQuery(
+            "SELECT net_pnl,fees,funding_pnl,close_reason,is_complete " +
+                "FROM paper_position_cycles WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            arrayOf(
+                cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2),
+                cursor.getString(3), cursor.getInt(4).toDouble()
+            )
+        }
+        assertEquals(1, store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_position_cycles WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
+        assertEquals(summary.realizedPnl + summary.fundingPnl, cycle[0] as Double, 1e-6)
+        assertEquals(summary.fees, cycle[1] as Double, 1e-7)
+        assertEquals(summary.fundingPnl, cycle[2] as Double, 1e-8)
+        assertEquals("STOP_LOSS", cycle[3])
+        assertEquals(1.0, cycle[4] as Double, 0.0)
+    }
+
 }
