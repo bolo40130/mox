@@ -35,8 +35,8 @@ class MobileContextBuilderTest {
         assertEquals(ln(2.0), context.newsCount1h[1], 1e-9)
         assertEquals(ln(2.0), context.newsCount1h[2], 1e-9)
         assertTrue(context.markBasis[1] > 0.0)
-        assertEquals(0.0, context.crossAssetReturn1[1], 0.0)
-        assertEquals(0.01, context.crossAssetReturn1[2], 1e-9)
+        assertEquals(0.01, context.crossAssetReturn1[1], 1e-9)
+        assertEquals(51.0 / 50.5 - 1.0, context.crossAssetReturn1[2], 1e-9)
     }
     @Test
     fun crossAssetReturnsDoNotBridgeMissingCandleIntervals() {
@@ -66,6 +66,50 @@ class MobileContextBuilderTest {
         assertEquals(0.0, context.crossAssetReturn1[22], 0.0)
         assertEquals(0.0, context.crossAssetReturn12[22], 0.0)
         assertEquals(0.0, context.crossAssetCorrelation20[22], 0.0)
+    }
+
+
+    @Test
+    fun contextUsesOnlyObservationsAvailableByPrimaryCandleClose() {
+        val primary = listOf(
+            Candle(1_000L, 100.0, 101.0, 99.0, 100.0, 10.0, 1_999L),
+            Candle(2_000L, 100.0, 102.0, 99.0, 101.0, 12.0, 2_999L),
+            Candle(3_000L, 101.0, 103.0, 100.0, 102.0, 14.0, 3_999L)
+        )
+        val news = listOf(
+            NewsHeadline("future", "feed", "Not yet published", "https://example.com", 2_500L, "BTC", 1.0)
+        )
+        val paired = primary.map { candle ->
+            candle.copy(
+                open = candle.open / 2.0,
+                high = candle.high / 2.0,
+                low = candle.low / 2.0,
+                close = candle.close / 2.0
+            )
+        }
+
+        val context = MobileContextBuilder.build(
+            primary, "BTC", emptyList(), emptyList(), news, paired
+        )
+
+        assertEquals(0.0, context.newsCount1h[0], 0.0)
+        assertEquals(0.0, context.newsCount1h[1], 0.0)
+        assertEquals(ln(2.0), context.newsCount1h[2], 1e-9)
+        assertEquals(0.0, context.crossAssetReturn1[0], 0.0)
+        assertEquals(0.01, context.crossAssetReturn1[1], 1e-9)
+
+        val changedFuture = paired.mapIndexed { index, candle ->
+            if (index <= 1) candle else candle.copy(
+                open = candle.open * 10.0,
+                high = candle.high * 10.0,
+                low = candle.low * 10.0,
+                close = candle.close * 10.0
+            )
+        }
+        val unchangedPrefix = MobileContextBuilder.build(
+            primary, "BTC", emptyList(), emptyList(), emptyList(), changedFuture
+        )
+        assertEquals(context.crossAssetReturn1[1], unchangedPrefix.crossAssetReturn1[1], 0.0)
     }
 
 }

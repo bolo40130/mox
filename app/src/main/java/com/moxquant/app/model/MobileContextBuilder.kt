@@ -81,8 +81,10 @@ object MobileContextBuilder {
             return true
         }
 
+        // Features are evaluated after the primary candle closes. All external
+        // observations and paired-market bars must be available by this instant.
         candles.forEachIndexed { index, candle ->
-            val time = candle.openTime
+            val time = candle.closeTime
             while (otherIndex + 1 < other.size && other[otherIndex + 1].closeTime <= time) otherIndex++
             val alignedIndex = if (otherIndex >= 0 && otherIntervalMillis != null &&
                 time - other[otherIndex].closeTime <= otherIntervalMillis) otherIndex else -1

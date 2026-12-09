@@ -350,8 +350,8 @@ object MobileQuantModel {
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val samples = buildSamples(ordered, horizon, context)
         require(
-            hasPairedCandleAt(ordered[samples.first().candleIndex].openTime, otherAssetCandles, intervalMillis) &&
-                hasPairedCandleAt(ordered[samples.last().candleIndex].openTime, otherAssetCandles, intervalMillis)
+            hasPairedCandleAt(ordered[samples.first().candleIndex].closeTime, otherAssetCandles, intervalMillis) &&
+                hasPairedCandleAt(ordered[samples.last().candleIndex].closeTime, otherAssetCandles, intervalMillis)
         ) { "Paired-market history must cover the full training and evaluation range" }
         // 100 non-overlapping outcome windows per calibration, validation and holdout
         // slice. This is a minimum evidence floor, not a claim that market outcomes
@@ -633,8 +633,8 @@ object MobileQuantModel {
         val marketContexts = mobileMarketContexts(ordered)
         val samples = buildSamples(ordered, horizon, context)
         if (samples.isEmpty() ||
-            !hasPairedCandleAt(ordered[samples.first().candleIndex].openTime, otherAssetCandles, intervalMillis) ||
-            !hasPairedCandleAt(ordered[samples.last().candleIndex].openTime, otherAssetCandles, intervalMillis)
+            !hasPairedCandleAt(ordered[samples.first().candleIndex].closeTime, otherAssetCandles, intervalMillis) ||
+            !hasPairedCandleAt(ordered[samples.last().candleIndex].closeTime, otherAssetCandles, intervalMillis)
         ) return null
         if (samples.size < max(700, 500 + 10 * horizon)) return null
         val trainEnd = (samples.size * .65).toInt().coerceIn(350, samples.size - 250)
@@ -807,7 +807,7 @@ object MobileQuantModel {
             !hasRegularIntervals(otherAssetCandles)) return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (model.asset != asset || model.horizon != horizon || model.intervalMillis != intervalMillis) return null
-        if (!hasPairedCandleAt(ordered.last().openTime, otherAssetCandles, intervalMillis)) return null
+        if (!hasPairedCandleAt(ordered.last().closeTime, otherAssetCandles, intervalMillis)) return null
         if (!hasContiguousWindow(ordered, ordered.lastIndex, 50, 0, intervalMillis)) return null
         val context = MobileContextBuilder.build(ordered, asset, fundingRows, openInterestRows, newsRows, otherAssetCandles)
         val xRaw = featureAt(ordered, ordered.size - 1, prepare(ordered, context)) ?: return null
@@ -1005,14 +1005,14 @@ object MobileQuantModel {
     }
 
     private fun hasPairedCandleAt(
-        targetOpenTime: Long,
+        decisionCloseTime: Long,
         pairedCandles: List<Candle>,
         intervalMillis: Long
     ): Boolean {
         val latestCompleted = pairedCandles.asSequence()
-            .filter { it.closeTime <= targetOpenTime }
+            .filter { it.closeTime <= decisionCloseTime }
             .maxOfOrNull { it.closeTime } ?: return false
-        return targetOpenTime - latestCompleted in 0L..intervalMillis
+        return decisionCloseTime - latestCompleted in 0L..intervalMillis
     }
 
     private fun hasRegularIntervals(candles: List<Candle>): Boolean {
