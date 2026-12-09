@@ -1297,6 +1297,42 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun cashDepositCannotHideDrawdownFromAutomaticTradingGuard() {
+        store.createAccount(10_000.0)
+        // Establish an 11,000 performance-equity peak before the external deposit.
+        val peakTime = requireNotNull(store.replayCheckpoint()).lastProcessedMarketTime + 1_000L
+        store.writableDatabase.insertOrThrow(
+            "paper_snapshots",
+            null,
+            android.content.ContentValues().apply {
+                put("timestamp", peakTime)
+                put("equity", 11_000.0)
+                put("roi", 0.10)
+                put("gross_exposure", 0.0)
+            }
+        )
+
+        store.adjustCash(10_000.0, "Large external deposit")
+        // Raw cash equity is 19,000, but after removing the 10,000 deposit
+        // performance equity is only 9,000: an 18.18% drawdown from the peak.
+        store.writableDatabase.execSQL("UPDATE paper_account SET cash=19000.0 WHERE id=1")
+
+        val result = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 50_000.0,
+            sourceOpenTime = peakTime + 10_000L,
+            marketTimeMillis = peakTime + 10_001L,
+            expectedReturn = 0.25
+        )
+
+        assertFalse("A cash deposit must not mask a drawdown beyond the 15% guard.", result.executed)
+        assertTrue(result.message.contains("drawdownHalt=true"))
+        assertTrue(store.positions().isEmpty())
+    }
+
+    @Test
     fun cashDepositIsAuditedAndExcludedFromPerformanceReturn() {
         store.createAccount(10_000.0)
 

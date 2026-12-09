@@ -1932,13 +1932,30 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 throw IllegalStateException("Virtual equity is invalid or depleted; trading stopped.")
             }
 
+            // Drawdown protection must use the same external-cash-flow-neutral
+            // equity series as the account summary. Raw snapshots contain deposits
+            // and withdrawals, so comparing them directly can hide real trading losses.
+            val netCashAdjustments = netCashAdjustmentsAt(db, Long.MAX_VALUE)
+            val performanceEquity = equity - netCashAdjustments
+            require(performanceEquity.isFinite() && performanceEquity > 0.0) {
+                "Cash-flow-adjusted performance equity is invalid; trading stopped."
+            }
             val highWatermark = db.rawQuery(
-                "SELECT COALESCE(MAX(equity),?) FROM paper_snapshots", arrayOf(initialCash.toString())
-            ).use { cursor -> if (cursor.moveToFirst()) max(initialCash, cursor.getDouble(0)) else initialCash }
+                """SELECT MAX(s.equity - COALESCE((
+                    SELECT SUM(a.amount) FROM paper_cash_adjustments a
+                    WHERE a.created_at <= s.timestamp
+                ),0)) FROM paper_snapshots s""".trimIndent(),
+                null
+            ).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                    max(initialCash, cursor.getDouble(0))
+                } else initialCash
+            }
             require(highWatermark.isFinite() && highWatermark > 0.0) {
                 "Account equity history is invalid; trading stopped."
             }
-            val drawdownHalt = equity / highWatermark - 1.0 <= -(saved.drawdownGuardPercent / 100.0)
+            val drawdownHalt =
+                performanceEquity / highWatermark - 1.0 <= -(saved.drawdownGuardPercent / 100.0)
             // Liquidation is settled by the shared mark-price risk pass before this
             // executor is called. Signal mapping must not fabricate a second trigger.
             val normalizedSignal = signal.uppercase()
