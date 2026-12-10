@@ -21,7 +21,7 @@ State: Phase 2 parallel development; runtime verification remains frozen.
 | M4 Paper ledger | PARTIAL — active | PaperTradingStore.kt, PaperSummaryCalculator.kt, PaperTradingStoreInstrumentedTest.kt and migration regression source | Existing scenarios cover add/reduce/reverse, funding, liquidation, stop loss, rollback, account reset and cycle totals. Found and corrected v11→v12 migration seeding that copied legacy accumulated funding into `funding_pnl` but left `net_pnl` at zero; new migration regression source checks `net_pnl = gross_realized_pnl - fees + funding_pnl` and keeps the migrated cycle incomplete. Execution remains NOT RUN. Full transaction/migration audit remains open. |
 | M5 Offline replay | PARTIAL — active | OfflineReplayPlanner.kt, OfflineReplayCoordinator.kt, PaperTradingStore.applySynchronizedReplayBatch/settleReplayFrame/checkpoint CAS, replay instrumentation cases | Confirmed synchronized trade/mark bars, funding history coverage and strict event ordering are validated before writes; each bounded ledger batch and its watermark update commit atomically, while account-generation guards reject stale batches after reset. Remaining work: full cursor semantics across all live/replay transitions and failure-injection matrix. |
 | M6 Workers and lifecycle | PARTIAL — active | PaperTradingWorker.kt, MainActivity.kt WorkManager scheduling and startup lifecycle | Market/news workers use connected-network periodic schedules; paper worker uses 15-minute periodic work with connected constraint and exponential retry, checks persisted automation state after replay, and rejects stale marks for open positions. Fixed startup catch-up being gated on opening page 4: replay now starts on app launch, retains page-entry retry, and serializes concurrent triggers with a coroutine Mutex in 13a431bdfe4755a6b94d9fd822dab7974e430057. Still need full interruption/process-death and worker-state transition audit. |
-| M7 UI and interaction | NOT STARTED — review queued | MainActivity.kt structure and page declarations | Single source file is about 2,800 lines and contains app shell, state refresh and several page composables. Need per-page action/state/persistence audit and UI test-gap mapping. |
+| M7 UI and interaction | PARTIAL — active | MainActivity.kt app shell, PaperTradingPage, MarketPage, NewsPage, ForecastPage, HistoryPage and SettingsPage | Traced primary market symbol/interval/refresh, news refresh/translation, forecast train/record, history filters/backtest, paper account/adjustment/reset/risk settings/automation/manual decision, and settings language/history/derivatives sync actions to real callbacks and persistence/work APIs. Corrected the storage label from Room/SQLite to SQLiteOpenHelper to match the actual database implementation. No empty primary click callbacks found in the inspected page ranges. Remaining: full state/error/loading review, accessibility and interaction edge cases, and UI test-gap mapping. No runtime interaction test executed. |
 | M8 Build and release | PARTIAL — static config only | settings.gradle.kts, root build.gradle.kts, app/build.gradle.kts, manifest, ProGuard rules, Android README | One Gradle app module; compileSdk 35, minSdk 26, targetSdk 35, Java 17, AGP 8.7.3, Kotlin 2.0.21; release minification enabled. Manifest declares INTERNET and ACCESS_NETWORK_STATE only; no exchange-account or order permission. No explicit release signing configuration was found in the inspected app Gradle file. ProGuard currently keeps the entire app data package. Build/package verification remains NOT RUN. |
 
 ## M1 defect record
@@ -57,6 +57,18 @@ State: Phase 2 parallel development; runtime verification remains frozen.
 **Regression test source:**
 - `orderEstimateRejectsFiniteInputsThatOverflowNotionalOrQuantity`
 - `liquidationCheckRejectsFiniteInputsThatOverflowMarkNotional`
+
+**Execution:** NOT RUN (frozen).
+
+## M7 UI interaction review note
+
+**Scope inspected:** App navigation and page dispatch; market symbol/interval selection and refresh; news refresh, filter and translation actions; forecast horizon, local training and forecast recording; history filters and holdout backtest; paper account creation, cash adjustment, reset confirmation, risk-setting save, automation switch, manual AI decision and refresh; settings language, history range, market-history sync and derivatives sync.
+
+**Static finding:** The inspected primary actions are wired to state updates, local persistence, repository operations or WorkManager scheduling. No empty primary `onClick` callbacks were found in the inspected ranges. This is a source trace only and does not establish that the controls behave correctly at runtime.
+
+**Correction:** The Settings page previously described storage as "Room / SQLite" although the account store is implemented with Android `SQLiteOpenHelper`. The label now accurately identifies `SQLiteOpenHelper`.
+
+**Remaining:** Complete loading/error-state and state-restoration review, accessibility and edge-case review, plus UI test-gap mapping.
 
 **Execution:** NOT RUN (frozen).
 

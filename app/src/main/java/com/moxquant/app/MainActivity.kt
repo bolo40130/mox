@@ -2715,7 +2715,7 @@ private fun SettingsPage(
         SettingRow(if (isEnglish) "Device" else "设备", "ROG Phone 7 · Snapdragon 8 Gen 2")
         SettingRow(if (isEnglish) "Architecture" else "应用架构", "Native Android · Kotlin · Jetpack Compose")
         SettingRow(if (isEnglish) "Market source" else "行情来源", "Binance USDⓈ-M public REST API")
-        SettingRow(if (isEnglish) "Storage" else "数据存储", "Room / SQLite · On-device")
+        SettingRow(if (isEnglish) "Storage" else "数据存储", "SQLiteOpenHelper · On-device")
         SettingRow(if (isEnglish) "Background refresh" else "后台刷新", if (isEnglish) "Network constrained · every 15 minutes" else "网络可用时 · 每 15 分钟")
         SettingRow(if (isEnglish) "Permissions" else "权限", if (isEnglish) "Internet only · no exchange API key" else "仅网络访问 · 不需要交易所 API 密钥")
         SettingRow(if (isEnglish) "Trading" else "交易权限", if (isEnglish) "Paper trading only · no real orders" else "仅虚拟模拟交易 · 不发送真实订单")
