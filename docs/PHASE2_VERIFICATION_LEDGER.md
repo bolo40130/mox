@@ -321,3 +321,10 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Replaced the broad `runCatching` with explicit exception handling: `CancellationException` is rethrown immediately; ordinary network/cache-save exceptions remain eligible for the existing fresh-cache fallback. The outer worker cancellation handler remains responsible for recording interruption and rethrowing.
 - `MarketSyncWorker` and `NewsSyncWorker` were also inspected; both already rethrow cancellation at their local/outer catch boundaries. No new worker test harness was added because the current project does not include one; a dedicated worker cancellation test remains a Phase 3 test-preparation item.
 - Static source review only. Worker execution, unit/instrumentation tests, Gradle/build and emulator/device verification remain NOT RUN under the Phase 2 freeze.
+
+
+## M1 Prevent stale order-book spread from inheriting WebSocket Mark Price freshness
+
+- Follow-up audit found that MainActivity persisted a combined MarketTicker after each throttled WebSocket Mark Price update. Although `updatedAt` now correctly used exchange event time, the ticker's `spreadBps` still came from the earlier REST depth snapshot. This could make an old order-book spread appear as fresh as the new Mark Price to PaperTradingWorker and manual execution.
+- Added `spreadAfterMarkPriceStreamUpdate()`: when a valid Mark Price stream event advances the freshness watermark, the cached spread is invalidated to null because the stream event carries no bid/ask book. The next successful REST ticker/depth refresh repopulates it. A stream event with missing/invalid event time does not clear or refresh the persisted quote state.
+- Added unit-test source `markPriceStreamInvalidatesPreviouslyCachedOrderBookSpread` for valid event invalidation and invalid-event preservation. Static review only; tests/build remain NOT RUN under the Phase 2 freeze.

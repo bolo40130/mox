@@ -478,6 +478,9 @@ private fun MoxApp() {
                         markPrice = update.markPrice ?: current.markPrice,
                         indexPrice = update.indexPrice ?: current.indexPrice,
                         fundingRate = update.fundingRate ?: current.fundingRate,
+                        spreadBps = spreadAfterMarkPriceStreamUpdate(
+                            current.spreadBps, update.markPrice, update.markUpdatedAt ?: 0L
+                        ),
                         // Only a mark-price stream event refreshes mark-price freshness.
                         // Ticker/kline events must not make an old mark price look current.
                         updatedAt = if (update.markPrice != null && update.markUpdatedAt != null) {

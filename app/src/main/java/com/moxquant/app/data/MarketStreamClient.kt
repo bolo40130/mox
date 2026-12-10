@@ -169,3 +169,13 @@ internal fun shouldDeliverMarketStreamUpdate(
 /** Exchange event time is required before a stream mark may refresh risk freshness. */
 internal fun markPriceEventTimestamp(markPrice: Double?, eventTimeMillis: Long): Long? =
     eventTimeMillis.takeIf { markPrice != null && markPrice.isFinite() && markPrice > 0.0 && it > 0L }
+
+/**
+ * A mark-price stream event does not contain the order book. Once it advances the
+ * ticker freshness watermark, the previously cached spread must no longer appear fresh.
+ */
+internal fun spreadAfterMarkPriceStreamUpdate(
+    currentSpreadBps: Double?,
+    markPrice: Double?,
+    eventTimeMillis: Long
+): Double? = if (markPriceEventTimestamp(markPrice, eventTimeMillis) != null) null else currentSpreadBps

@@ -64,6 +64,13 @@ class MarketStreamClientTest {
     }
 
     @Test
+    fun markPriceStreamInvalidatesPreviouslyCachedOrderBookSpread() {
+        assertTrue(spreadAfterMarkPriceStreamUpdate(3.5, 50_000.0, 1_700_000_000_000L) == null)
+        assertTrue(spreadAfterMarkPriceStreamUpdate(3.5, 50_000.0, 0L) == 3.5)
+        assertTrue(spreadAfterMarkPriceStreamUpdate(null, 50_000.0, 1_700_000_000_000L) == null)
+    }
+
+    @Test
     fun currentSocketAndCallbackMayReceiveTheirQueuedUpdate() {
         val socket = Any()
         val callback = Any()
