@@ -131,6 +131,7 @@ private fun MoxApp() {
     var paperAccount by remember { mutableStateOf<PaperAccount?>(null) }
     var paperSettings by remember { mutableStateOf(PaperTradingSettings()) }
     var paperSummary by remember { mutableStateOf<PaperSummary?>(null) }
+    var paperMarkTickers by remember { mutableStateOf(emptyMap<String, MarketTicker>()) }
     var paperPositions by remember { mutableStateOf(emptyList<PaperPosition>()) }
     var paperTrades by remember { mutableStateOf(emptyList<PaperTrade>()) }
     var paperDecisions by remember { mutableStateOf(emptyList<PaperDecision>()) }
@@ -208,7 +209,8 @@ private fun MoxApp() {
             // Merely opening or refreshing this screen must never mutate the paper ledger.
             currentTickers.mapValues { it.value.markPrice } to positionMarksFresh
         }
-        val prices = marketSnapshot.first
+        val prices = marketSnapshot.first.mapValues { it.value.markPrice }
+        paperMarkTickers = marketSnapshot.first
         paperOpenPositionMarksFresh = marketSnapshot.second
         val snapshot = withContext(Dispatchers.IO) {
             val account = paperStore.account()
@@ -804,6 +806,7 @@ private fun MoxApp() {
                     },
                     positions = paperPositions,
                     trades = paperTrades, decisions = paperDecisions, forecast = mobileForecast,
+                    markTickers = paperMarkTickers,
                     markPrice = state.ticker?.let { ticker ->
                         ticker.markPrice.takeIf { price ->
                             price.isFinite() && price > 0.0 &&
@@ -1119,6 +1122,7 @@ private fun PaperTradingPage(
     decisions: List<PaperDecision>,
     forecast: MobileForecast?,
     markPrice: Double?,
+    markTickers: Map<String, MarketTicker>,
     initialCapital: String,
     onInitialCapital: (String) -> Unit,
     adjustmentAmount: String,
@@ -1197,7 +1201,7 @@ private fun PaperTradingPage(
                         PaperMetric(if (isEnglish) "Unrealized PnL" else "未实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.unrealizedPnl) } ?: "—")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PaperMetric(if (isEnglish) "Realized PnL" else "净已实现盈亏", value?.let { String.format(Locale.US, "%+.2f", it.realizedPnl) } ?: "—")
+                        PaperMetric(if (isEnglish) "Realized · after fees, excl. funding" else "已实现盈亏（扣手续费，不含资金费）", value?.let { String.format(Locale.US, "%+.2f", it.realizedPnl) } ?: "—")
                         PaperMetric(if (isEnglish) "Fees" else "手续费", value?.let { compact(it.fees) } ?: "—")
                         PaperMetric(if (isEnglish) "Max drawdown" else "最大回撤", value?.let { String.format(Locale.US, "%.2f%%", it.maxDrawdown * 100) } ?: "—")
                     }
@@ -1538,6 +1542,26 @@ private fun PaperTradingPage(
                             Text(position.symbol, color = TextMain, fontWeight = FontWeight.SemiBold)
                             Text((if (isEnglish) "Entry " else "均价 ") + formatPrice(position.averageEntry) + " · " + position.leverage + "x",
                                 color = TextMuted, fontSize = 10.sp)
+                            val positionTicker = markTickers[position.symbol]?.takeIf { ticker ->
+                                val age = System.currentTimeMillis() - ticker.updatedAt
+                                ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
+                                    age in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                            }
+                            val positionMark = positionTicker?.markPrice
+                            val positionUnrealized = positionMark?.let { mark ->
+                                (position.quantity * (mark - position.averageEntry)).takeIf { it.isFinite() }
+                            }
+                            Text(
+                                if (positionMark == null || positionUnrealized == null) {
+                                    if (isEnglish) "Mark / unrealized PnL unavailable · waiting for fresh mark price" else "标记价格 / 未实现盈亏暂不可用 · 等待新鲜 Mark Price"
+                                } else {
+                                    (if (isEnglish) "Mark " else "标记价 ") + formatPrice(positionMark) +
+                                        (if (isEnglish) " · uPnL " else " · 未实现盈亏 ") +
+                                        String.format(Locale.US, "%+.2f", positionUnrealized)
+                                },
+                                color = if (positionUnrealized == null) Gold else if (positionUnrealized >= 0.0) Up else Down,
+                                fontSize = 9.sp
+                            )
                             val liquidationEstimate = runCatching {
                                 PaperRiskRules.estimateLiquidationPrice(
                                     quantity = position.quantity,
@@ -1581,7 +1605,7 @@ private fun PaperTradingPage(
                             color = TextMuted, fontSize = 9.sp)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text((if (isEnglish) "Net PnL " else "净盈亏 ") + String.format(Locale.US, "%+.2f", trade.realizedPnl - trade.fee), color = TextMain, fontSize = 10.sp)
+                        Text((if (isEnglish) "Trade PnL · after fee" else "成交净盈亏（已扣手续费）") + " " + String.format(Locale.US, "%+.2f", trade.realizedPnl - trade.fee), color = TextMain, fontSize = 10.sp)
                         Text((if (isEnglish) "Fee " else "手续费 ") + String.format(Locale.US, "%.3f", trade.fee), color = TextMuted, fontSize = 9.sp)
                     }
                 }

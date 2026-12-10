@@ -190,3 +190,16 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - Cross-checked the accounting paths for normal fills, partial reductions, reversals, stop-loss exits, liquidation, funding allocation, and cash adjustments against the position-cycle invariant `net_pnl = gross_realized_pnl - fees + funding_pnl`. Existing instrumentation sources cover the principal lifecycle combinations and cash/equity reconciliation.
 - Added a JVM regression source confirming short-position unrealized PnL uses signed quantity while gross exposure remains absolute.
 - No further confirmed accounting defect was found in the reviewed paths. This is a static review, not runtime verification. Unit/instrumentation tests and Gradle/build remain NOT RUN under the Phase 2 freeze.
+
+## M7 account and open-position display semantics review
+
+- Parent/candidate reviewed: `f37aac4224a9538c4e27d183028ddd723ab7859e`.
+- Updated `app/src/main/java/com/moxquant/app/MainActivity.kt`:
+  - The account-level realized-PnL metric is explicitly labeled as after fees and excluding funding. The underlying `PaperSummary.realizedPnl` remains `SUM(trade.realized_pnl) - SUM(trade.fee)`; funding remains a separate account metric and is already included in cash/equity.
+  - Per-fill history is labeled as trade PnL after its fee, avoiding the implication that position-cycle funding has been allocated to each individual fill.
+  - Open-position cards now show each symbol's mark price and signed mark-to-market unrealized PnL using only cached mark tickers that still pass the existing freshness limit at render time. If no fresh mark is available, the UI explicitly says mark/uPnL is unavailable rather than showing stale or fabricated values.
+- Static review only: data flow and arithmetic inspected; no accounting formula or persistence schema changed.
+- Test source: no new test required for these presentation-only label/data-binding changes; existing `PaperSummaryCalculatorTest` and `PaperSummaryTest` cover signed short-position mark-to-market arithmetic.
+- Targeted tests: NOT RUN (Phase 2 freeze).
+- Regression tests: NOT RUN.
+- Gradle/build/lint/CI/APK/device verification: NOT RUN.
