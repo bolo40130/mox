@@ -36,6 +36,18 @@ Track verification as separate levels; never treat one as proof of another:
 - When a later change fails, rerun the failing test and the smallest relevant regression set; do not rerun unrelated verified suites without a reason.
 - If a test or build has not actually run, label it NOT RUN. Static inspection is not a passing test.
 
+## 3A. Verification and build-result reuse
+
+Use a dependency-aware verification cache instead of repeating unchanged work.
+
+- Give every verification result an exact identity: commit/tree, changed-file set, test target or build variant, dependency graph/lock state, Gradle wrapper and plugin versions, JDK/SDK/toolchain, relevant environment/configuration, and command.
+- A prior PASS may be reused only when every input that can affect that result is unchanged. Record the source commit and input fingerprint; otherwise mark the result stale and rerun the smallest affected scope.
+- For tests, map changed production files to direct tests and transitive callers. Rerun affected tests and regression boundaries; retain unrelated PASS results only when their dependency closure is unchanged.
+- For Android builds, Gradle incremental compilation/build cache may reuse outputs only through Gradle's input/output validation. Do not copy APKs, class files, generated sources or native outputs between different input fingerprints.
+- Reuse of an incremental compile is not proof of a clean release build. At the final immutable release candidate, perform the designated clean/controlled build and inspect the resulting artifact once.
+- Never transfer a PASS between different branches/trees merely because filenames or commit messages look similar. Detached commits are identified by their exact tree and ancestry.
+- Record reusable results as REUSED with the original PASS evidence and matching fingerprint; do not relabel an unexecuted check as PASS.
+
 ## 4. Data, state, and failure safety
 
 - Treat persistence, migrations, idempotency, retries, cancellation, concurrency, and process restarts as first-class behavior.

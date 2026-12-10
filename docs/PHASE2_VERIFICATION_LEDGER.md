@@ -90,6 +90,12 @@ State: Phase 2 parallel development; runtime verification remains frozen.
 
 **Execution:** NOT RUN (frozen). The source change has not been compiled or exercised on device.
 
+## Verification reuse policy
+
+For every future PASS, record the exact commit/tree, command, test/build target, dependency/toolchain fingerprint and environment. Unchanged dependency closures may reuse that result; changed closures invalidate only their affected checks. Gradle's own incremental build cache may reuse outputs when Gradle validates all declared inputs. Reuse never substitutes for the final immutable-candidate release build and artifact inspection.
+
+Late-phase parallel build is authorized only after all near-end entry criteria in MOX_MODULE_WORKSTREAMS.md are met and Phase 3 is explicitly opened. Until then all execution below remains NOT RUN and prohibited.
+
 ## Build and test execution ledger
 
 | Verification | Status | Reason |

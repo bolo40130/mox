@@ -285,6 +285,27 @@ Parallel lanes are based on file ownership and dependency boundaries, not on ind
 6. Build configuration may be statically reviewed and prepared, but build execution remains deferred.
 7. Every patch is reviewed against its parent and complete diff; no detached commit is described as merged.
 
+## 4A. Late-phase parallel development and build policy
+
+The user-approved late-phase workflow is to overlap remaining development with controlled verification/build work, without allowing a moving source tree to invalidate the result.
+
+**Near-end entry criteria (all required):**
+1. M1–M8 have implementation checklists and each remaining item is bounded and owned.
+2. No unresolved critical static-review finding remains in ledger, risk, replay, data-quality or startup paths.
+3. Shared public interfaces, database schema and accounting/replay semantics are frozen for the candidate.
+4. Targeted test sources and the changed-file → test-target map are ready.
+5. A candidate commit/tree and its ancestry have been recorded; active refs remain untouched.
+
+**Parallel execution after explicit Phase 3 transition:**
+- Freeze an immutable candidate tree for verification/build.
+- Continue non-overlapping feature work on a separate detached candidate chain while the frozen candidate's targeted tests and debug/build checks run.
+- Do not edit the frozen candidate or silently treat later commits as covered by its results.
+- If a change touches a compiled module or dependency closure, invalidate only the affected cached verification outputs and rerun the smallest necessary checks.
+- Keep one integration owner for shared hotspots (PaperTradingStore.kt, MainActivity.kt, MobileQuantModel.kt, schema and replay ordering).
+- A release build must use a final immutable source tree after integration. The earlier parallel debug/incremental build is diagnostic and cannot replace final release artifact inspection.
+
+**Current state:** This policy does not itself lift the current Phase 2 freeze. Until the Phase 3 transition is explicitly recorded, no tests, Gradle tasks, Android builds, lint, CI, pushes, merges or branch-ref movement may run.
+
 ## 5. Phase gates and verification sequence
 
 ### Phase 2 — Parallel feature completion (current)
