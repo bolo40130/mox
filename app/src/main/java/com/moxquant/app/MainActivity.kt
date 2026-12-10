@@ -207,7 +207,7 @@ private fun MoxApp() {
             // Dashboard refresh is intentionally read-only: funding, liquidation and
             // equity snapshots are advanced only by an explicit market settlement cycle.
             // Merely opening or refreshing this screen must never mutate the paper ledger.
-            currentTickers.mapValues { it.value.markPrice } to positionMarksFresh
+            currentTickers to positionMarksFresh
         }
         val prices = marketSnapshot.first.mapValues { it.value.markPrice }
         paperMarkTickers = marketSnapshot.first

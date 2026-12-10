@@ -203,3 +203,5 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - Targeted tests: NOT RUN (Phase 2 freeze).
 - Regression tests: NOT RUN.
 - Gradle/build/lint/CI/APK/device verification: NOT RUN.
+
+- Follow-up static diff check corrected the refresh snapshot to retain the validated `MarketTicker` objects (including `updatedAt`) while deriving the summary calculator's price-only map separately. This preserves freshness checks in the per-position UI.
