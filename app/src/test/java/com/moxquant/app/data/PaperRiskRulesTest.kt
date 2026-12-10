@@ -609,6 +609,38 @@ class PaperRiskRulesTest {
         org.junit.Assert.assertEquals(100.5025, price!!, 0.001)
     }
 
+    @Test fun orderEstimateRejectsFiniteInputsThatOverflowNotionalOrQuantity() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.estimate(
+                equity = Double.MAX_VALUE,
+                entryPrice = 50_000.0,
+                side = 1,
+                config = PaperRiskConfig(positionFraction = 1.0, leverage = 200.0)
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.estimate(
+                equity = 1.0,
+                entryPrice = 1.0e-320,
+                side = -1,
+                config = PaperRiskConfig(positionFraction = 1.0, leverage = 1.0)
+            )
+        }
+    }
+
+    @Test fun liquidationCheckRejectsFiniteInputsThatOverflowMarkNotional() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.isLiquidationBreached(
+                quantity = 1.0e308,
+                entryPrice = 100.0,
+                markPrice = 1.0e308,
+                leverage = 10.0,
+                maintenanceMarginRate = 0.005,
+                isolatedMargin = 10.0
+            )
+        }
+    }
+
     @Test fun liquidationFeeSumOverflowIsRejectedBeforeSettlement() {
         assertThrows(IllegalArgumentException::class.java) {
             PaperRiskRules.settleIsolatedLiquidation(

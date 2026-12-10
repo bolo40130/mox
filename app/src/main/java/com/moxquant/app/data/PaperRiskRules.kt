@@ -403,15 +403,27 @@ object PaperRiskRules {
 
         val notional = equity * config.positionFraction * config.leverage
         val margin = notional / config.leverage
+        require(notional.isFinite() && margin.isFinite() && margin > 0.0) {
+            "Order notional or required margin overflowed; the estimate was rejected."
+        }
         require(margin <= equity + 1e-8) { "Insufficient virtual margin." }
 
         val openFee = if (config.feesEnabled) notional * config.openFeeRate else 0.0
         val closeFee = if (config.feesEnabled) notional * config.closeFeeRate else 0.0
+        val roundTripFees = openFee + closeFee
         val tier = tierFor(notional, config)
         val quantity = notional / entryPrice
-        val openingFeePerUnit = if (quantity > 0.0) openFee / quantity else 0.0
+        require(
+            openFee.isFinite() && closeFee.isFinite() && roundTripFees.isFinite() &&
+                quantity.isFinite() && quantity > 0.0
+        ) { "Order quantity or fee calculation overflowed; the estimate was rejected." }
+        val openingFeePerUnit = openFee / quantity
         val marginPerUnit = margin / quantity
         val maintenancePerUnit = tier.maintenanceAmount / quantity
+        require(
+            openingFeePerUnit.isFinite() && marginPerUnit.isFinite() &&
+                maintenancePerUnit.isFinite()
+        ) { "Per-unit risk calculation overflowed; the estimate was rejected." }
         val liquidation = if (config.leverage <= 1.0) null else {
             val walletPerUnitAfterOpenFee = marginPerUnit - openingFeePerUnit
             val raw = if (side > 0) {
@@ -424,7 +436,7 @@ object PaperRiskRules {
             raw.takeIf { it.isFinite() && it > 0.0 }
         }
         return PaperOrderEstimate(
-            notional, margin, openFee, closeFee, openFee + closeFee, liquidation,
+            notional, margin, openFee, closeFee, roundTripFees, liquidation,
             tier.maintenanceMarginRate, tier.maintenanceAmount
         )
     }
@@ -466,7 +478,12 @@ object PaperRiskRules {
         val marginBalance = isolatedMargin ?: abs(quantity * entryPrice) / leverage
         val unrealized = quantity * (markPrice - entryPrice)
         val isolatedEquity = marginBalance + accumulatedFunding + unrealized
-        val maintenance = (abs(quantity * markPrice) * maintenanceMarginRate - maintenanceAmount).coerceAtLeast(0.0)
+        val markNotional = abs(quantity * markPrice)
+        val maintenance = (markNotional * maintenanceMarginRate - maintenanceAmount).coerceAtLeast(0.0)
+        require(
+            marginBalance.isFinite() && unrealized.isFinite() &&
+                isolatedEquity.isFinite() && markNotional.isFinite() && maintenance.isFinite()
+        ) { "Liquidation calculation overflowed; risk settlement must stop." }
         return isolatedEquity <= maintenance
     }
 
