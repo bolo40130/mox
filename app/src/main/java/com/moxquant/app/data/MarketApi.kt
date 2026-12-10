@@ -74,6 +74,13 @@ class MarketApi {
         require(highPrice >= lastPrice && lowPrice <= lastPrice && highPrice >= lowPrice) {
             "Binance returned inconsistent 24-hour price fields"
         }
+        // The freshness timestamp must come from the Mark Price response itself.
+        // Stamping the combined ticker at the end of four sequential REST calls can
+        // make an older mark look newer than it really is.
+        val markUpdatedAt = mark.optLong("time", 0L)
+        require(markUpdatedAt > 0L) {
+            "Binance Mark Price response is missing its exchange timestamp"
+        }
         val spread = if (bids.length() > 0 && asks.length() > 0) {
             val bid = bids.getJSONArray(0).getString(0).toDoubleOrNull()
                 ?: throw IllegalStateException("Invalid best bid")
@@ -98,7 +105,7 @@ class MarketApi {
             fundingRate = number(mark, "lastFundingRate"),
             openInterest = number(interest, "openInterest", nonNegative = true),
             spreadBps = spread,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = markUpdatedAt
         )
     }
 
