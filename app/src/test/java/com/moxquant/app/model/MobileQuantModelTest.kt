@@ -19,6 +19,23 @@ import org.junit.Test
 
 class MobileQuantModelTest {
     @Test
+    fun liveForecastRequiresBothDirectionAndReturnHeadsToBeApproved() {
+        assertTrue(MobileQuantModel.approvalGateReasons(true, true).isEmpty())
+        assertEquals(
+            listOf("DIRECTION_EDGE_NOT_APPROVED"),
+            MobileQuantModel.approvalGateReasons(false, true)
+        )
+        assertEquals(
+            listOf("RETURN_FORECAST_NOT_APPROVED"),
+            MobileQuantModel.approvalGateReasons(true, false)
+        )
+        assertEquals(
+            listOf("DIRECTION_EDGE_NOT_APPROVED", "RETURN_FORECAST_NOT_APPROVED"),
+            MobileQuantModel.approvalGateReasons(false, false)
+        )
+    }
+
+    @Test
     fun directionAndReturnHeadsMustAgreeBeforeEmittingDirectionalSignal() {
         assertTrue(MobileQuantModel.returnDirectionConsistent("UP", 0.01))
         assertTrue(MobileQuantModel.returnDirectionConsistent("DOWN", -0.01))

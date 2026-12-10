@@ -1024,7 +1024,11 @@ private fun MoxApp() {
                                         spreadBpsBySymbol = spreads,
                                         marketTimeMillis = settlementNow,
                                         maximumMarkAgeMillis = PAPER_MARK_PRICE_MAX_AGE_MILLIS,
-                                        expectedReturn = freshPrediction.expectedReturn
+                                        expectedReturn = MobileQuantModel.rebaseExpectedReturnForEntry(
+                                            freshPrediction.sourcePrice,
+                                            freshPrediction.expectedReturn,
+                                            currentTicker.markPrice
+                                        )
                                     )
                                     cycle.execution.copy(
                                         message = if (cycle.execution.action == "RISK_EXIT") {

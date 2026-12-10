@@ -176,6 +176,15 @@ private data class ModelData(
 object MobileQuantModel {
     const val DEFAULT_AI_CONFIDENCE_THRESHOLD = 0.62
     /** Direction and return heads must not issue contradictory directional signals. */
+    /** Match live forecast approval to the stricter backtest entry contract. */
+    internal fun approvalGateReasons(
+        edgeApproved: Boolean,
+        returnForecastApproved: Boolean
+    ): List<String> = buildList {
+        if (!edgeApproved) add("DIRECTION_EDGE_NOT_APPROVED")
+        if (!returnForecastApproved) add("RETURN_FORECAST_NOT_APPROVED")
+    }
+
     internal fun returnDirectionConsistent(signal: String, expectedReturn: Double): Boolean {
         if (!expectedReturn.isFinite()) return false
         return when (signal.uppercase()) {
@@ -1245,13 +1254,15 @@ object MobileQuantModel {
         val sourceCandle = ordered.lastOrNull() ?: return null
         val lastPrice = sourceCandle.close
         val marketContext = mobileMarketContext(ordered)
+        val gateReasons = approvalGateReasons(
+            model.edgeApproved, model.returnForecastApproved
+        ).toMutableList()
         val candidateSignal = when {
-            !model.edgeApproved -> "NO_EDGE"
+            gateReasons.isNotEmpty() -> "NO_EDGE"
             probability >= DEFAULT_AI_CONFIDENCE_THRESHOLD -> "BULLISH_BIAS"
             probability <= 1.0 - DEFAULT_AI_CONFIDENCE_THRESHOLD -> "BEARISH_BIAS"
             else -> "NO_EDGE"
         }
-        val gateReasons = mutableListOf<String>()
         if (candidateSignal != "NO_EDGE") {
             if (!context.openInterestAvailable.last()) {
                 gateReasons.add("OPEN_INTEREST_UNAVAILABLE")
