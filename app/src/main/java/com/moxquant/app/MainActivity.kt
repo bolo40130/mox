@@ -56,6 +56,7 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
 import java.text.NumberFormat
 import kotlin.math.abs
 import java.util.concurrent.TimeUnit
@@ -136,7 +137,7 @@ private fun MoxApp() {
     var paperCashAdjustments by remember { mutableStateOf(emptyList<PaperCashAdjustment>()) }
     var paperMessage by remember { mutableStateOf<String?>(null) }
     var paperBusy by remember { mutableStateOf(false) }
-    var replayCatchUpInProgress by remember { mutableStateOf(false) }
+    val replayCatchUpMutex = remember { Mutex() }
     var paperWorkInfo by remember { mutableStateOf<WorkInfo?>(null) }
     var paperAutomationStatus by remember { mutableStateOf<PaperAutomationStatus?>(null) }
     var lastPersistedStreamMarkAt by remember { mutableLongStateOf(0L) }
@@ -256,8 +257,7 @@ private fun MoxApp() {
         }
     }
     suspend fun runOfflineReplayCatchUp() {
-        if (replayCatchUpInProgress) return
-        replayCatchUpInProgress = true
+        replayCatchUpMutex.lock()
         try {
             val hasAccount = withContext(Dispatchers.IO) { paperStore.account() != null }
             if (!hasAccount) return
@@ -283,7 +283,7 @@ private fun MoxApp() {
                 }
             }
         } finally {
-            replayCatchUpInProgress = false
+            replayCatchUpMutex.unlock()
         }
     }
 
