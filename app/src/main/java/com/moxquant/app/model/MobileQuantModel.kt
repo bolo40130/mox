@@ -817,7 +817,7 @@ object MobileQuantModel {
                 )
             ) return BacktestRiskOutcome(
                 index, mark.open, true, false, position.accumulatedFunding,
-                minOf(worstUnrealizedPnl, -position.isolatedMargin),
+                maxOf(worstUnrealizedPnl, -position.isolatedMargin),
                 bestUnrealizedPnl
             )
             val exit = OfflineReplayPlanner.evaluatePositionRisk(
