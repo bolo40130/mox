@@ -313,3 +313,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - The markPrice@1s stream parser previously discarded Binance event time E, and MainActivity stamped each received mark with local callback-receive time. A delayed message could therefore appear newer than its exchange event and pass the local freshness window.
 - MarketStreamUpdate now carries markUpdatedAt derived from the exchange event-time field. MainActivity refreshes and persists Mark Price freshness only when both a valid mark and a positive exchange event timestamp are present; missing timestamps may update the transient value but cannot refresh its freshness watermark.
 - Added unit-test source markPriceFreshnessUsesExchangeEventTimeAndRejectsMissingTimestamp for valid, missing and invalid mark/time combinations. Static review only; tests/build remain NOT RUN under the Phase 2 freeze.
+
+
+## M6 PaperTradingWorker cancellation propagation during per-symbol market refresh
+
+- Static cross-worker review found `PaperTradingWorker` wrapped each ticker fetch/save in `runCatching`. Kotlin's `runCatching` catches `CancellationException` as well as ordinary failures, so a WorkManager cancellation could be swallowed and the worker could continue using a cached quote for subsequent settlement.
+- Replaced the broad `runCatching` with explicit exception handling: `CancellationException` is rethrown immediately; ordinary network/cache-save exceptions remain eligible for the existing fresh-cache fallback. The outer worker cancellation handler remains responsible for recording interruption and rethrowing.
+- `MarketSyncWorker` and `NewsSyncWorker` were also inspected; both already rethrow cancellation at their local/outer catch boundaries. No new worker test harness was added because the current project does not include one; a dedicated worker cancellation test remains a Phase 3 test-preparation item.
+- Static source review only. Worker execution, unit/instrumentation tests, Gradle/build and emulator/device verification remain NOT RUN under the Phase 2 freeze.

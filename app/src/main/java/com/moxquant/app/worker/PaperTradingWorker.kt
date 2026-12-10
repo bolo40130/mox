@@ -71,7 +71,15 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             // a cache that remains inside the explicit freshness window.
             val symbolsToRefresh = (listOf("BTCUSDT", "ETHUSDT") + store.positions().map { it.symbol }).distinct()
             symbolsToRefresh.forEach { marketSymbol ->
-                runCatching { local.saveTicker(marketApi.fetchTicker(marketSymbol)) }
+                try {
+                    local.saveTicker(marketApi.fetchTicker(marketSymbol))
+                } catch (cancelled: CancellationException) {
+                    // WorkManager cancellation must stop the refresh loop immediately;
+                    // never continue settlement from cache after cancellation was requested.
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A transient ticker failure may use a still-fresh cached quote below.
+                }
             }
             val now = System.currentTimeMillis()
             val monitoredTickers = listOf("BTCUSDT", "ETHUSDT", symbol).distinct().mapNotNull { marketSymbol ->
