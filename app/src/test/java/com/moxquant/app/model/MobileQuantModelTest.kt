@@ -264,6 +264,31 @@ class MobileQuantModelTest {
         assertEquals(true, tieredResult?.liquidation)
     }
 
+
+    @Test
+    fun backtestIntrabarLiquidationUsesHighestNotionalMaintenanceTierInBar() {
+        val trades = (0..2).map { i ->
+            Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
+        }
+        val marks = trades.mapIndexed { i, c ->
+            if (i == 1) c.copy(open = 100.0, high = 150.0, low = 97.5, close = 100.0) else c
+        }
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
+        val tiers = listOf(
+            MaintenanceMarginTier(120.0, 0.005, 0.0),
+            MaintenanceMarginTier(200.0, 0.08, 0.0)
+        )
+        val defaultResult = MobileQuantModel.backtestRiskExit(
+            trades, marks, emptyList(), 0, 2, position, null
+        )
+        val tieredResult = MobileQuantModel.backtestRiskExit(
+            trades, marks, emptyList(), 0, 2, position, null,
+            maintenanceMarginRate = 0.005, maintenanceMarginTiers = tiers
+        )
+        assertEquals(false, defaultResult?.liquidation)
+        assertEquals(true, tieredResult?.liquidation)
+    }
+
     @Test
     fun backtestRiskExitFailsClosedOnFundingInsideMarkCandle() {
         val trades = (0..2).map { i ->

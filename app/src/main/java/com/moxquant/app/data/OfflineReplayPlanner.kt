@@ -530,7 +530,8 @@ object OfflineReplayPlanner {
     fun liquidationTriggerPrice(
         position: PaperPosition,
         candle: Candle,
-        maintenanceMarginRate: Double = 0.005
+        maintenanceMarginRate: Double = 0.005,
+        maintenanceMarginTiers: List<MaintenanceMarginTier> = emptyList()
     ): Double? {
         require(position.quantity.isFinite() && position.quantity != 0.0)
         require(position.averageEntry.isFinite() && position.averageEntry > 0.0)
@@ -540,8 +541,10 @@ object OfflineReplayPlanner {
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
         val margin = position.isolatedMargin.takeIf { it > 0.0 }
             ?: kotlin.math.abs(position.quantity * position.averageEntry) / position.leverage
+        // Use the bar's maximum notional to select the most conservative bracket
+        // when OHLC does not reveal the exact intrabar path.
         val tier = PaperRiskRules.maintenanceTierForNotional(
-            kotlin.math.abs(position.quantity * candle.close), emptyList(), maintenanceMarginRate
+            kotlin.math.abs(position.quantity * candle.high), maintenanceMarginTiers, maintenanceMarginRate
         )
         val liquidationPrice = PaperRiskRules.estimateLiquidationPrice(
             position.quantity, position.averageEntry, margin, position.accumulatedFunding,
@@ -561,7 +564,8 @@ object OfflineReplayPlanner {
         position: PaperPosition,
         markCandle: Candle,
         stopLossPercent: Double?,
-        maintenanceMarginRate: Double = 0.005
+        maintenanceMarginRate: Double = 0.005,
+        maintenanceMarginTiers: List<MaintenanceMarginTier> = emptyList()
     ): ReplayIntrabarExit? {
         require(position.quantity.isFinite() && position.quantity != 0.0)
         require(position.averageEntry.isFinite() && position.averageEntry > 0.0)
@@ -578,7 +582,7 @@ object OfflineReplayPlanner {
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
 
         val liquidationPrice = liquidationTriggerPrice(
-            position, markCandle, maintenanceMarginRate
+            position, markCandle, maintenanceMarginRate, maintenanceMarginTiers
         )
         val stopPrice = stopLossPrice(position, stopLossPercent)
         return intrabarExit(markCandle, position.quantity, liquidationPrice, stopPrice)

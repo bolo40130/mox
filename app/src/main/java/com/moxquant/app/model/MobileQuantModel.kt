@@ -787,7 +787,7 @@ object MobileQuantModel {
                 )
             ) return BacktestRiskOutcome(index, mark.open, true, position.accumulatedFunding)
             val exit = OfflineReplayPlanner.evaluatePositionRisk(
-                position, mark, stopLossPercent, maintenanceMarginRate
+                position, mark, stopLossPercent, maintenanceMarginRate, maintenanceMarginTiers
             )
             if (exit != null) {
                 val gap = if (position.quantity > 0.0) mark.open <= exit.triggerPrice
