@@ -20,6 +20,7 @@ data class MarketStreamUpdate(
     val markPrice: Double? = null,
     val indexPrice: Double? = null,
     val fundingRate: Double? = null,
+    val markUpdatedAt: Long? = null,
     val candle: Candle? = null,
     val candleClosed: Boolean = false
 )
@@ -81,11 +82,15 @@ class MarketStreamClient {
                             lowPrice = positive(data.optString("l")),
                             quoteVolume = nonNegative(data.optString("q"))
                         )
-                        "markPriceUpdate" -> MarketStreamUpdate(
-                            markPrice = positive(data.optString("p")),
-                            indexPrice = positive(data.optString("i")),
-                            fundingRate = finite(data.optString("r"))
-                        )
+                        "markPriceUpdate" -> {
+                            val markPrice = positive(data.optString("p"))
+                            MarketStreamUpdate(
+                                markPrice = markPrice,
+                                indexPrice = positive(data.optString("i")),
+                                fundingRate = finite(data.optString("r")),
+                                markUpdatedAt = markPriceEventTimestamp(markPrice, data.optLong("E", 0L))
+                            )
+                        }
                         "kline" -> data.optJSONObject("k")?.let { kline ->
                             val openTime = kline.optLong("t")
                             val closeTime = kline.optLong("T")
@@ -159,3 +164,8 @@ internal fun shouldDeliverMarketStreamUpdate(
 ): Boolean =
     active && currentSocket != null && currentSocket === sourceSocket &&
         currentCallback != null && currentCallback === sourceCallback
+
+
+/** Exchange event time is required before a stream mark may refresh risk freshness. */
+internal fun markPriceEventTimestamp(markPrice: Double?, eventTimeMillis: Long): Long? =
+    eventTimeMillis.takeIf { markPrice != null && markPrice.isFinite() && markPrice > 0.0 && it > 0L }

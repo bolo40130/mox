@@ -480,7 +480,9 @@ private fun MoxApp() {
                         fundingRate = update.fundingRate ?: current.fundingRate,
                         // Only a mark-price stream event refreshes mark-price freshness.
                         // Ticker/kline events must not make an old mark price look current.
-                        updatedAt = if (update.markPrice != null) markReceivedAt else current.updatedAt
+                        updatedAt = if (update.markPrice != null && update.markUpdatedAt != null) {
+                            update.markUpdatedAt
+                        } else current.updatedAt
                     )
                     state = state.copy(
                         ticker = updatedTicker,
@@ -494,7 +496,8 @@ private fun MoxApp() {
                     )
                     // Persist the independently timestamped mark price so the background
                     // worker and account-risk dashboard can use the same fresh local quote.
-                    if (update.markPrice != null && updatedTicker != null &&
+                    if (update.markPrice != null && update.markUpdatedAt != null &&
+                        updatedTicker != null &&
                         markReceivedAt - lastPersistedStreamMarkAt >= 5_000L
                     ) {
                         lastPersistedStreamMarkAt = markReceivedAt

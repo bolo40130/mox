@@ -306,3 +306,10 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - MarketApi.fetchTicker() previously stamped the combined MarketTicker with local System.currentTimeMillis() only after sequential 24h ticker, premiumIndex, open-interest and order-book requests. This could make the earlier Mark Price response appear newer than its exchange observation time and weaken the freshness gate.
 - The fetcher now requires the premiumIndex response's exchange-provided time field and stores that exact timestamp as MarketTicker.updatedAt. Missing timestamps fail closed. The same timestamp is conservatively used for the combined ticker freshness, so a delayed order-book request cannot refresh an older Mark Price.
 - Binance USDⓈ-M documentation lists time in the premiumIndex Mark Price response. No network or runtime test was performed; static source review only. All tests/build remain NOT RUN under the Phase 2 freeze.
+
+
+## M1 WebSocket Mark Price event-time freshness correction
+
+- The markPrice@1s stream parser previously discarded Binance event time E, and MainActivity stamped each received mark with local callback-receive time. A delayed message could therefore appear newer than its exchange event and pass the local freshness window.
+- MarketStreamUpdate now carries markUpdatedAt derived from the exchange event-time field. MainActivity refreshes and persists Mark Price freshness only when both a valid mark and a positive exchange event timestamp are present; missing timestamps may update the transient value but cannot refresh its freshness watermark.
+- Added unit-test source markPriceFreshnessUsesExchangeEventTimeAndRejectsMissingTimestamp for valid, missing and invalid mark/time combinations. Static review only; tests/build remain NOT RUN under the Phase 2 freeze.

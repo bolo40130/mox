@@ -56,6 +56,14 @@ class MarketStreamClientTest {
     }
 
     @Test
+    fun markPriceFreshnessUsesExchangeEventTimeAndRejectsMissingTimestamp() {
+        assertTrue(markPriceEventTimestamp(50_000.0, 1_700_000_000_000L) == 1_700_000_000_000L)
+        assertTrue(markPriceEventTimestamp(50_000.0, 0L) == null)
+        assertTrue(markPriceEventTimestamp(null, 1_700_000_000_000L) == null)
+        assertTrue(markPriceEventTimestamp(Double.NaN, 1_700_000_000_000L) == null)
+    }
+
+    @Test
     fun currentSocketAndCallbackMayReceiveTheirQueuedUpdate() {
         val socket = Any()
         val callback = Any()
