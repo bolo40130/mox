@@ -221,6 +221,7 @@ class MobileQuantModelTest {
         assertEquals(2, result?.exitIndex)
         assertEquals(95.0, result?.exitPrice ?: 0.0, 1e-12)
         assertEquals(false, result?.liquidation)
+        assertEquals(true, result?.stopLoss)
     }
 
     @Test
@@ -238,6 +239,7 @@ class MobileQuantModelTest {
         assertEquals(1, result?.exitIndex)
         assertEquals(75.0, result?.exitPrice ?: 0.0, 1e-12)
         assertEquals(true, result?.liquidation)
+        assertEquals(false, result?.stopLoss)
     }
 
 

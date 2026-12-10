@@ -2572,6 +2572,17 @@ private fun HistoryPage(
                 MetricCard(if (isEnglish) "PROFIT FACTOR" else "盈亏比", String.format(Locale.US, "%.2f", backtest.profitFactor), Modifier.weight(1f))
                 MetricCard(if (isEnglish) "TRADE SHARPE" else "交易夏普比率", String.format(Locale.US, "%.2f", backtest.sharpe), Modifier.weight(1f))
             }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard(if (isEnglish) "STOP LOSSES" else "止损次数", backtest.stopLosses.toString(), Modifier.weight(1f))
+                MetricCard(if (isEnglish) "LIQUIDATIONS" else "强平次数", backtest.liquidations.toString(), Modifier.weight(1f))
+                MetricCard(if (isEnglish) "FEES / INITIAL" else "手续费/初始权益", String.format(Locale.US, "%.2f%%", backtest.feesPaidPctOfInitialEquity), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard(if (isEnglish) "NET FUNDING / INITIAL" else "净资金费/初始权益", String.format(Locale.US, "%+.2f%%", backtest.fundingNetCostPctOfInitialEquity), Modifier.weight(1f))
+                Spacer(Modifier.weight(2f))
+            }
             Text(if (isEnglish) { if (backtest.edgeApproved) "Model passed independent direction and return-forecast approval gates." else "Model did not pass both independent approval gates; no directional positions were simulated." } else { if (backtest.edgeApproved) "模型通过方向预测与收益预测的独立审批门槛。" else "模型未同时通过方向与收益预测审批，因此没有模拟方向性仓位。" },
                 color = if (backtest.edgeApproved) Up else Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
         }
@@ -2653,7 +2664,7 @@ private fun HistoryPage(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(if (isEnglish) "Backtest assumptions: next-bar close entry, horizon-close exit, configured position fraction and leverage applied to account-equity returns, current fee toggle and entry/exit rates, a 4 bps assumed round-trip spread and archived funding events. Trades compound sequentially and losses are capped at allocated isolated margin, but intrabar stop-loss, liquidation, maintenance tiers and exact ledger event reconciliation are not yet modeled; these results are not final paper-account ROI. Historical bid/ask spread is unavailable; 4 bps is a fixed assumption, not observed market spread. Full market impact and exchange fills are not simulated." else "回测假设：下一根K线收盘入场、预测跨度结束时收盘退出；按当前仓位比例和杠杆计算账户权益收益，使用当前手续费开关及开仓/平仓费率、假设双边总价差4 bps及已存档资金费率。交易按顺序复利，亏损最多计入分配的逐仓保证金；但尚未模拟K线内止损、强平、维持保证金档位，也未与账本逐事件对账，因此这还不是最终模拟账户ROI。历史买卖价差不可得，4 bps是固定假设而非实测价差；完整市场冲击和交易所实际成交也未模拟。",
+        Text(if (isEnglish) "Backtest assumptions: next-bar close entry; exit at the horizon close or earlier mark-price stop/liquidation event; configured position fraction and leverage; current entry/exit fee settings; a 4 bps assumed round-trip spread; and archived funding events settled in candle-event order. Isolated-margin loss caps, intrabar risk exits and optional maintenance tiers are modeled. Fee and net-funding totals are shown as percentages of starting equity. This remains a historical approximation, not an exact exchange or live-ledger replay: historical bid/ask spread and full market impact are unavailable." else "回测假设：下一根K线收盘入场；到达预测跨度或更早触发标记价格止损/强平时退出；使用当前仓位比例、杠杆、开平仓手续费设置、假设双边总价差4 bps及已存档资金费事件，并按K线事件顺序结算。已模拟逐仓亏损上限、盘中风险退出及可选维持保证金档位。手续费与净资金费按初始权益百分比展示。这仍是历史数据近似模拟，不等同于交易所撮合或实时账本逐事件回放；历史买卖价差不可得，4 bps是固定假设而非实测价差，完整市场冲击也未模拟。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         Text(if (isEnglish) "Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome." else "只有找到精确匹配的未来K线时才会评估预测。缺失K线区间会保持待评估，不会伪造结果。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))

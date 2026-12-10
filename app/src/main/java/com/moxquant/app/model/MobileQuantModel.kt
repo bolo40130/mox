@@ -60,13 +60,20 @@ data class MobileBacktestResult(
     val winRate: Double,
     val profitFactor: Double,
     val sharpe: Double,
-    val edgeApproved: Boolean
+    val edgeApproved: Boolean,
+    val stopLosses: Int = 0,
+    val liquidations: Int = 0,
+    /** Trading fees as a percentage of starting account equity. */
+    val feesPaidPctOfInitialEquity: Double = 0.0,
+    /** Positive means net funding paid; negative means net funding received. */
+    val fundingNetCostPctOfInitialEquity: Double = 0.0
 )
 
 internal data class BacktestRiskOutcome(
     val exitIndex: Int,
     val exitPrice: Double,
     val liquidation: Boolean,
+    val stopLoss: Boolean,
     val accumulatedFunding: Double
 )
 
@@ -790,7 +797,7 @@ object MobileQuantModel {
                     position.isolatedMargin, position.accumulatedFunding,
                     openTier.maintenanceAmount
                 )
-            ) return BacktestRiskOutcome(index, mark.open, true, position.accumulatedFunding)
+            ) return BacktestRiskOutcome(index, mark.open, true, false, position.accumulatedFunding)
             val exit = OfflineReplayPlanner.evaluatePositionRisk(
                 position, mark, stopLossPercent, maintenanceMarginRate, maintenanceMarginTiers
             )
@@ -800,6 +807,7 @@ object MobileQuantModel {
                 return BacktestRiskOutcome(
                     index, if (gap) mark.open else exit.triggerPrice,
                     exit.reason == ReplayExitReason.LIQUIDATION,
+                    exit.reason == ReplayExitReason.STOP_LOSS,
                     position.accumulatedFunding
                 )
             }
@@ -813,11 +821,11 @@ object MobileQuantModel {
                     position.isolatedMargin, position.accumulatedFunding,
                     closeTier.maintenanceAmount
                 )
-            ) return BacktestRiskOutcome(index, mark.close, true, position.accumulatedFunding)
+            ) return BacktestRiskOutcome(index, mark.close, true, false, position.accumulatedFunding)
             previousClose = mark.closeTime
         }
         return BacktestRiskOutcome(
-            targetExitIndex, tradeCandles[targetExitIndex].close, false,
+            targetExitIndex, tradeCandles[targetExitIndex].close, false, false,
             position.accumulatedFunding
         )
     }
@@ -913,6 +921,12 @@ object MobileQuantModel {
         val fundingEvents = fundingRows.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
         val netReturns = ArrayList<Double>()
         var sizingEquity = 1.0
+        var stopLossCount = 0
+        var liquidationCount = 0
+        // The backtest starts with normalized equity=1.0, so these quote-currency
+        // cash flows are also fractions of initial account equity.
+        var totalFeesPaid = 0.0
+        var totalFundingNetCost = 0.0
         var index = holdoutStart
         var nextAllowedCandleIndex = 0
         while (index < samples.size) {
@@ -982,7 +996,11 @@ object MobileQuantModel {
                 // Use funding actually settled by the ordered risk replay. This
                 // excludes close-boundary funding when an intrabar exit happened first.
                 val fundingReturnOnNotional = -riskOutcome.accumulatedFunding / positionNotional
-                if (!fundingReturnOnNotional.isFinite()) return null
+                val fundingNetCostForTrade = -riskOutcome.accumulatedFunding
+                if (!fundingReturnOnNotional.isFinite() || !fundingNetCostForTrade.isFinite()) return null
+                if (riskOutcome.liquidation) liquidationCount++
+                else if (riskOutcome.stopLoss) stopLossCount++
+                val tradeFeesPaid: Double
                 val netReturn = if (riskOutcome.liquidation) {
                     val side = if (position > 0) "SELL" else "BUY"
                     val liquidationFill = PaperRiskRules.estimatedFillPrice(
@@ -997,18 +1015,27 @@ object MobileQuantModel {
                     val closingFee = if (feesEnabled) closingNotional * closeFeeBps / 10_000.0 else 0.0
                     val liquidationFee = markNotional * liquidationFeeRate
                     val grossRealized = simulatedPosition.quantity * (liquidationFill - entryPrice)
+                    val isolatedWallet = (
+                        simulatedPosition.isolatedMargin + riskOutcome.accumulatedFunding
+                    ).coerceAtLeast(0.0)
+                    val chargedLiquidationFees = PaperRiskRules.settleIsolatedLiquidation(
+                        grossRealized, closingFee, liquidationFee, isolatedWallet
+                    ).second
+                    tradeFeesPaid = openingFee + chargedLiquidationFees
                     backtestLiquidationEquityReturn(
                         grossRealizedPnl = grossRealized,
                         accumulatedFunding = riskOutcome.accumulatedFunding,
-                        isolatedWalletBalance = (
-                            simulatedPosition.isolatedMargin + riskOutcome.accumulatedFunding
-                        ).coerceAtLeast(0.0),
+                        isolatedWalletBalance = isolatedWallet,
                         closingFee = closingFee,
                         liquidationFee = liquidationFee,
                         openingFee = openingFee,
                         accountEquity = sizingEquity
                     )
                 } else {
+                    val closingFee = if (feesEnabled) {
+                        positionNotional * (exitPrice / entryPrice) * closeFeeBps / 10_000.0
+                    } else 0.0
+                    tradeFeesPaid = openingFee + closingFee
                     backtestEquityReturn(
                         marketReturn = marketReturn,
                         fundingReturnOnNotional = fundingReturnOnNotional,
@@ -1021,7 +1048,10 @@ object MobileQuantModel {
                         exitNotionalRatio = exitPrice / entryPrice
                     )
                 }
-                if (!netReturn.isFinite()) return null
+                if (!netReturn.isFinite() || !tradeFeesPaid.isFinite() || tradeFeesPaid < 0.0) return null
+                totalFeesPaid += tradeFeesPaid
+                totalFundingNetCost += fundingNetCostForTrade
+                if (!totalFeesPaid.isFinite() || !totalFundingNetCost.isFinite()) return null
                 netReturns.add(netReturn)
                 sizingEquity *= 1.0 + netReturn
                 if (!sizingEquity.isFinite() || sizingEquity <= 0.0) return null
@@ -1053,7 +1083,11 @@ object MobileQuantModel {
         }
         return MobileBacktestResult(
             netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe,
-            model.edgeApproved && model.returnForecastApproved
+            model.edgeApproved && model.returnForecastApproved,
+            stopLosses = stopLossCount,
+            liquidations = liquidationCount,
+            feesPaidPctOfInitialEquity = totalFeesPaid * 100.0,
+            fundingNetCostPctOfInitialEquity = totalFundingNetCost * 100.0
         )
     }
 
