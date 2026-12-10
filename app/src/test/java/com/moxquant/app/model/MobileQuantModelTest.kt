@@ -291,7 +291,7 @@ class MobileQuantModelTest {
 
 
     @Test
-    fun backtestLiquidationDrawdownCapIncludesAccumulatedFundingInIsolatedWallet() {
+    fun backtestLiquidationDrawdownCapRemainsInitialMarginAfterFundingCashFlow() {
         val trades = (0..2).map { i ->
             Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
         }
@@ -300,7 +300,8 @@ class MobileQuantModelTest {
         }
         val position = PaperPosition("BTCUSDT", 1.0, 100.0, 5.0, 20.0, 0.0)
         // A negative funding rate pays the long position at the opening boundary.
-        // The extra 1.5 quote units belong to its isolated wallet and can be lost.
+        // Funding changes the isolated wallet, but it is also a separate account
+        // cash flow; total account loss remains capped at the original allocated margin.
         val funding = listOf(FundingObservation(60_000L, -0.02, 75.0))
         val result = MobileQuantModel.backtestRiskExit(
             trades, marks, funding, 0, 2, position, null
@@ -308,7 +309,7 @@ class MobileQuantModelTest {
         assertEquals(1, result?.exitIndex)
         assertEquals(true, result?.liquidation)
         assertEquals(1.5, result?.accumulatedFunding ?: Double.NaN, 1e-12)
-        assertEquals(-21.5, result?.worstUnrealizedPnl ?: Double.NaN, 1e-12)
+        assertEquals(-20.0, result?.worstUnrealizedPnl ?: Double.NaN, 1e-12)
     }
 
     @Test
