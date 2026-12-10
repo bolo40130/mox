@@ -236,12 +236,6 @@ private fun MoxApp() {
         paperAutomationStatus = withContext(Dispatchers.IO) { paperStore.automationStatus() }
     }
 
-    // Load the persisted virtual account on launch so automation can be reconciled
-    // even when the user does not immediately open the paper-trading tab.
-    LaunchedEffect(Unit) {
-        runCatching { refreshPaperState() }
-    }
-
     // WorkManager persists across process death, but this KEEP reconciliation repairs
     // the rare case where the account says enabled while its unique periodic task is absent.
     LaunchedEffect(paperAccount?.autoEnabled, paperAccount?.autoSymbol, paperWorkInfo?.state) {
