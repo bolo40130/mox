@@ -333,6 +333,29 @@ object PaperRiskRules {
         else requestedPayment
     }
 
+    /**
+     * Available isolated wallet at a funding mark, before applying that event.
+     * A null result means the position or mark inputs are invalid/overflowed.
+     */
+    fun isolatedWalletBalanceAtMark(
+        quantity: Double,
+        averageEntry: Double,
+        isolatedMargin: Double,
+        accumulatedFunding: Double,
+        markPrice: Double
+    ): Double? {
+        if (!quantity.isFinite() || quantity == 0.0 ||
+            !averageEntry.isFinite() || averageEntry <= 0.0 ||
+            !isolatedMargin.isFinite() || isolatedMargin < 0.0 ||
+            !accumulatedFunding.isFinite() ||
+            !markPrice.isFinite() || markPrice <= 0.0
+        ) return null
+        val unrealized = quantity * (markPrice - averageEntry)
+        val wallet = isolatedMargin + accumulatedFunding + unrealized
+        if (!unrealized.isFinite() || !wallet.isFinite()) return null
+        return wallet.coerceAtLeast(0.0)
+    }
+
     /** Conservative half-spread market-fill estimate for a forced close. */
     fun estimatedFillPrice(markPrice: Double, orderSide: String, spreadBps: Double): Double {
         require(markPrice.isFinite() && markPrice > 0.0)

@@ -1802,11 +1802,13 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val unrealizedAtFunding = if (snapshot == null) 0.0
                     else quantity * (mark - snapshot.averageEntry)
                 val isolatedWallet = if (snapshot == null) 0.0 else {
-                    val baseMargin = snapshot.isolatedMargin
-                    baseMargin + snapshot.accumulatedFunding + unrealizedAtFunding
+                    PaperRiskRules.isolatedWalletBalanceAtMark(
+                        snapshot.quantity, snapshot.averageEntry, snapshot.isolatedMargin,
+                        snapshot.accumulatedFunding, mark
+                    ) ?: throw IllegalStateException("Funding wallet calculation is invalid for $symbol.")
                 }
                 val payment = PaperRiskRules.settleFundingPayment(
-                    requestedPayment, isolatedWallet.coerceAtLeast(0.0)
+                    requestedPayment, isolatedWallet
                 )
                 db.insertOrThrow("paper_funding_payments", null, ContentValues().apply {
                     put("symbol", symbol); put("funding_time", event.fundingTime)

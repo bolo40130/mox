@@ -44,6 +44,21 @@ class PaperRiskRulesTest {
         assertEquals(0, PaperRiskRules.directionForSignal("CLOSE", 0.50, 0.62))
     }
 
+    @Test fun isolatedWalletBalanceAtMarkIncludesUnrealizedPnlAndFunding() {
+        assertEquals(25.0, PaperRiskRules.isolatedWalletBalanceAtMark(
+            1.0, 100.0, 20.0, -5.0, 110.0
+        ) ?: Double.NaN, 1e-12)
+        assertEquals(15.0, PaperRiskRules.isolatedWalletBalanceAtMark(
+            -1.0, 100.0, 20.0, -5.0, 110.0
+        ) ?: Double.NaN, 1e-12)
+        assertEquals(0.0, PaperRiskRules.isolatedWalletBalanceAtMark(
+            1.0, 100.0, 20.0, -5.0, 70.0
+        ) ?: Double.NaN, 1e-12)
+        assertNull(PaperRiskRules.isolatedWalletBalanceAtMark(
+            1.0, 100.0, 20.0, 0.0, Double.NaN
+        ))
+    }
+
     @Test fun checkpointAdvanceCannotClearBlockedState() {
         assertEquals(false, PaperRiskRules.canAdvanceReplayCheckpoint("BLOCKED", 100L, 100L, 200L))
         assertEquals(true, PaperRiskRules.canAdvanceReplayCheckpoint("READY", 100L, 100L, 200L))

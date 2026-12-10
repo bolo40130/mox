@@ -800,8 +800,10 @@ object MobileQuantModel {
                     !event.fundingRate.isFinite()) return false
                 val requested = -position.quantity * event.markPrice * event.fundingRate
                 if (!requested.isFinite()) return false
-                val wallet = (position.isolatedMargin + position.accumulatedFunding +
-                    position.quantity * (event.markPrice - position.averageEntry)).coerceAtLeast(0.0)
+                val wallet = PaperRiskRules.isolatedWalletBalanceAtMark(
+                    position.quantity, position.averageEntry, position.isolatedMargin,
+                    position.accumulatedFunding, event.markPrice
+                ) ?: return false
                 // The paper ledger charges only what the isolated wallet can
                 // cover. Keep the same partial-payment behavior here; the following
                 // mark-risk check will liquidate a position whose remaining wallet
