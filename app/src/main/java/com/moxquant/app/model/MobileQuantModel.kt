@@ -773,6 +773,16 @@ object MobileQuantModel {
                 return position.accumulatedFunding.isFinite()
             }
             events.filter { it.fundingTime == mark.openTime }.forEach { if (!applyFunding(it)) return null }
+            val openTier = PaperRiskRules.maintenanceTierForNotional(
+                kotlin.math.abs(position.quantity * mark.open), emptyList(), maintenanceMarginRate
+            )
+            if (PaperRiskRules.isLiquidationBreached(
+                    position.quantity, position.averageEntry, mark.open,
+                    position.leverage, openTier.maintenanceMarginRate,
+                    position.isolatedMargin, position.accumulatedFunding,
+                    openTier.maintenanceAmount
+                )
+            ) return BacktestRiskOutcome(index, mark.open, true, position.accumulatedFunding)
             val exit = OfflineReplayPlanner.evaluatePositionRisk(
                 position, mark, stopLossPercent, maintenanceMarginRate
             )

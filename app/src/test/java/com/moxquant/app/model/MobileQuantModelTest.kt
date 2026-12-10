@@ -194,6 +194,23 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun backtestRiskExitDetectsLiquidationGapAtMarkCandleOpen() {
+        val trades = (0..2).map { i ->
+            Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
+        }
+        val marks = trades.mapIndexed { i, c ->
+            if (i == 1) c.copy(open = 75.0, high = 79.0, low = 70.0, close = 76.0) else c
+        }
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 5.0, 20.0, 0.0)
+        val result = MobileQuantModel.backtestRiskExit(
+            trades, marks, emptyList(), 0, 2, position, null
+        )
+        assertEquals(1, result?.exitIndex)
+        assertEquals(75.0, result?.exitPrice ?: 0.0, 1e-12)
+        assertEquals(true, result?.liquidation)
+    }
+
+    @Test
     fun backtestRiskExitFailsClosedOnFundingInsideMarkCandle() {
         val trades = (0..2).map { i ->
             Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
