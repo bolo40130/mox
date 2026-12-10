@@ -827,6 +827,9 @@ object MobileQuantModel {
                 val gap = if (position.quantity > 0.0) mark.open <= exit.triggerPrice
                     else mark.open >= exit.triggerPrice
                 val fillPrice = if (gap) mark.open else exit.triggerPrice
+                // OHLC does not reveal whether the favorable extreme preceded the
+                // adverse trigger. Count it first to avoid understating peak-to-trough risk.
+                observeMark(if (position.quantity > 0.0) mark.high else mark.low)
                 observeMark(fillPrice)
                 val exitPnl = if (exit.reason == ReplayExitReason.LIQUIDATION) {
                     maxOf(worstUnrealizedPnl, -position.isolatedMargin)
@@ -840,8 +843,10 @@ object MobileQuantModel {
                     bestUnrealizedPnl
                 )
             }
-            // If no risk event exits the position, the adverse OHLC extreme is
-            // a conservative intrabar mark. We do not assume an unobserved path.
+            // Track both extremes. For drawdown, the favorable extreme is treated
+            // as the high-water mark before the adverse extreme; OHLC cannot prove
+            // their order, so this is deliberately conservative.
+            observeMark(if (position.quantity > 0.0) mark.high else mark.low)
             observeMark(if (position.quantity > 0.0) mark.low else mark.high)
             if (!worstUnrealizedPnl.isFinite()) return null
             events.filter { it.fundingTime == mark.closeTime }.forEach { if (!applyFunding(it)) return null }

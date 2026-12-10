@@ -241,6 +241,7 @@ class MobileQuantModelTest {
         assertEquals(2, result?.exitIndex)
         assertEquals(100.0, result?.exitPrice ?: 0.0, 1e-12)
         assertEquals(-10.0, result?.worstUnrealizedPnl ?: 0.0, 1e-12)
+        assertEquals(10.0, result?.bestUnrealizedPnl ?: 0.0, 1e-12)
     }
 
     @Test
