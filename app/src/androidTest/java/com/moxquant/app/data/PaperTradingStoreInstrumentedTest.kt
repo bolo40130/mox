@@ -297,6 +297,7 @@ class PaperTradingStoreInstrumentedTest {
         assertTrue(payment < 0.0)
         val stopped = store.closeStopLossPositions(
             markPrices = mapOf("BTCUSDT" to 49_000.0),
+            spreadBpsBySymbol = mapOf("BTCUSDT" to 0.0),
             marketTimeMillis = fundingTime,
             forcedStopPrices = mapOf("BTCUSDT" to 49_000.0),
             recordSnapshot = false,
@@ -420,6 +421,7 @@ class PaperTradingStoreInstrumentedTest {
         val fundingTime = openedAt + 3_600_000L
         val stopped = store.closeStopLossPositions(
             markPrices = mapOf("BTCUSDT" to 49_000.0),
+            spreadBpsBySymbol = mapOf("BTCUSDT" to 0.0),
             marketTimeMillis = fundingTime,
             forcedStopPrices = mapOf("BTCUSDT" to 49_000.0),
             recordSnapshot = false,
@@ -851,7 +853,7 @@ class PaperTradingStoreInstrumentedTest {
             )
         )
 
-        val forced = store.settleReplayFrame(frame)
+        val forced = store.settleReplayFrame(frame, spreadBpsBySymbol = mapOf("BTCUSDT" to 0.0))
 
         assertEquals(listOf("BTCUSDT"), forced)
         assertTrue(store.positions().isEmpty())
@@ -921,7 +923,7 @@ class PaperTradingStoreInstrumentedTest {
             MaintenanceMarginTier(20_000.0, 0.25, 0.0)
         )
 
-        val forced = store.settleReplayFrame(frame, maintenanceTiers = tiers)
+        val forced = store.settleReplayFrame(frame, maintenanceTiers = tiers, spreadBpsBySymbol = mapOf("BTCUSDT" to 0.0))
 
         assertEquals(listOf("BTCUSDT"), forced)
         assertTrue(store.positions().isEmpty())
@@ -972,7 +974,7 @@ class PaperTradingStoreInstrumentedTest {
             )
         )
 
-        val forced = store.settleReplayFrame(frame)
+        val forced = store.settleReplayFrame(frame, spreadBpsBySymbol = mapOf("BTCUSDT" to 0.0))
 
         assertEquals(listOf("BTCUSDT"), forced)
         assertTrue(store.positions().isEmpty())
@@ -1991,6 +1993,7 @@ class PaperTradingStoreInstrumentedTest {
 
         val stopped = store.closeStopLossPositions(
             markPrices = mapOf("BTCUSDT" to 98.0),
+            spreadBpsBySymbol = mapOf("BTCUSDT" to 0.0),
             marketTimeMillis = start + 60_000L
         )
         assertEquals(listOf("BTCUSDT"), stopped)
@@ -2207,6 +2210,7 @@ class PaperTradingStoreInstrumentedTest {
 
         val forced = store.liquidateBreachedPositions(
             markPrices = mapOf("BTCUSDT" to 30_000.0),
+            spreadBpsBySymbol = mapOf("BTCUSDT" to 0.0),
             liquidationFeeRate = 0.005,
             marketTimeMillis = start + 4_000L
         )
@@ -2311,6 +2315,7 @@ class PaperTradingStoreInstrumentedTest {
         val stopTime = start + 4_000L
         val stopped = store.closeStopLossPositions(
             markPrices = mapOf("BTCUSDT" to 49_000.0),
+            spreadBpsBySymbol = mapOf("BTCUSDT" to 0.0),
             marketTimeMillis = stopTime,
             forcedStopPrices = mapOf("BTCUSDT" to 49_000.0)
         )
