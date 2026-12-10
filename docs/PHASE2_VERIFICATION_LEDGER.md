@@ -278,3 +278,13 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Flat funding observations remain exempt because the funding ledger deliberately supports safe historical backfill before a later OPEN; open-position funding backfill is separately rejected when a later position mutation exists.
 - Added instrumentation regression source `stalePositionMutationCannotAppendBehindLatestPositionEvent`: opens a position, attempts a later-committing but older-timestamp EXIT, and asserts the transaction rolls back without changing position, cash or trade history.
 - Static diff review only. Instrumentation/unit tests, Gradle and build remain NOT RUN under the Phase 2 freeze.
+
+## M3/M4 forced-exit and fee-ledger call-chain audit
+
+- Reviewed live `settleMarketCycle()`, replay `settleReplayFrame()`, `liquidateBreachedPositions()`, `closeStopLossPositions()`, and the shared `PaperRiskRules` calculations.
+- Confirmed the live path applies funding before Mark Price liquidation and stop-loss checks in one outer transaction; missing position marks, invalid arithmetic, cycle/event write failures or snapshot failures roll back funding, forced exits, cash and snapshot together.
+- Confirmed replay selects maintenance tiers conservatively from intrabar high notional, evaluates liquidation before stop-loss when OHLC cannot establish path order, applies close-time funding after intrabar exits, and rechecks liquidation after a funding debit at the event's historical mark.
+- Confirmed stop-loss fills book gross realized PnL and closing fee separately; liquidation settlement caps net loss at the remaining isolated wallet and reconciles the capped net amount through gross realized PnL plus the charged-fee field. Position-cycle updates use the same gross/fee split and include previously booked funding in the cycle.
+- Confirmed forced-exit event writes now pass through the latest per-symbol event-time/order guard added in commit `cddd2ec032a4fdc42e24b7cbf65dc76dda119edc`; an out-of-order settlement rolls back the enclosing transaction instead of rewriting history.
+- No additional deterministic defect was confirmed in the inspected forced-exit path. This is static source review only; the risk-rule unit tests and ledger instrumentation tests remain NOT RUN.
+- Remaining audit work: review exact exchange maintenance-tier source/refresh semantics and verify every UI/manual/worker caller passes the intended spread, tier and freshness data; runtime reconciliation remains part of the frozen Phase 3 verification.
