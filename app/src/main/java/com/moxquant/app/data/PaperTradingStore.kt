@@ -2041,7 +2041,16 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         positionEventOrder: Int = 0,
         expectedReturn: Double
     ): PaperExecution {
+        require(symbol.isNotBlank() && symbol == symbol.trim() && symbol.length <= 32 &&
+            symbol.none { it.isISOControl() }) {
+            "A non-empty, normalized market symbol is required."
+        }
+        require(signal.isNotBlank() && signal.length <= 64 && signal.none { it.isISOControl() }) {
+            "A non-empty, valid decision signal is required."
+        }
+        require(sourceOpenTime > 0L) { "A valid source candle open time is required." }
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
+        require(positionEventOrder >= 0) { "Position event order cannot be negative." }
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
         require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
         require(confidenceThreshold in 0.5..0.99)

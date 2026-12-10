@@ -142,3 +142,11 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - The test first creates a real open position and books a funding event through `applyFunding()`; it then removes only the v12 cycle table, sets the database version back to 11, closes the helper, and triggers the actual `onUpgrade(11,12)` path on the next database access.
 - The migration seeds the active cycle's `funding_pnl` and `net_pnl` from the persisted position's `accumulated_funding`; the test asserts the accounting identity and that the legacy open cycle remains incomplete.
 - This is a credible migration-boundary regression test by static inspection. It is **not** a runtime PASS; instrumentation execution remains NOT RUN under the Phase 2 freeze.
+
+
+## M4 decision-boundary validation follow-up
+
+- Static review found that `executeForecast()` relied on later position-event validation for some identity fields. A HOLD decision could therefore persist a blank symbol or invalid source candle timestamp without reaching that later guard.
+- The ledger entry point now validates a normalized non-empty symbol (maximum 32 characters, no control characters), a non-empty bounded signal, positive source candle open time, positive market event time, and non-negative position-event ordering before opening the database transaction.
+- Added instrumentation regression source covering blank symbol, zero source timestamp, and negative event ordering; it also asserts no decision or trade rows were persisted after rejection.
+- Static review only. Instrumentation tests, Gradle and build remain NOT RUN under the Phase 2 freeze.

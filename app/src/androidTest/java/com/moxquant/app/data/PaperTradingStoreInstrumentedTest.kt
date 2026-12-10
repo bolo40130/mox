@@ -599,6 +599,41 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun executeForecastRejectsInvalidDecisionIdentityBeforeWriting() {
+        store.createAccount(10_000.0)
+        val now = System.currentTimeMillis()
+        val invalidCalls = listOf<() -> Unit>(
+            {
+                store.executeForecast(
+                    symbol = " ", signal = "UP", probabilityUp = 0.9, price = 50_000.0,
+                    sourceOpenTime = now, expectedReturn = 0.02
+                )
+            },
+            {
+                store.executeForecast(
+                    symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.9, price = 50_000.0,
+                    sourceOpenTime = 0L, expectedReturn = 0.02
+                )
+            },
+            {
+                store.executeForecast(
+                    symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.9, price = 50_000.0,
+                    sourceOpenTime = now, positionEventOrder = -1, expectedReturn = 0.02
+                )
+            }
+        )
+
+        invalidCalls.forEach { call ->
+            assertTrue(
+                "Invalid decision identity must be rejected before persistence.",
+                runCatching { call() }.exceptionOrNull() is IllegalArgumentException
+            )
+        }
+        assertTrue(store.decisions().isEmpty())
+        assertTrue(store.trades().isEmpty())
+    }
+
+    @Test
     fun expectedReturnBelowRoundTripCostsDoesNotOpenPosition() {
         store.createAccount(10_000.0)
         store.updateSettings(
