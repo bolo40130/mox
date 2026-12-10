@@ -1,0 +1,66 @@
+# MOX Quant — Phase 2 Verification Ledger
+
+Date: 2026-12-10
+Baseline commit: be5cee267d9dabee767ab66fc780d2bf1eec88c1
+State: Phase 2 parallel development; runtime verification remains frozen.
+
+## Rules
+
+- Static review, targeted test-source preparation and build-configuration review are allowed.
+- Unit tests, instrumentation tests, Gradle tasks, lint, Android builds, emulator/device runs, CI and GitHub Actions are NOT RUN and remain prohibited until Phase 3/4.
+- A source-level observation is not a test pass.
+- Each module status below is a partial review, not a complete sign-off.
+
+## Module review status
+
+| Module | Review state | Evidence inspected | Findings / remaining work |
+|---|---|---|---|
+| M1 Market data and quality | PARTIAL — active | MarketApi.kt, MarketRepository.kt, MarketStreamClient.kt, LocalMarketStore.kt; new regression source | REST funding/OI and Mark Price parsers validate core numeric/timestamp fields; market stream validates kline OHLC and uses reconnect backoff. A queued callback could outlive a symbol/socket switch; fixed in be5cee267d9dabee767ab66fc780d2bf1eec88c1. Dedicated stream test source added. Still need review of stream freshness propagation, reconnect lifecycle and cache coverage end-to-end. |
+| M2 Model and forecast | PARTIAL — pending deeper review | MobileContextBuilder.kt, MobileQuantModel.kt, MobileContextBuilderTest.kt, MobileQuantModelTest.kt declarations and selected call paths | Existing tests cover causal history, OI availability, validation/holdout gates, Mark Price alignment, costs and risk exits. Full model pipeline and serialization review remains open. |
+| M3 Risk and sizing | PARTIAL — pending boundary audit | PaperRiskRules.kt, PaperRiskRulesTest.kt | Inspected position adjustment, funding debit cap, isolated wallet-at-mark and liquidation wallet cap. Existing test suite has a substantial risk-rule surface. Still need a complete 1x–200x/tier/overflow/fee-stress matrix review. |
+| M4 Paper ledger | PARTIAL — active | PaperTradingStore.kt, PaperSummaryCalculator.kt, PaperTradingStoreInstrumentedTest.kt and recent ledger test diffs | Existing scenarios cover add/reduce/reverse, funding, liquidation, stop loss, rollback, account reset and cycle totals. Position-cycle invariant assertions were added in commit 6741daa937e34c9179ad61a9aaed555bc1e288d9; execution remains NOT RUN. Full transaction/migration audit remains open. |
+| M5 Offline replay | PARTIAL — pending deeper review | OfflineReplayPlanner.kt, OfflineReplayCoordinator.kt, replay instrumentation cases | Inspected READY/BLOCKED checkpoint gate, approved-model gate, synchronized batch settlement and exception handling. Existing cases cover missing history, funding boundaries, liquidation priority, batch rollback, duplicate replay and generation guards. Full end-to-end checkpoint/cursor review remains open. |
+| M6 Workers and lifecycle | PARTIAL — pending deeper review | PaperTradingWorker.kt, MarketSyncWorker.kt, NewsSyncWorker.kt | Paper worker catches cancellation separately, records failure/retry, runs historical catch-up before live settlement and rejects missing/stale marks for open positions. Need full scheduling, backoff, interruption and process-restart audit. |
+| M7 UI and interaction | NOT STARTED — review queued | MainActivity.kt structure and page declarations | Single source file is about 2,800 lines and contains app shell, state refresh and several page composables. Need per-page action/state/persistence audit and UI test-gap mapping. |
+| M8 Build and release | PARTIAL — static config only | settings.gradle.kts, root build.gradle.kts, app/build.gradle.kts, manifest, ProGuard rules, Android README | One Gradle app module; compileSdk 35, minSdk 26, targetSdk 35, Java 17, AGP 8.7.3, Kotlin 2.0.21; release minification enabled. Manifest declares INTERNET and ACCESS_NETWORK_STATE only; no exchange-account or order permission. No explicit release signing configuration was found in the inspected app Gradle file. ProGuard currently keeps the entire app data package. Build/package verification remains NOT RUN. |
+
+## M1 defect record
+
+**Issue:** MarketStreamClient.onMessage() checked socket identity before parsing, then queued a main-thread runnable that only checked active state. If the selected symbol or callback changed before the queued runnable executed, an old socket update could be delivered to the new screen callback.
+
+**Correction:** Commit be5cee267d9dabee767ab66fc780d2bf1eec88c1 captures the source callback and rechecks active state, socket identity and callback identity on the main thread. The callback reference is volatile to make cross-thread replacement visible.
+
+**Regression test source:** MarketStreamClientTest.kt
+- queuedUpdateFromPreviousSocketIsDiscardedAfterReconnect
+- queuedUpdateIsDiscardedWhenCallbackHasBeenReplaced
+- queuedUpdateIsDiscardedAfterStreamStops
+- currentSocketAndCallbackMayReceiveTheirQueuedUpdate
+
+**Execution:** NOT RUN (frozen).
+
+## Build and test execution ledger
+
+| Verification | Status | Reason |
+|---|---|---|
+| Kotlin/JVM unit tests | NOT RUN | Frozen until Phase 3/4 |
+| Android instrumentation tests | NOT RUN | Frozen until Phase 3/4 |
+| Gradle sync / dependency resolution | NOT RUN | Frozen until Phase 3/4 |
+| Lint / static analysis task | NOT RUN | Frozen until Phase 3/4 |
+| Debug APK build | NOT RUN | Frozen until Phase 3/4 |
+| Release APK build / signing | NOT RUN | Frozen until Phase 3/4 |
+| Emulator install / launch | NOT RUN | Frozen until Phase 3/4 |
+| ROG Phone 7 acceptance | NOT RUN | Frozen until Phase 3/4 |
+| GitHub Actions / CI | NOT RUN | Frozen until Phase 3/4 |
+
+## Immediate parallel queue
+
+1. M1: audit stale/fresh market state from REST and WebSocket through UI; map cache age boundaries and add targeted test source where a deterministic seam exists.
+2. M2: inspect feature timestamp cutoffs, training split boundaries and model artifact compatibility.
+3. M3: complete risk boundary matrix and inspect every formula against its ledger caller.
+4. M4: audit transaction boundaries, schema migrations and all position-cycle update paths; keep edits serialized.
+5. M5: inspect replay funding cursor and checkpoint commit ordering across every failure path.
+6. M6: inspect WorkManager constraints, periodic scheduling, retry and cancellation behavior.
+7. M7: map every interactive control to state mutation, persistence and visible feedback; isolate UI extraction proposals before code moves.
+8. M8: prepare exact Phase 3/4 test/build commands, signing approach and artifact checklist without executing them.
+
+No module is marked fully verified. The next update must promote a module only when its source review and relevant evidence are complete.
