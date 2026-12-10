@@ -131,3 +131,14 @@ No module is marked fully verified. The next update must promote a module only w
 - The paper-risk freshness path remains independently timestamped from `MarketTicker.updatedAt`; ordinary ticker/kline stream events do not refresh mark-price freshness.
 - Added regression test source for the default cache/offline state.
 - Verification: source/static review only. Unit tests, instrumentation tests, Gradle and runtime checks remain NOT RUN under the Phase 2 freeze.
+
+
+## M4 migration regression test: static test-harness review
+
+The v11→v12 funding-cycle migration regression test was checked against the current source and Android test fixture:
+
+- The test fixture deletes and opens the same `mox-paper.db` through the instrumentation target context; the migration test closes that helper and reopens the same database using the same context.
+- `SQLiteOpenHelper.close()`, the public `writableDatabase` accessor and `SQLiteDatabase.setVersion(11)` are consistent with the test's use of the framework APIs.
+- The test first creates a real open position and books a funding event through `applyFunding()`; it then removes only the v12 cycle table, sets the database version back to 11, closes the helper, and triggers the actual `onUpgrade(11,12)` path on the next database access.
+- The migration seeds the active cycle's `funding_pnl` and `net_pnl` from the persisted position's `accumulated_funding`; the test asserts the accounting identity and that the legacy open cycle remains incomplete.
+- This is a credible migration-boundary regression test by static inspection. It is **not** a runtime PASS; instrumentation execution remains NOT RUN under the Phase 2 freeze.
