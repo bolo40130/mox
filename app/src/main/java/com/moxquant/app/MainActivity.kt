@@ -136,6 +136,7 @@ private fun MoxApp() {
     var paperCashAdjustments by remember { mutableStateOf(emptyList<PaperCashAdjustment>()) }
     var paperMessage by remember { mutableStateOf<String?>(null) }
     var paperBusy by remember { mutableStateOf(false) }
+    var replayCatchUpInProgress by remember { mutableStateOf(false) }
     var paperWorkInfo by remember { mutableStateOf<WorkInfo?>(null) }
     var paperAutomationStatus by remember { mutableStateOf<PaperAutomationStatus?>(null) }
     var lastPersistedStreamMarkAt by remember { mutableLongStateOf(0L) }
@@ -261,28 +262,46 @@ private fun MoxApp() {
         }
     }
     suspend fun runOfflineReplayCatchUp() {
-        val hasAccount = withContext(Dispatchers.IO) { paperStore.account() != null }
-        if (!hasAccount) return
-        val account = withContext(Dispatchers.IO) { paperStore.account() } ?: return
-        val replayModelFile = account.autoSymbol?.let { autoSymbol ->
-            File(context.filesDir, "models/" + autoSymbol + "_1h_4.json")
-        }
-        val result = withContext(Dispatchers.IO) {
-            replayCoordinator.catchUp(
-                modelFile = replayModelFile, horizon = 4,
-                riskConfig = paperStore.settings().toPaperRiskConfig()
-            )
-        }
-        when {
-            result.skippedReason != null -> {
-                paperMessage = (if (isEnglish) "Offline settlement skipped: " else "离线结算暂未执行：") + result.skippedReason
+        if (replayCatchUpInProgress) return
+        replayCatchUpInProgress = true
+        try {
+            val hasAccount = withContext(Dispatchers.IO) { paperStore.account() != null }
+            if (!hasAccount) return
+            val account = withContext(Dispatchers.IO) { paperStore.account() } ?: return
+            val replayModelFile = account.autoSymbol?.let { autoSymbol ->
+                File(context.filesDir, "models/" + autoSymbol + "_1h_4.json")
             }
-            result.framesProcessed > 0 -> {
-                val forced = if (result.forcedExitSymbols.isEmpty()) "" else
-                    (if (isEnglish) "; liquidation/stop-loss: " else "；强平/止损：") + result.forcedExitSymbols.joinToString()
-                paperMessage = (if (isEnglish) "Offline replay completed: " else "离线历史结算完成，补算 ") + result.framesProcessed +
-                    (if (isEnglish) " candles" else " 根 K 线") + forced
+            val result = withContext(Dispatchers.IO) {
+                replayCoordinator.catchUp(
+                    modelFile = replayModelFile, horizon = 4,
+                    riskConfig = paperStore.settings().toPaperRiskConfig()
+                )
             }
+            when {
+                result.skippedReason != null -> {
+                    paperMessage = (if (isEnglish) "Offline settlement skipped: " else "离线结算暂未执行：") + result.skippedReason
+                }
+                result.framesProcessed > 0 -> {
+                    val forced = if (result.forcedExitSymbols.isEmpty()) "" else
+                        (if (isEnglish) "; liquidation/stop-loss: " else "；强平/止损：") + result.forcedExitSymbols.joinToString()
+                    paperMessage = (if (isEnglish) "Offline replay completed: " else "离线历史结算完成，补算 ") + result.framesProcessed +
+                        (if (isEnglish) " candles" else " 根 K 线") + forced
+                }
+            }
+        } finally {
+            replayCatchUpInProgress = false
+        }
+    }
+
+    // Startup catch-up must not depend on opening the paper-trading page.
+    // The page-level trigger below remains as a retry path after connectivity returns.
+    LaunchedEffect(Unit) {
+        runCatching {
+            runOfflineReplayCatchUp()
+            refreshPaperState()
+        }.onFailure {
+            paperMessage = (if (isEnglish) "Offline settlement incomplete: " else "离线结算未完成：") +
+                (it.message ?: if (isEnglish) "Unknown error" else "未知错误")
         }
     }
 
