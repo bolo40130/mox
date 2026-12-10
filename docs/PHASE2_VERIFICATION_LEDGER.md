@@ -122,3 +122,12 @@ Late-phase parallel build is authorized only after all near-end entry criteria i
 8. M8: prepare exact Phase 3/4 test/build commands, signing approach and artifact checklist without executing them.
 
 No module is marked fully verified. The next update must promote a module only when its source review and relevant evidence are complete.
+
+
+## M1 follow-up: cached-vs-live market status (static review)
+
+- Finding: `MarketScreenState` defaulted to `isOffline=false`. On a fresh launch, before the first successful HTTP refresh or WebSocket update, the top-level status could therefore label an empty/loading or cache-only state as LIVE MARKET.
+- Fix: default market state to offline/cache status; when cached ticker/candles are loaded, preserve the ticker's persisted `updatedAt` and explicitly keep offline/cache status; after a successful REST refresh, use the exchange ticker's `updatedAt` and explicitly clear offline status. A live stream event continues to clear the offline status.
+- The paper-risk freshness path remains independently timestamped from `MarketTicker.updatedAt`; ordinary ticker/kline stream events do not refresh mark-price freshness.
+- Added regression test source for the default cache/offline state.
+- Verification: source/static review only. Unit tests, instrumentation tests, Gradle and runtime checks remain NOT RUN under the Phase 2 freeze.

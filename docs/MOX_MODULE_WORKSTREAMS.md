@@ -378,3 +378,8 @@ Required fields for future entries:
 9. QA: independently review each lane's full diff and maintain the verification ledger.
 
 The next development cycle should take one bounded module at a time for source changes while QA and test-gap analysis proceed in parallel. Shared ledger/replay/schema files remain serialized to avoid conflicting accounting changes.
+
+
+## M1 follow-up review note
+
+The market header must default to cache/offline until a successful live REST response or stream event. Cache timestamps must come from the persisted ticker's original `updatedAt`, not the time the cache is loaded; successful refresh timestamps must come from the fetched ticker. Regression test source is tracked; execution remains blocked by the Phase 2 freeze.

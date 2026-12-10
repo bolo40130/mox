@@ -157,14 +157,21 @@ private fun MoxApp() {
         state = state.copy(isLoading = state.candles.isEmpty(), isRefreshing = true, error = null)
         if (state.candles.isEmpty()) {
             runCatching { repository.loadCached(symbol, interval) }.onSuccess {
-                state = state.copy(ticker = it.first, candles = it.second)
+                state = state.copy(
+                    ticker = it.first,
+                    candles = it.second,
+                    lastUpdated = it.first?.updatedAt,
+                    isOffline = true
+                )
             }
         }
         try {
             val result = repository.refresh(symbol, interval)
             state = MarketScreenState(
                 symbol = symbol, interval = interval, ticker = result.first,
-                candles = result.second, lastUpdated = System.currentTimeMillis()
+                candles = result.second,
+                lastUpdated = result.first.updatedAt,
+                isOffline = false
             )
         } catch (e: Exception) {
             state = state.copy(isLoading = false, isRefreshing = false, isOffline = true,

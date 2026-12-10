@@ -32,7 +32,9 @@ data class MarketScreenState(
     val candles: List<Candle> = emptyList(),
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
-    val isOffline: Boolean = false,
+    // Until a live HTTP response or stream event is received, any visible data
+    // may be only a persisted cache and must not be presented as live.
+    val isOffline: Boolean = true,
     val lastUpdated: Long? = null,
     val error: String? = null
 )
