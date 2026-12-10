@@ -32,6 +32,23 @@ class PaperSummaryTest {
     }
 
     @Test
+    fun shortPositionMarkToMarketUsesSignedQuantityAndAbsoluteExposure() {
+        val summary = PaperSummaryCalculator.calculate(
+            account = account.copy(cash = 1_000.0),
+            positions = listOf(PaperPosition("BTCUSDT", -0.02, 50_000.0, 5.0)),
+            markPrices = mapOf("BTCUSDT" to 48_000.0),
+            grossRealizedPnl = 0.0,
+            fees = 0.0,
+            fundingPnl = 0.0,
+            snapshotEquities = emptyList()
+        )
+
+        assertEquals(40.0, summary?.unrealizedPnl ?: 0.0, 1e-8)
+        assertEquals(1_040.0, summary?.equity ?: 0.0, 1e-8)
+        assertEquals(960.0, summary?.grossExposure ?: 0.0, 1e-8)
+    }
+
+    @Test
     fun missingMarkForAnyOpenPositionReturnsNullInsteadOfAssumingEntryPrice() {
         val summary = PaperSummaryCalculator.calculate(
             account = account,

@@ -182,3 +182,11 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - The summary calculator now validates the complete persisted position shape before calculating unrealized PnL or gross exposure.
 - Added JVM regression test source for a valid position and malformed persisted-position cases.
 - Static review only. Unit/instrumentation tests and Gradle/build remain NOT RUN under the Phase 2 freeze.
+
+
+## M4 summary and position-cycle reconciliation review
+
+- Reviewed the account summary read transaction and its inputs: trade gross realized PnL/fees, funding-payment total, external cash adjustments, mark-to-market positions, ordered equity snapshots, and completed audited cycle statistics.
+- Cross-checked the accounting paths for normal fills, partial reductions, reversals, stop-loss exits, liquidation, funding allocation, and cash adjustments against the position-cycle invariant `net_pnl = gross_realized_pnl - fees + funding_pnl`. Existing instrumentation sources cover the principal lifecycle combinations and cash/equity reconciliation.
+- Added a JVM regression source confirming short-position unrealized PnL uses signed quantity while gross exposure remains absolute.
+- No further confirmed accounting defect was found in the reviewed paths. This is a static review, not runtime verification. Unit/instrumentation tests and Gradle/build remain NOT RUN under the Phase 2 freeze.
