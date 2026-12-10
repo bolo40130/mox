@@ -16,7 +16,7 @@ State: Phase 2 parallel development; runtime verification remains frozen.
 | Module | Review state | Evidence inspected | Findings / remaining work |
 |---|---|---|---|
 | M1 Market data and quality | PARTIAL — active | MarketApi.kt, MarketRepository.kt, MarketStreamClient.kt, LocalMarketStore.kt; new regression source | REST funding/OI and Mark Price parsers validate core numeric/timestamp fields; market stream validates kline OHLC and uses reconnect backoff. A queued callback could outlive a symbol/socket switch; fixed in be5cee267d9dabee767ab66fc780d2bf1eec88c1. Dedicated stream test source added. Still need review of stream freshness propagation, reconnect lifecycle and cache coverage end-to-end. |
-| M2 Model and forecast | PARTIAL — pending deeper review | MobileContextBuilder.kt, MobileQuantModel.kt, MobileContextBuilderTest.kt, MobileQuantModelTest.kt declarations and selected call paths | Existing tests cover causal history, OI availability, validation/holdout gates, Mark Price alignment, costs and risk exits. Full model pipeline and serialization review remains open. |
+| M2 Model and forecast | PARTIAL — active | MobileContextBuilder.kt, MobileQuantModel.kt, MobileContextBuilderTest.kt, MobileQuantModelTest.kt; train split and artifact version gates | Training uses chronological calibration/validation/holdout slices with horizon purging; local artifacts require exact version 12 and feature-schema compatibility. Fixed a 20-return cross-asset correlation boundary that could bridge a missing paired candle; regression source added in 2ab9e62542c056913ca61f8836b4104ff1317bb6. Full optimizer/forecast lifecycle review remains open. |
 | M3 Risk and sizing | PARTIAL — pending boundary audit | PaperRiskRules.kt, PaperRiskRulesTest.kt | Inspected position adjustment, funding debit cap, isolated wallet-at-mark and liquidation wallet cap. Existing test suite has a substantial risk-rule surface. Still need a complete 1x–200x/tier/overflow/fee-stress matrix review. |
 | M4 Paper ledger | PARTIAL — active | PaperTradingStore.kt, PaperSummaryCalculator.kt, PaperTradingStoreInstrumentedTest.kt and recent ledger test diffs | Existing scenarios cover add/reduce/reverse, funding, liquidation, stop loss, rollback, account reset and cycle totals. Position-cycle invariant assertions were added in commit 6741daa937e34c9179ad61a9aaed555bc1e288d9; execution remains NOT RUN. Full transaction/migration audit remains open. |
 | M5 Offline replay | PARTIAL — pending deeper review | OfflineReplayPlanner.kt, OfflineReplayCoordinator.kt, replay instrumentation cases | Inspected READY/BLOCKED checkpoint gate, approved-model gate, synchronized batch settlement and exception handling. Existing cases cover missing history, funding boundaries, liquidation priority, batch rollback, duplicate replay and generation guards. Full end-to-end checkpoint/cursor review remains open. |
@@ -35,6 +35,16 @@ State: Phase 2 parallel development; runtime verification remains frozen.
 - queuedUpdateIsDiscardedWhenCallbackHasBeenReplaced
 - queuedUpdateIsDiscardedAfterStreamStops
 - currentSocketAndCallbackMayReceiveTheirQueuedUpdate
+
+**Execution:** NOT RUN (frozen).
+
+## M2 defect record
+
+**Issue:** The 20-period cross-asset correlation computes 20 returns, which require 21 contiguous closes. The previous guard checked only the 20 closes corresponding to return endpoints; a missing paired candle immediately before the first endpoint could therefore be bridged silently.
+
+**Correction:** Commit 2ab9e62542c056913ca61f8836b4104ff1317bb6 expands the continuity check to include the full 21-close window for both target and paired assets.
+
+**Regression test source:** `crossAssetReturnsDoNotBridgeMissingCandleIntervals` now also checks the boundary case at index 40, where the missing paired candle is the base close for the first return.
 
 **Execution:** NOT RUN (frozen).
 
