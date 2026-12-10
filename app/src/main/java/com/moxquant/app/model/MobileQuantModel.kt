@@ -263,19 +263,24 @@ object MobileQuantModel {
         openFeeBps: Double,
         closeFeeBps: Double,
         assumedSpreadBps: Double,
-        feesEnabled: Boolean
+        feesEnabled: Boolean,
+        exitNotionalRatio: Double = 1.0
     ): Double {
         val values = listOf(
             marketReturn, fundingReturnOnNotional, positionFraction, leverage,
-            openFeeBps, closeFeeBps, assumedSpreadBps
+            openFeeBps, closeFeeBps, assumedSpreadBps, exitNotionalRatio
         )
         if (values.any { !it.isFinite() } ||
             positionFraction !in 0.01..1.0 || leverage !in 1.0..200.0 ||
-            openFeeBps < 0.0 || closeFeeBps < 0.0 || assumedSpreadBps < 0.0
+            openFeeBps < 0.0 || closeFeeBps < 0.0 || assumedSpreadBps < 0.0 ||
+            exitNotionalRatio <= 0.0
         ) return Double.NaN
         val notionalToEquity = positionFraction * leverage
+        // Opening costs use entry notional; closing costs use the actual exit
+        // notional. The quoted spread is split across entry and exit half-spreads.
         val roundTripCost = (
-            (if (feesEnabled) openFeeBps + closeFeeBps else 0.0) + assumedSpreadBps
+            (if (feesEnabled) openFeeBps + closeFeeBps * exitNotionalRatio else 0.0) +
+                assumedSpreadBps * (1.0 + exitNotionalRatio) / 2.0
         ) / 10_000.0
         val result = notionalToEquity * (marketReturn - fundingReturnOnNotional - roundTripCost)
         if (!result.isFinite()) return Double.NaN
@@ -1012,7 +1017,8 @@ object MobileQuantModel {
                         openFeeBps = openFeeBps,
                         closeFeeBps = closeFeeBps,
                         assumedSpreadBps = assumedSpreadBps,
-                        feesEnabled = feesEnabled
+                        feesEnabled = feesEnabled,
+                        exitNotionalRatio = exitPrice / entryPrice
                     )
                 }
                 if (!netReturn.isFinite()) return null

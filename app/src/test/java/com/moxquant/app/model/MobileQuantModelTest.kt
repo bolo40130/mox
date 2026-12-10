@@ -165,6 +165,35 @@ class MobileQuantModelTest {
         ).isNaN())
     }
 
+
+    @Test
+    fun backtestEquityReturnChargesClosingCostsOnActualExitNotional() {
+        val result = MobileQuantModel.backtestEquityReturn(
+            marketReturn = 0.10,
+            fundingReturnOnNotional = 0.0,
+            positionFraction = 1.0,
+            leverage = 1.0,
+            openFeeBps = 10.0,
+            closeFeeBps = 10.0,
+            assumedSpreadBps = 20.0,
+            feesEnabled = true,
+            exitNotionalRatio = 1.10
+        )
+        // 10 bps entry fee + 11 bps exit fee + 21 bps combined half-spread.
+        assertEquals(0.0958, result, 1e-12)
+        assertTrue(MobileQuantModel.backtestEquityReturn(
+            marketReturn = 0.01,
+            fundingReturnOnNotional = 0.0,
+            positionFraction = 0.2,
+            leverage = 2.0,
+            openFeeBps = 0.0,
+            closeFeeBps = 0.0,
+            assumedSpreadBps = 0.0,
+            feesEnabled = true,
+            exitNotionalRatio = 0.0
+        ).isNaN())
+    }
+
     @Test
     fun backtestLiquidationReturnUsesLedgerWalletLossCapAndFundingCashFlow() {
         val result = MobileQuantModel.backtestLiquidationEquityReturn(
