@@ -400,3 +400,9 @@ Remaining M7 acceptance work:
 - Add/complete UI-focused test coverage where it can be isolated without changing accounting behavior.
 
 This is partial static-review progress, not M7 completion. UI tests, Gradle tasks, APK build, emulator and device checks remain NOT RUN under the Phase 2 freeze.
+
+## Phase 2 near-end gate status (2026-12-10)
+
+The current detached candidate 3ae8266bb7da89a261e2cdabcaa1b72c1a2af410 is NOT READY for Phase 3. M1–M8 all have bounded implementation/review work remaining; the most advanced lanes are M4 (ledger invariants/migrations) and M7 (primary UI/data presentation), but neither has runtime evidence. M8 configuration is statically aligned around Gradle 8.9, AGP 8.7.3 and JDK 17; release signing remains undecided because no release signing configuration is declared.
+
+Do not infer Phase 3 authorization from this readiness note. The freeze remains active. Before transition, close the M1–M6 static audit items, finish M7's UI interaction/state/error/test mapping, prepare the changed-file → test-target matrix, choose the device-test APK/signing path, and record an immutable candidate tree. User approval/explicit phase transition is still required.
