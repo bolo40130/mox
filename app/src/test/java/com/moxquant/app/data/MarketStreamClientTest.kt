@@ -64,6 +64,13 @@ class MarketStreamClientTest {
     }
 
     @Test
+    fun delayedMarkPriceEventCannotRegressFreshnessOrReplaceNewerMark() {
+        assertTrue(isNewerMarkPriceUpdate(1_700_000_000_100L, 50_000.0, 1_700_000_000_100L))
+        assertTrue(!isNewerMarkPriceUpdate(1_700_000_000_100L, 49_000.0, 1_700_000_000_000L))
+        assertTrue(!isNewerMarkPriceUpdate(1_700_000_000_100L, 49_000.0, 0L))
+    }
+
+    @Test
     fun markPriceStreamInvalidatesPreviouslyCachedOrderBookSpread() {
         assertTrue(spreadAfterMarkPriceStreamUpdate(3.5, 50_000.0, 1_700_000_000_000L) == null)
         assertTrue(spreadAfterMarkPriceStreamUpdate(3.5, 50_000.0, 0L) == 3.5)

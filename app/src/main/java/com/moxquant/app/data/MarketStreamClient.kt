@@ -170,6 +170,13 @@ internal fun shouldDeliverMarketStreamUpdate(
 internal fun markPriceEventTimestamp(markPrice: Double?, eventTimeMillis: Long): Long? =
     eventTimeMillis.takeIf { markPrice != null && markPrice.isFinite() && markPrice > 0.0 && it > 0L }
 
+/** Reject delayed stream events that would move the cached mark watermark backwards. */
+internal fun isNewerMarkPriceUpdate(
+    currentUpdatedAt: Long,
+    markPrice: Double?,
+    eventTimeMillis: Long
+): Boolean = markPriceEventTimestamp(markPrice, eventTimeMillis)?.let { it >= currentUpdatedAt } == true
+
 /**
  * A mark-price stream event does not contain the order book. Once it advances the
  * ticker freshness watermark, the previously cached spread must no longer appear fresh.

@@ -469,23 +469,21 @@ private fun MoxApp() {
                     }
                     val current = state.ticker
                     val markReceivedAt = System.currentTimeMillis()
+                    val applyMarkUpdate = isNewerMarkPriceUpdate(
+                        current?.updatedAt ?: 0L, update.markPrice, update.markUpdatedAt ?: 0L
+                    )
                     val updatedTicker = current?.copy(
                         lastPrice = update.lastPrice ?: current.lastPrice,
                         priceChangePercent = update.priceChangePercent ?: current.priceChangePercent,
                         highPrice = update.highPrice ?: current.highPrice,
                         lowPrice = update.lowPrice ?: current.lowPrice,
                         quoteVolume = update.quoteVolume ?: current.quoteVolume,
-                        markPrice = update.markPrice ?: current.markPrice,
-                        indexPrice = update.indexPrice ?: current.indexPrice,
-                        fundingRate = update.fundingRate ?: current.fundingRate,
-                        spreadBps = spreadAfterMarkPriceStreamUpdate(
-                            current.spreadBps, update.markPrice, update.markUpdatedAt ?: 0L
-                        ),
-                        // Only a mark-price stream event refreshes mark-price freshness.
-                        // Ticker/kline events must not make an old mark price look current.
-                        updatedAt = if (update.markPrice != null && update.markUpdatedAt != null) {
-                            update.markUpdatedAt
-                        } else current.updatedAt
+                        markPrice = if (applyMarkUpdate) update.markPrice!! else current.markPrice,
+                        indexPrice = if (applyMarkUpdate) update.indexPrice ?: current.indexPrice else current.indexPrice,
+                        fundingRate = if (applyMarkUpdate) update.fundingRate ?: current.fundingRate else current.fundingRate,
+                        spreadBps = if (applyMarkUpdate) null else current.spreadBps,
+                        // Mark Price freshness is monotonic and follows exchange event time only.
+                        updatedAt = if (applyMarkUpdate) update.markUpdatedAt!! else current.updatedAt
                     )
                     state = state.copy(
                         ticker = updatedTicker,

@@ -328,3 +328,10 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Follow-up audit found that MainActivity persisted a combined MarketTicker after each throttled WebSocket Mark Price update. Although `updatedAt` now correctly used exchange event time, the ticker's `spreadBps` still came from the earlier REST depth snapshot. This could make an old order-book spread appear as fresh as the new Mark Price to PaperTradingWorker and manual execution.
 - Added `spreadAfterMarkPriceStreamUpdate()`: when a valid Mark Price stream event advances the freshness watermark, the cached spread is invalidated to null because the stream event carries no bid/ask book. The next successful REST ticker/depth refresh repopulates it. A stream event with missing/invalid event time does not clear or refresh the persisted quote state.
 - Added unit-test source `markPriceStreamInvalidatesPreviouslyCachedOrderBookSpread` for valid event invalidation and invalid-event preservation. Static review only; tests/build remain NOT RUN under the Phase 2 freeze.
+
+
+## M1 Monotonic WebSocket Mark Price event application
+
+- Extended the WebSocket freshness review to delayed/out-of-order stream events. Previously a valid but older event could replace the currently cached mark and move `updatedAt` backwards after a newer REST/stream quote had already been applied.
+- Added `isNewerMarkPriceUpdate()`. MainActivity now applies mark/index/funding values and invalidates the cached spread only when the exchange event timestamp is valid and not older than the current Mark Price watermark. Events without valid timestamps or with older timestamps cannot replace the mark, clear the current spread, or alter freshness.
+- Added unit-test source `delayedMarkPriceEventCannotRegressFreshnessOrReplaceNewerMark` for equal/newer, delayed and missing-time cases. Static review only; tests/build remain NOT RUN under the Phase 2 freeze.
