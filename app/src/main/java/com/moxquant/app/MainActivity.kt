@@ -481,7 +481,11 @@ private fun MoxApp() {
                         markPrice = if (applyMarkUpdate) update.markPrice!! else current.markPrice,
                         indexPrice = if (applyMarkUpdate) update.indexPrice ?: current.indexPrice else current.indexPrice,
                         fundingRate = if (applyMarkUpdate) update.fundingRate ?: current.fundingRate else current.fundingRate,
-                        spreadBps = if (applyMarkUpdate) null else current.spreadBps,
+                        spreadBps = spreadAfterMarkPriceStreamUpdate(
+                            current.spreadBps,
+                            if (applyMarkUpdate) update.markPrice else null,
+                            if (applyMarkUpdate) update.markUpdatedAt ?: 0L else 0L
+                        ),
                         // Mark Price freshness is monotonic and follows exchange event time only.
                         updatedAt = if (applyMarkUpdate) update.markUpdatedAt!! else current.updatedAt
                     )
