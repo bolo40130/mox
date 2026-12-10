@@ -356,6 +356,20 @@ object PaperRiskRules {
         return wallet.coerceAtLeast(0.0)
     }
 
+    /**
+     * Live execution must never silently turn a missing order book into a zero-cost fill.
+     * Historical replay supplies its separately documented fixed spread assumption.
+     */
+    fun requireObservedSpreadBps(spreadBps: Double?): Double {
+        check(spreadBps != null) {
+            "Current bid/ask spread is unavailable; simulated execution was stopped."
+        }
+        require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0) {
+            "Current bid/ask spread is invalid; simulated execution was stopped."
+        }
+        return spreadBps
+    }
+
     /** Conservative half-spread market-fill estimate for a forced close. */
     fun estimatedFillPrice(markPrice: Double, orderSide: String, spreadBps: Double): Double {
         require(markPrice.isFinite() && markPrice > 0.0)

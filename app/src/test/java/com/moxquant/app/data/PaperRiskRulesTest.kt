@@ -652,5 +652,18 @@ class PaperRiskRulesTest {
         }
     }
 
+    @Test fun liveExecutionSpreadMustBeObservedRatherThanDefaultedToZero() {
+        assertEquals(0.0, PaperRiskRules.requireObservedSpreadBps(0.0), 0.0)
+        assertEquals(12.5, PaperRiskRules.requireObservedSpreadBps(12.5), 0.0)
+        assertThrows(IllegalStateException::class.java) {
+            PaperRiskRules.requireObservedSpreadBps(null)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.requireObservedSpreadBps(Double.NaN)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.requireObservedSpreadBps(-0.1)
+        }
+    }
 
 }

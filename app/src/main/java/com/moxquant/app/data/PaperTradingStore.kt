@@ -1213,7 +1213,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 if (!crossed) return@forEach
                 val fillReference = forcedFillReference ?: mark
                 val side = if (position.quantity > 0.0) "SELL" else "BUY"
-                val spread = spreadBpsBySymbol[position.symbol] ?: 0.0
+                val spread = PaperRiskRules.requireObservedSpreadBps(spreadBpsBySymbol[position.symbol])
                 val executionPrice = PaperRiskRules.estimatedFillPrice(fillReference, side, spread)
                 val quantity = abs(position.quantity)
                 val notional = quantity * executionPrice
@@ -2034,7 +2034,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     probabilityUp = probabilityUp,
                     price = tradePrice,
                     sourceOpenTime = sourceOpenTime,
-                    spreadBps = spreadBpsBySymbol[symbol] ?: 0.0,
+                    spreadBps = spreadBpsBySymbol[symbol],
                     markPrices = markPrices,
                     marketTimeMillis = marketTimeMillis,
                     positionEventOrder = 40,
@@ -2077,7 +2077,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         feesEnabled: Boolean? = null,
         openFeeRate: Double? = null,
         closeFeeRate: Double? = null,
-        spreadBps: Double = 0.0,
+        spreadBps: Double? = null,
         markPrices: Map<String, Double> = emptyMap(),
         requireAutoEnabled: Boolean = false,
         marketTimeMillis: Long = System.currentTimeMillis(),
@@ -2095,7 +2095,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(positionEventOrder >= 0) { "Position event order cannot be negative." }
         require(price.isFinite() && price > 0.0 && probabilityUp.isFinite() && probabilityUp in 0.0..1.0)
-        require(spreadBps.isFinite() && spreadBps in 0.0..19_999.0)
+        require(spreadBps == null || (spreadBps.isFinite() && spreadBps in 0.0..19_999.0))
         require(confidenceThreshold in 0.5..0.99)
         require(expectedReturn.isFinite() && expectedReturn in -0.95..0.95) {
             "A finite model expected-return estimate is required for every AI-derived paper execution."
@@ -2221,17 +2221,22 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             val normalizedSignal = signal.uppercase()
             // The ledger boundary never permits a directional AI order to bypass
             // the expected-return/cost check, including non-worker/manual callers.
-            val costGatePassed = PaperRiskRules.hasPositiveExpectedNetReturn(
+            // A missing live order book is not a zero-spread market. Without an
+            // observed spread, directional entries fail the cost gate and remain HOLD.
+            val costGatePassed = spreadBps != null && PaperRiskRules.hasPositiveExpectedNetReturn(
                 normalizedSignal, expectedReturn, effectiveFeesEnabled,
                 effectiveOpenFeeRate, effectiveCloseFeeRate, spreadBps
             )
-            val estimatedRoundTripCost = (if (effectiveFeesEnabled) {
-                effectiveOpenFeeRate + effectiveCloseFeeRate
-            } else 0.0) + spreadBps / 10_000.0
-            val directionalExpectedNetReturn = when (normalizedSignal) {
-                "BULLISH_BIAS", "UP" -> expectedReturn - estimatedRoundTripCost
-                "BEARISH_BIAS", "DOWN" -> -expectedReturn - estimatedRoundTripCost
-                else -> null
+            val estimatedRoundTripCost = spreadBps?.let {
+                (if (effectiveFeesEnabled) effectiveOpenFeeRate + effectiveCloseFeeRate else 0.0) +
+                    it / 10_000.0
+            }
+            val directionalExpectedNetReturn = estimatedRoundTripCost?.let { cost ->
+                when (normalizedSignal) {
+                    "BULLISH_BIAS", "UP" -> expectedReturn - cost
+                    "BEARISH_BIAS", "DOWN" -> -expectedReturn - cost
+                    else -> null
+                }
             }
             val alreadyProcessed = db.rawQuery(
                 "SELECT 1 FROM paper_decisions WHERE symbol=? AND source_open_time=? LIMIT 1",
@@ -2270,7 +2275,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             var orderId: Long? = null
             if (action != "HOLD") {
                 val quantity = abs(delta)
-                val executionPrice = PaperRiskRules.estimatedFillPrice(price, action, spreadBps)
+                val executionSpread = PaperRiskRules.requireObservedSpreadBps(spreadBps)
+                val executionPrice = PaperRiskRules.estimatedFillPrice(price, action, executionSpread)
                 val notional = quantity * executionPrice
                 require(
                     quantity.isFinite() && quantity > 0.0 &&
@@ -2639,7 +2645,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 )) return@forEach
 
                 val closeSide = if (quantity > 0.0) "SELL" else "BUY"
-                val spreadBps = spreadBpsBySymbol[position.symbol] ?: 0.0
+                val spreadBps = PaperRiskRules.requireObservedSpreadBps(spreadBpsBySymbol[position.symbol])
                 val executionPrice = PaperRiskRules.estimatedFillPrice(mark, closeSide, spreadBps)
                 val executionNotional = abs(quantity * executionPrice)
                 val realized = quantity * (executionPrice - position.averageEntry)

@@ -262,8 +262,13 @@ class OfflineReplayCoordinator(
                 frames = batch,
                 expectedAccountGeneration = accountGeneration
             ) { frame ->
+                // Historical candles do not contain historical bid/ask quotes. Use
+                // the same explicit 4 bps round-trip proxy documented by backtesting;
+                // never represent the missing historical order book as zero spread.
+                val replaySpreads = symbols.associateWith { HISTORICAL_REPLAY_ASSUMED_SPREAD_BPS }
                 val frameForcedExits = store.settleReplayFrame(
                     frame,
+                    spreadBpsBySymbol = replaySpreads,
                     recordSnapshot = autoSymbol == null,
                     maintenanceMarginRate = effectiveRiskConfig.maintenanceMarginRate,
                     liquidationFeeRate = effectiveRiskConfig.liquidationFeeRate,
@@ -282,6 +287,7 @@ class OfflineReplayCoordinator(
                         price = frame.tradeCandles.getValue(autoSymbol).close,
                         sourceOpenTime = forecast.sourceOpenTime,
                         confidenceThreshold = MobileQuantModel.DEFAULT_AI_CONFIDENCE_THRESHOLD,
+                        spreadBps = HISTORICAL_REPLAY_ASSUMED_SPREAD_BPS,
                         markPrices = markPrices,
                         requireAutoEnabled = true,
                         marketTimeMillis = frame.closeTime,
@@ -318,6 +324,7 @@ class OfflineReplayCoordinator(
     }
 
     private companion object {
+        const val HISTORICAL_REPLAY_ASSUMED_SPREAD_BPS = 4.0
         const val MAX_FRAMES_PER_BATCH = 500
         const val MAX_FRAMES_PER_RUN = 5_000
         const val MAX_MODEL_CONTEXT_CANDLES = 1_000
