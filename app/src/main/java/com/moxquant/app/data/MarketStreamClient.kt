@@ -35,7 +35,7 @@ class MarketStreamClient {
     @Volatile private var retryDelay = 2_000L
     private var currentSymbol = ""
     private var currentInterval = "1h"
-    private var callback: ((MarketStreamUpdate) -> Unit)? = null
+    @Volatile private var callback: ((MarketStreamUpdate) -> Unit)? = null
 
     private val reconnect = Runnable { openSocket() }
 
@@ -107,7 +107,15 @@ class MarketStreamClient {
                     }
                 }.getOrNull()?.takeIf(::hasValues)?.let { update ->
                     retryDelay = 2_000L
-                    main.post { if (active) callback?.invoke(update) }
+                    val sourceCallback = callback ?: return@let
+                    main.post {
+                        if (shouldDeliverMarketStreamUpdate(
+                                active, socket, webSocket, callback, sourceCallback
+                            )
+                        ) {
+                            sourceCallback(update)
+                        }
+                    }
                 }
             }
 
@@ -136,3 +144,18 @@ class MarketStreamClient {
         callback = null
     }
 }
+
+
+/**
+ * Re-checks delivery ownership on the main thread. A queued event from an old
+ * socket or callback must not leak into a newly selected market screen.
+ */
+internal fun shouldDeliverMarketStreamUpdate(
+    active: Boolean,
+    currentSocket: Any?,
+    sourceSocket: Any?,
+    currentCallback: Any?,
+    sourceCallback: Any?
+): Boolean =
+    active && currentSocket != null && currentSocket === sourceSocket &&
+        currentCallback != null && currentCallback === sourceCallback
