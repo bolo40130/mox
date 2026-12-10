@@ -33,8 +33,13 @@ internal object PaperSummaryCalculator {
         var grossExposure = 0.0
         positions.forEach { position ->
             val mark = markPrices[position.symbol] ?: return null
-            if (!mark.isFinite() || mark <= 0.0 ||
-                !position.quantity.isFinite() || !position.averageEntry.isFinite()
+            if (position.symbol.isBlank() ||
+                !mark.isFinite() || mark <= 0.0 ||
+                !position.quantity.isFinite() || abs(position.quantity) < 1e-12 ||
+                !position.averageEntry.isFinite() || position.averageEntry <= 0.0 ||
+                !position.leverage.isFinite() || position.leverage !in 1.0..200.0 ||
+                !position.isolatedMargin.isFinite() || position.isolatedMargin < 0.0 ||
+                !position.accumulatedFunding.isFinite()
             ) return null
             unrealized += position.quantity * (mark - position.averageEntry)
             grossExposure += abs(position.quantity * mark)

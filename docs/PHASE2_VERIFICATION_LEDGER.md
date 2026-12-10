@@ -174,3 +174,11 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - The store now validates funding-event uniqueness and finite/range constraints before opening the ledger transaction or mutating rows/cursors.
 - Added instrumentation regression source submitting conflicting same-timestamp funding observations and asserting account cash, payment rows, and cursor remain unchanged.
 - Static review only. Instrumentation/unit tests and Gradle/build remain NOT RUN under the Phase 2 freeze.
+
+
+## M4 portfolio-summary position validation
+
+- Static review found that `PaperSummaryCalculator` rejected non-finite quantity/entry values but still accepted malformed persisted positions such as zero quantity, non-positive entry, leverage outside the supported 1x–200x range, negative isolated margin, non-finite accumulated funding, or a blank symbol. Such rows could produce a plausible-looking but invalid equity/exposure summary instead of failing closed.
+- The summary calculator now validates the complete persisted position shape before calculating unrealized PnL or gross exposure.
+- Added JVM regression test source for a valid position and malformed persisted-position cases.
+- Static review only. Unit/instrumentation tests and Gradle/build remain NOT RUN under the Phase 2 freeze.
