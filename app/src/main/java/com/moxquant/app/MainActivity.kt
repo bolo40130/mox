@@ -2786,7 +2786,7 @@ private fun SettingsPage(
         Spacer(Modifier.height(8.dp))
         Text(if (isEnglish) "App settings" else "应用设置", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(14.dp))
-        SettingRow(if (isEnglish) "Device" else "设备", "ROG Phone 7 · Snapdragon 8 Gen 2")
+        SettingRow(if (isEnglish) "Target device" else "目标设备", "ROG Phone 7 · Snapdragon 8 Gen 2")
         SettingRow(if (isEnglish) "Architecture" else "应用架构", "Native Android · Kotlin · Jetpack Compose")
         SettingRow(if (isEnglish) "Market source" else "行情来源", "Binance USDⓈ-M public REST API")
         SettingRow(if (isEnglish) "Storage" else "数据存储", "SQLiteOpenHelper · On-device")

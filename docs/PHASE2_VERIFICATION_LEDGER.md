@@ -213,3 +213,5 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - This is a real ledger-backed history view; it does not fabricate records or change persistence/accounting.
 - Static review only. UI runtime, scroll/performance, and data-refresh behavior have not been executed.
 - Tests/build/lint/CI/APK/device verification: NOT RUN (Phase 2 freeze).
+
+- M7 settings-page static review: clarified the hard-coded ROG Phone 7 / Snapdragon 8 Gen 2 entry as the target device rather than implying the app dynamically detected the handset. Language, history-range persistence and sync controls are wired to app state/preferences/repository actions; runtime persistence remains unverified.
