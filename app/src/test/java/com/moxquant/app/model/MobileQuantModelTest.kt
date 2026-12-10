@@ -260,6 +260,9 @@ class MobileQuantModelTest {
         assertEquals(75.0, result?.exitPrice ?: 0.0, 1e-12)
         assertEquals(true, result?.liquidation)
         assertEquals(false, result?.stopLoss)
+        // The account drawdown cannot lose more than the isolated wallet assigned
+        // to this position, even when the opening mark gaps far beyond liquidation.
+        assertEquals(-20.0, result?.worstUnrealizedPnl ?: 0.0, 1e-12)
     }
 
 
