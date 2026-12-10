@@ -609,16 +609,6 @@ object OfflineReplayPlanner {
     }
 
     /**
-     * Chooses a safe starting watermark when upgrading an account created before
-     * replay checkpoints existed. Prefer the latest persisted equity snapshot;
-     * account creation time is only a fallback for an account with no snapshots.
-     */
-    /**
-     * The current replay frame opens immediately after the source candle closes.
-     * Its own final OHLC values are not available at decision time and must not
-     * enter the historical model feature window.
-     */
-    /**
      * The first replay frame begins at the next interval boundary after the
      * checkpoint. Its immediately preceding candle may close after a wall-clock
      * checkpoint, but is still fully closed before replay starts and is therefore
@@ -656,6 +646,11 @@ object OfflineReplayPlanner {
         return byOpenTime.values.map { it.first() }.sortedBy { it.openTime }
     }
 
+    /**
+     * Chooses a safe starting watermark when upgrading an account created before
+     * replay checkpoints existed. Prefer the latest persisted equity snapshot;
+     * account creation time is only a fallback for an account with no snapshots.
+     */
     fun legacyCheckpointTime(latestLedgerEventTime: Long?, accountCreatedAt: Long?): Long {
         return latestLedgerEventTime?.takeIf { it > 0L }
             ?: accountCreatedAt?.takeIf { it > 0L }
