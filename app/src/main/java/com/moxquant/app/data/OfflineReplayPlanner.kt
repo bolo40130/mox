@@ -622,6 +622,11 @@ object OfflineReplayPlanner {
         )
     }
 
+    /**
+     * The current replay frame opens immediately after the source candle closes.
+     * Its own final OHLC values are not available at decision time and must not
+     * enter the historical model feature window.
+     */
     fun forecastSourceOpenTime(frameOpenTime: Long, intervalMillis: Long): Long {
         require(frameOpenTime > 0L && intervalMillis > 0L)
         val sourceOpen = Math.subtractExact(frameOpenTime, intervalMillis)
