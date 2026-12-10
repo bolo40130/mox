@@ -66,6 +66,10 @@ class MobileContextBuilderTest {
         assertEquals(0.0, context.crossAssetReturn1[22], 0.0)
         assertEquals(0.0, context.crossAssetReturn12[22], 0.0)
         assertEquals(0.0, context.crossAssetCorrelation20[22], 0.0)
+        // At index 40, the nominal 20-return window starts at 21, but its
+        // first return needs the missing paired candle at index 20 as a base.
+        // The feature must remain unavailable rather than bridge that gap.
+        assertEquals(0.0, context.crossAssetCorrelation20[40], 0.0)
     }
 
 

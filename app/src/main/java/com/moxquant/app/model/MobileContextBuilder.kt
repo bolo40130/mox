@@ -110,9 +110,12 @@ object MobileContextBuilder {
                 }
                 crossVolatility20[index] = sqrt(returnVariance / 20.0)
             }
-            if (index >= 19 && (index - 19..index).all { alignedOther[it] > 0 } &&
-                (index - 19 until index).all { alignedOther[it + 1] == alignedOther[it] + 1 } &&
-                (index - 19 until index).all {
+            // Twenty returns require twenty-one contiguous closes. Include the
+            // candle immediately before the first return; otherwise a gap at that
+            // boundary would be silently bridged by the return calculation below.
+            if (index >= 20 && (index - 20..index).all { alignedOther[it] > 0 } &&
+                (index - 20 until index).all { alignedOther[it + 1] == alignedOther[it] + 1 } &&
+                (index - 20 until index).all {
                     targetIntervalMillis != null &&
                         candles[it + 1].openTime - candles[it].openTime == targetIntervalMillis
                 }) {
