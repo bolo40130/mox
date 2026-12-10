@@ -1661,6 +1661,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         require(symbol.isNotBlank())
         require(fallbackMark.isFinite() && fallbackMark > 0.0)
         require(eventOrder >= 0)
+        // Live and replay callers share this ledger boundary. Reject duplicate
+        // timestamps here as well as at the network/planner boundary so a
+        // malformed direct caller cannot silently discard a conflicting event.
+        OfflineReplayPlanner.validateUniqueFundingEvents(rows)
         val db = writableDatabase
         db.beginTransaction()
         try {

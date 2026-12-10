@@ -196,6 +196,34 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun applyFundingRejectsDuplicateTimestampsBeforeWritingLedgerRows() {
+        store.createAccount(10_000.0)
+        val cashBefore = requireNotNull(store.account()).cash
+        val fundingTime = System.currentTimeMillis() + 1_000L
+        val event = FundingObservation(fundingTime, 0.001, 50_000.0)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            store.applyFunding(
+                "BTCUSDT",
+                listOf(event, event.copy(fundingRate = -0.001)),
+                50_000.0
+            )
+        }
+
+        assertEquals(cashBefore, requireNotNull(store.account()).cash, 0.0)
+        val paymentCount = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_funding_payments WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        val cursorCount = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_funding_cursors WHERE symbol='BTCUSDT'",
+            null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(0, paymentCount)
+        assertEquals(0, cursorCount)
+    }
+
+    @Test
     fun openBoundaryFundingIsOrderedBeforeSubsequentRiskExit() {
         store.createAccount(10_000.0)
         store.updateSettings(

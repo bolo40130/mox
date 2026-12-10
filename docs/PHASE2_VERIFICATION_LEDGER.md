@@ -166,3 +166,11 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - Added `replayContextEndExclusive()` to derive the next replay-frame boundary with checked arithmetic. Context retrieval now ends exclusively at that boundary and validates through the preceding fully closed candle. This does not introduce look-ahead: the candle is closed before the first replay frame opens.
 - Added planner regression sources for a non-aligned hourly checkpoint and exclusion of the first replay candle.
 - Static review only. Unit/instrumentation tests and Gradle/build remain NOT RUN under the Phase 2 freeze.
+
+
+## M5 funding-ledger input hardening
+
+- Static review found that replay/network callers already reject duplicate funding timestamps, but the shared `PaperTradingStore.applyFunding()` boundary did not. A direct or future caller could submit conflicting rows at one timestamp; the first row would be booked and the later row silently treated as an already-booked duplicate.
+- The store now validates funding-event uniqueness and finite/range constraints before opening the ledger transaction or mutating rows/cursors.
+- Added instrumentation regression source submitting conflicting same-timestamp funding observations and asserting account cash, payment rows, and cursor remain unchanged.
+- Static review only. Instrumentation/unit tests and Gradle/build remain NOT RUN under the Phase 2 freeze.
