@@ -22,7 +22,7 @@ class MobileQuantModelTest {
     fun liveForecastRequiresBothDirectionAndReturnHeadsToBeApproved() {
         assertTrue(MobileQuantModel.approvalGateReasons(true, true).isEmpty())
         assertEquals(
-            listOf("DIRECTION_EDGE_NOT_APPROVED"),
+            listOf("MODEL_EDGE_NOT_APPROVED"),
             MobileQuantModel.approvalGateReasons(false, true)
         )
         assertEquals(
@@ -30,7 +30,7 @@ class MobileQuantModelTest {
             MobileQuantModel.approvalGateReasons(true, false)
         )
         assertEquals(
-            listOf("DIRECTION_EDGE_NOT_APPROVED", "RETURN_FORECAST_NOT_APPROVED"),
+            listOf("MODEL_EDGE_NOT_APPROVED", "RETURN_FORECAST_NOT_APPROVED"),
             MobileQuantModel.approvalGateReasons(false, false)
         )
     }

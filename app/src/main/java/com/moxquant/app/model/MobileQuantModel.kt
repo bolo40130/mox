@@ -180,7 +180,7 @@ object MobileQuantModel {
         edgeApproved: Boolean,
         returnForecastApproved: Boolean
     ): List<String> = buildList {
-        if (!edgeApproved) add("DIRECTION_EDGE_NOT_APPROVED")
+        if (!edgeApproved) add("MODEL_EDGE_NOT_APPROVED")
         if (!returnForecastApproved) add("RETURN_FORECAST_NOT_APPROVED")
     }
 
