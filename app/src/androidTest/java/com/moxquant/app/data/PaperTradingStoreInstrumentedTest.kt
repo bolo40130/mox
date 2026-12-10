@@ -2011,14 +2011,14 @@ class PaperTradingStoreInstrumentedTest {
             1e-7
         )
         val cycle = store.readableDatabase.rawQuery(
-            "SELECT net_pnl,fees,funding_pnl,close_reason,is_complete " +
+            "SELECT net_pnl,gross_realized_pnl,fees,funding_pnl,close_reason,is_complete " +
                 "FROM paper_position_cycles WHERE symbol='BTCUSDT'",
             null
         ).use { cursor ->
             assertTrue(cursor.moveToFirst())
             arrayOf(
                 cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2),
-                cursor.getString(3), cursor.getInt(4).toDouble()
+                cursor.getDouble(3), cursor.getString(4), cursor.getInt(5).toDouble()
             )
         }
         assertEquals(1, store.readableDatabase.rawQuery(
@@ -2026,10 +2026,15 @@ class PaperTradingStoreInstrumentedTest {
             null
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
         assertEquals(summary.realizedPnl + summary.fundingPnl, cycle[0] as Double, 1e-6)
-        assertEquals(summary.fees, cycle[1] as Double, 1e-7)
-        assertEquals(summary.fundingPnl, cycle[2] as Double, 1e-8)
-        assertEquals("LIQUIDATION", cycle[3])
-        assertEquals(1.0, cycle[4] as Double, 0.0)
+        assertEquals(
+            (cycle[1] as Double) - (cycle[2] as Double) + (cycle[3] as Double),
+            cycle[0] as Double,
+            1e-6
+        )
+        assertEquals(summary.fees, cycle[2] as Double, 1e-7)
+        assertEquals(summary.fundingPnl, cycle[3] as Double, 1e-8)
+        assertEquals("LIQUIDATION", cycle[4])
+        assertEquals(1.0, cycle[5] as Double, 0.0)
     }
 
     @Test
@@ -2110,14 +2115,14 @@ class PaperTradingStoreInstrumentedTest {
             1e-7
         )
         val cycle = store.readableDatabase.rawQuery(
-            "SELECT net_pnl,fees,funding_pnl,close_reason,is_complete " +
+            "SELECT net_pnl,gross_realized_pnl,fees,funding_pnl,close_reason,is_complete " +
                 "FROM paper_position_cycles WHERE symbol='BTCUSDT'",
             null
         ).use { cursor ->
             assertTrue(cursor.moveToFirst())
             arrayOf(
                 cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2),
-                cursor.getString(3), cursor.getInt(4).toDouble()
+                cursor.getDouble(3), cursor.getString(4), cursor.getInt(5).toDouble()
             )
         }
         assertEquals(1, store.readableDatabase.rawQuery(
@@ -2125,10 +2130,15 @@ class PaperTradingStoreInstrumentedTest {
             null
         ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) })
         assertEquals(summary.realizedPnl + summary.fundingPnl, cycle[0] as Double, 1e-6)
-        assertEquals(summary.fees, cycle[1] as Double, 1e-7)
-        assertEquals(summary.fundingPnl, cycle[2] as Double, 1e-8)
-        assertEquals("STOP_LOSS", cycle[3])
-        assertEquals(1.0, cycle[4] as Double, 0.0)
+        assertEquals(
+            (cycle[1] as Double) - (cycle[2] as Double) + (cycle[3] as Double),
+            cycle[0] as Double,
+            1e-6
+        )
+        assertEquals(summary.fees, cycle[2] as Double, 1e-7)
+        assertEquals(summary.fundingPnl, cycle[3] as Double, 1e-8)
+        assertEquals("STOP_LOSS", cycle[4])
+        assertEquals(1.0, cycle[5] as Double, 0.0)
     }
 
     @Test
