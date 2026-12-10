@@ -30,7 +30,8 @@ class OfflineReplayCoordinator(
         interval: String = "1h",
         modelFile: File? = null,
         horizon: Int = 4,
-        expectedAccountGeneration: Long? = null
+        expectedAccountGeneration: Long? = null,
+        maintenanceTiers: List<MaintenanceMarginTier> = emptyList()
     ): OfflineReplayResult {
         require(nowMillis > 0L)
         require(horizon in 1..288)
@@ -254,7 +255,8 @@ class OfflineReplayCoordinator(
             ) { frame ->
                 val frameForcedExits = store.settleReplayFrame(
                     frame,
-                    recordSnapshot = autoSymbol == null
+                    recordSnapshot = autoSymbol == null,
+                    maintenanceTiers = maintenanceTiers
                 )
                 batchForcedExits += frameForcedExits
 

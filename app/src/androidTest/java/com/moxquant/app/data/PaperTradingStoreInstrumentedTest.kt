@@ -672,6 +672,53 @@ class PaperTradingStoreInstrumentedTest {
         assertEquals(cycleTradeNet + cycle.second, cycle.first, 1e-6)
     }
 
+
+    @Test
+    fun replayUsesSameConservativeIntrabarMaintenanceTierForTriggerAndSettlement() {
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 5.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0,
+                stopLossPercent = null
+            )
+        )
+        val start = System.currentTimeMillis() + 10_000L
+        assertTrue(store.executeForecast(
+            symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.99,
+            price = 100.0, sourceOpenTime = start,
+            marketTimeMillis = start, expectedReturn = 0.20
+        ).executed)
+        val frameOpen = start + 60_000L
+        val frameClose = frameOpen + 3_599_999L
+        val trade = Candle(
+            openTime = frameOpen, open = 100.0, high = 101.0,
+            low = 99.0, close = 100.0, volume = 1.0, closeTime = frameClose
+        )
+        val mark = Candle(
+            openTime = frameOpen, open = 100.0, high = 200.0,
+            low = 90.0, close = 100.0, volume = 0.0, closeTime = frameClose
+        )
+        val frame = SynchronizedReplayFrame(
+            openTime = frameOpen, closeTime = frameClose,
+            tradeCandles = mapOf("BTCUSDT" to trade),
+            markCandles = mapOf("BTCUSDT" to mark)
+        )
+        val tiers = listOf(
+            MaintenanceMarginTier(6_000.0, 0.005, 0.0),
+            MaintenanceMarginTier(20_000.0, 0.25, 0.0)
+        )
+
+        val forced = store.settleReplayFrame(frame, maintenanceTiers = tiers)
+
+        assertEquals(listOf("BTCUSDT"), forced)
+        assertTrue(store.positions().isEmpty())
+        assertTrue(store.trades().any { it.signal == "LIQUIDATION" })
+    }
+
     @Test
     fun closeBoundaryFundingDebitLiquidatesAtTheHistoricalFundingMark() {
         val frameOpen = System.currentTimeMillis() + 10_000L

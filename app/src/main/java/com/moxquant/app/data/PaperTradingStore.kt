@@ -1245,7 +1245,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         spreadBpsBySymbol: Map<String, Double> = emptyMap(),
         maintenanceMarginRate: Double = 0.005,
         liquidationFeeRate: Double = 0.005,
-        recordSnapshot: Boolean = true
+        recordSnapshot: Boolean = true,
+        maintenanceTiers: List<MaintenanceMarginTier> = emptyList()
     ): List<String> {
         require(frame.openTime > 0L && frame.closeTime >= frame.openTime)
         require(frame.tradeCandles.isNotEmpty() &&
@@ -1256,6 +1257,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         ) { "Replay funding events must cover every frame symbol." }
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
         require(liquidationFeeRate.isFinite() && liquidationFeeRate in 0.0..0.05)
+        PaperRiskRules.maintenanceTierForNotional(0.0, maintenanceTiers, maintenanceMarginRate)
         spreadBpsBySymbol.forEach { (symbol, spread) ->
             require(symbol in frame.tradeCandles && spread.isFinite() && spread in 0.0..19_999.0)
         }
@@ -1311,6 +1313,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     maintenanceMarginRate = maintenanceMarginRate,
                     liquidationFeeRate = liquidationFeeRate,
                     spreadBpsBySymbol = spreadBpsBySymbol,
+                    maintenanceTiers = maintenanceTiers,
                     marketTimeMillis = frame.openTime,
                     recordSnapshot = false,
                     positionEventOrder = 20
@@ -1325,7 +1328,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                         "Historical mark candle missing for open position ${position.symbol}."
                     )
                 position.symbol to OfflineReplayPlanner.evaluatePositionRisk(
-                    position, candle, stopLossPercent, maintenanceMarginRate
+                    position, candle, stopLossPercent, maintenanceMarginRate, maintenanceTiers
                 )
             }
 
@@ -1349,11 +1352,19 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 position.symbol to conservativeMark
             }
 
+            val intrabarTierNotionalBySymbol = exits.mapNotNull { (symbol, exit) ->
+                if (exit?.reason != ReplayExitReason.LIQUIDATION) return@mapNotNull null
+                val position = currentPositions.first { it.symbol == symbol }
+                val candle = frame.markCandles.getValue(symbol)
+                symbol to kotlin.math.abs(position.quantity * candle.high)
+            }.toMap()
             val liquidated = if (riskMarks.isEmpty()) emptyList() else {
                 liquidateBreachedPositions(
                     markPrices = riskMarks,
                     liquidationFeeRate = liquidationFeeRate,
                     spreadBpsBySymbol = spreadBpsBySymbol,
+                    maintenanceTiers = maintenanceTiers,
+                    maintenanceTierNotionalBySymbol = intrabarTierNotionalBySymbol,
                     marketTimeMillis = frame.closeTime,
                     recordSnapshot = false,
                     positionEventOrder = 10
@@ -1401,6 +1412,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     markPrices = postFundingMarks,
                     liquidationFeeRate = liquidationFeeRate,
                     spreadBpsBySymbol = spreadBpsBySymbol,
+                    maintenanceTiers = maintenanceTiers,
                     marketTimeMillis = frame.closeTime,
                     recordSnapshot = false,
                     positionEventOrder = 30
@@ -2490,7 +2502,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         maintenanceTiers: List<MaintenanceMarginTier> = emptyList(),
         marketTimeMillis: Long = System.currentTimeMillis(),
         recordSnapshot: Boolean = true,
-        positionEventOrder: Int = 0
+        positionEventOrder: Int = 0,
+        maintenanceTierNotionalBySymbol: Map<String, Double> = emptyMap()
     ): List<String> {
         require(marketTimeMillis > 0L) { "A valid market event time is required." }
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
@@ -2518,6 +2531,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 }
             }
             PaperRiskRules.requirePositionMarkPrices(openPositions, markPrices)
+            require(maintenanceTierNotionalBySymbol.keys.all { symbol -> openPositions.any { it.symbol == symbol } })
+            maintenanceTierNotionalBySymbol.values.forEach { notional ->
+                require(notional.isFinite() && notional > 0.0)
+            }
             openPositions.forEach { position ->
                 val mark = markPrices.getValue(position.symbol)
                 require(
@@ -2536,7 +2553,8 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                     notional.isFinite() && unrealized.isFinite() && isolatedEquity.isFinite()
                 ) { "Isolated-wallet calculation is invalid; liquidation stopped." }
                 val tier = PaperRiskRules.maintenanceTierForNotional(
-                    notional, maintenanceTiers, maintenanceMarginRate
+                    maintenanceTierNotionalBySymbol[position.symbol] ?: notional,
+                    maintenanceTiers, maintenanceMarginRate
                 )
                 val maintenance = (notional * tier.maintenanceMarginRate - tier.maintenanceAmount).coerceAtLeast(0.0)
                 if (!PaperRiskRules.isLiquidationBreached(
