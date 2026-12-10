@@ -344,6 +344,28 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun backtestRiskExitMirrorsLedgerWhenFundingIsPartiallyPaid() {
+        val trades = (0..2).map { i ->
+            Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
+        }
+        val marks = trades.map { it.copy(volume = 0.0) }
+        // The requested 30-unit payment exceeds the 20-unit isolated wallet.
+        // The ledger caps payment at -20, then the open-mark risk check liquidates.
+        val funding = listOf(FundingObservation(60_000L, 0.30, 100.0))
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 5.0, 20.0, 0.0)
+
+        val result = MobileQuantModel.backtestRiskExit(
+            trades, marks, funding, 0, 2, position, null
+        )
+
+        assertEquals(1, result?.exitIndex)
+        assertEquals(100.0, result?.exitPrice ?: Double.NaN, 1e-12)
+        assertEquals(true, result?.liquidation)
+        assertEquals(-20.0, result?.accumulatedFunding ?: Double.NaN, 1e-12)
+        assertEquals(-20.0, result?.worstUnrealizedPnl ?: Double.NaN, 1e-12)
+    }
+
+    @Test
     fun backtestRiskExitUsesConfiguredMaintenanceMarginTier() {
         val trades = (0..2).map { i ->
             Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)

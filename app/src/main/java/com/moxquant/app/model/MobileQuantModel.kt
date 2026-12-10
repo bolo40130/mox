@@ -753,7 +753,8 @@ object MobileQuantModel {
     /**
      * Replays isolated-position risk over aligned historical mark bars.
      * Funding observations must land on candle boundaries while a position is
-     * open; ambiguous intrabar event ordering or capped funding fails closed.
+     * open; ambiguous intrabar event ordering fails closed. Funding is capped
+     * to the available isolated wallet exactly as it is in the paper ledger.
      */
     internal fun backtestRiskExit(
         tradeCandles: List<Candle>,
@@ -801,10 +802,15 @@ object MobileQuantModel {
                 if (!requested.isFinite()) return false
                 val wallet = (position.isolatedMargin + position.accumulatedFunding +
                     position.quantity * (event.markPrice - position.averageEntry)).coerceAtLeast(0.0)
+                // The paper ledger charges only what the isolated wallet can
+                // cover. Keep the same partial-payment behavior here; the following
+                // mark-risk check will liquidate a position whose remaining wallet
+                // has fallen below maintenance.
                 val settled = PaperRiskRules.settleFundingPayment(requested, wallet)
-                if (kotlin.math.abs(settled - requested) > 1e-10) return false
-                position = position.copy(accumulatedFunding = position.accumulatedFunding + settled)
-                return position.accumulatedFunding.isFinite()
+                val updatedFunding = position.accumulatedFunding + settled
+                if (!updatedFunding.isFinite()) return false
+                position = position.copy(accumulatedFunding = updatedFunding)
+                return true
             }
             events.filter { it.fundingTime == mark.openTime }.forEach { if (!applyFunding(it)) return null }
             observeMark(mark.open)
