@@ -76,7 +76,9 @@ internal data class BacktestRiskOutcome(
     val stopLoss: Boolean,
     val accumulatedFunding: Double,
     /** Worst conservative mark-to-market PnL observed before the exit, including settled funding. */
-    val worstUnrealizedPnl: Double
+    val worstUnrealizedPnl: Double,
+    /** Best mark-to-market PnL observed; used as the intratrade high-water mark. */
+    val bestUnrealizedPnl: Double
 )
 
 data class MobileForecast(
@@ -769,10 +771,16 @@ object MobileQuantModel {
         if (marks.size != markPriceCandles.size) return null
         var position = initialPosition
         var worstUnrealizedPnl = 0.0
+        var bestUnrealizedPnl = 0.0
         fun observeMark(price: Double) {
             val pnl = position.quantity * (price - position.averageEntry) + position.accumulatedFunding
-            if (pnl.isFinite()) worstUnrealizedPnl = minOf(worstUnrealizedPnl, pnl)
-            else worstUnrealizedPnl = Double.NaN
+            if (pnl.isFinite()) {
+                worstUnrealizedPnl = minOf(worstUnrealizedPnl, pnl)
+                bestUnrealizedPnl = maxOf(bestUnrealizedPnl, pnl)
+            } else {
+                worstUnrealizedPnl = Double.NaN
+                bestUnrealizedPnl = Double.NaN
+            }
         }
         var previousClose = tradeCandles[entryIndex].closeTime
         for (index in entryIndex + 1..targetExitIndex) {
@@ -809,7 +817,8 @@ object MobileQuantModel {
                 )
             ) return BacktestRiskOutcome(
                 index, mark.open, true, false, position.accumulatedFunding,
-                minOf(worstUnrealizedPnl, -position.isolatedMargin)
+                minOf(worstUnrealizedPnl, -position.isolatedMargin),
+                bestUnrealizedPnl
             )
             val exit = OfflineReplayPlanner.evaluatePositionRisk(
                 position, mark, stopLossPercent, maintenanceMarginRate, maintenanceMarginTiers
@@ -827,7 +836,8 @@ object MobileQuantModel {
                     exit.reason == ReplayExitReason.LIQUIDATION,
                     exit.reason == ReplayExitReason.STOP_LOSS,
                     position.accumulatedFunding,
-                    exitPnl
+                    exitPnl,
+                    bestUnrealizedPnl
                 )
             }
             // If no risk event exits the position, the adverse OHLC extreme is
@@ -848,13 +858,14 @@ object MobileQuantModel {
                 )
             ) return BacktestRiskOutcome(
                 index, mark.close, true, false, position.accumulatedFunding,
-                maxOf(worstUnrealizedPnl, -position.isolatedMargin)
+                maxOf(worstUnrealizedPnl, -position.isolatedMargin),
+                bestUnrealizedPnl
             )
             previousClose = mark.closeTime
         }
         return BacktestRiskOutcome(
             targetExitIndex, tradeCandles[targetExitIndex].close, false, false,
-            position.accumulatedFunding, worstUnrealizedPnl
+            position.accumulatedFunding, worstUnrealizedPnl, bestUnrealizedPnl
         )
     }
 
@@ -1015,10 +1026,13 @@ object MobileQuantModel {
                     maintenanceMarginRate, maintenanceMarginTiers
                 ) ?: return null
                 val entrySpreadCost = positionNotional * (assumedSpreadBps / 2.0) / 10_000.0
-                val interimEquity = sizingEquity - openingFee - entrySpreadCost +
-                    riskOutcome.worstUnrealizedPnl
-                if (!interimEquity.isFinite() || interimEquity <= 0.0) return null
-                peakEquity = max(peakEquity, sizingEquity)
+                val entryEquityAfterCosts = sizingEquity - openingFee - entrySpreadCost
+                val interimEquity = entryEquityAfterCosts + riskOutcome.worstUnrealizedPnl
+                val intratradePeak = entryEquityAfterCosts + riskOutcome.bestUnrealizedPnl
+                if (!interimEquity.isFinite() || interimEquity <= 0.0 ||
+                    !intratradePeak.isFinite() || intratradePeak <= 0.0
+                ) return null
+                peakEquity = max(peakEquity, intratradePeak)
                 maxDrawdown = max(maxDrawdown, (peakEquity - interimEquity) / peakEquity)
                 val exit = ordered[riskOutcome.exitIndex]
                 val exitPrice = riskOutcome.exitPrice

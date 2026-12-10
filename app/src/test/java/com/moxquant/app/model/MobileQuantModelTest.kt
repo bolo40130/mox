@@ -239,7 +239,7 @@ class MobileQuantModelTest {
             maintenanceMarginRate = 0.005
         )
         assertEquals(2, result?.exitIndex)
-        assertEquals(5.0, result?.exitPrice ?: 0.0, 0.0) // replaced below with target close assertion
+        assertEquals(100.0, result?.exitPrice ?: 0.0, 1e-12)
         assertEquals(-10.0, result?.worstUnrealizedPnl ?: 0.0, 1e-12)
     }
 
