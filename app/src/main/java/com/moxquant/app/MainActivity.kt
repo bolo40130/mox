@@ -701,7 +701,7 @@ private fun MoxApp() {
                     }, modifier = Modifier.padding(padding)
                 )
                 3 -> HistoryPage(
-                    records = forecastHistory, selectedHorizon = horizon,
+                    records = forecastHistory, paperTrades = paperTrades, selectedHorizon = horizon,
                     backtest = mobileBacktest, isBacktesting = isBacktesting, isEnglish = isEnglish,
                     backtestMessage = backtestMessage,
                     onRunBacktest = {
@@ -2194,6 +2194,7 @@ private data class ConfidenceForecastStats(
 @Composable
 private fun HistoryPage(
     records: List<ForecastRecord>,
+    paperTrades: List<PaperTrade>,
     selectedHorizon: Int,
     backtest: MobileBacktestResult?,
     isBacktesting: Boolean,
@@ -2719,6 +2720,48 @@ private fun HistoryPage(
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         Text(if (isEnglish) "Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome." else "只有找到精确匹配的未来K线时才会评估预测。缺失K线区间会保持待评估，不会伪造结果。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))
+        Spacer(Modifier.height(18.dp))
+        Text(if (isEnglish) "Paper-trading fill history" else "模拟交易成交历史",
+            color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(
+            if (isEnglish) "Latest " + paperTrades.size + " fills loaded from the local ledger. Per-fill PnL is after that fill's fee; position-cycle funding is shown separately in the paper account summary."
+            else "以下为本地账本最近 " + paperTrades.size + " 笔成交。逐笔盈亏已扣该笔手续费；资金费按完整持仓周期归集，并在模拟账户总览中单独显示。",
+            color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp
+        )
+        if (paperTrades.isEmpty()) {
+            Text(if (isEnglish) "No paper fills recorded yet." else "暂无模拟成交记录。",
+                color = TextMuted, fontSize = 10.sp, modifier = Modifier.padding(vertical = 8.dp))
+        } else {
+            paperTrades.forEach { trade ->
+                Column(
+                    Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(trade.symbol + " · " + trade.side,
+                            color = if (trade.side == "BUY") Up else Down,
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                            .format(java.util.Date(trade.createdAt)),
+                            color = TextMuted, fontSize = 8.sp)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatPrice(trade.price) + " × " +
+                            String.format(Locale.US, "%.6f", trade.quantity),
+                            color = TextMuted, fontSize = 9.sp)
+                        Text((if (isEnglish) "After-fee PnL " else "扣手续费后盈亏 ") +
+                            String.format(Locale.US, "%+.3f", trade.realizedPnl - trade.fee),
+                            color = TextMain, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text((if (isEnglish) "Fee " else "手续费 ") +
+                        String.format(Locale.US, "%.4f", trade.fee) +
+                        (if (trade.signal.isBlank()) "" else " · " + trade.signal),
+                        color = TextMuted, fontSize = 8.sp)
+                }
+                Spacer(Modifier.height(5.dp))
+            }
+        }
     }
 }
 

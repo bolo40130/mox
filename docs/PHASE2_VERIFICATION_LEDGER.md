@@ -205,3 +205,11 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - Gradle/build/lint/CI/APK/device verification: NOT RUN.
 
 - Follow-up static diff check corrected the refresh snapshot to retain the validated `MarketTicker` objects (including `updatedAt`) while deriving the summary calculator's price-only map separately. This preserves freshness checks in the per-position UI.
+
+## M7 paper-trade history surface
+
+- Updated `app/src/main/java/com/moxquant/app/MainActivity.kt` so the Performance/History page includes the latest 100 local paper fills already loaded by the account refresh path.
+- Each row displays symbol/side, timestamp, execution price and quantity, fee, signal, and realized PnL after that fill's fee. The section explicitly explains that funding is attributed at the full position-cycle/account level and is not allocated to individual fills.
+- This is a real ledger-backed history view; it does not fabricate records or change persistence/accounting.
+- Static review only. UI runtime, scroll/performance, and data-refresh behavior have not been executed.
+- Tests/build/lint/CI/APK/device verification: NOT RUN (Phase 2 freeze).
