@@ -6,7 +6,7 @@ Status: planning baseline for Phase 2 work; no Gradle module extraction or runti
 
 ## 1. Purpose and governing constraints
 
-This plan applies the shared development governance in \`docs/DEVELOPMENT_GOVERNANCE.md\` to the current Android-first MOX Quant implementation.
+This plan applies the shared development governance in `docs/DEVELOPMENT_GOVERNANCE.md` to the current Android-first MOX Quant implementation.
 
 Reuse the AI Italian project workflow pattern:
 - decompose the product into bounded functional modules;
@@ -24,29 +24,29 @@ Mox-specific freeze overrides the generic workflow:
 - Test source and build configuration may be prepared and statically reviewed. Mark execution as NOT RUN.
 - The app remains a local virtual-trading simulator. No exchange account, API trading key, order-placement endpoint or real-money execution is permitted.
 
-The current working baseline is a detached commit chain ending at \`6741daa937e34c9179ad61a9aaed555bc1e288d9\`. The active feature and main branch refs must remain unchanged during this frozen window.
+The current working baseline is a detached commit chain ending at `6741daa937e34c9179ad61a9aaed555bc1e288d9`. The active feature and main branch refs must remain unchanged during this frozen window.
 
 ## 2. Current source architecture observed at baseline
 
-The Android project currently has one Gradle application module (\`:app\`). The functional workstreams below are source-level boundaries, not a claim that the project already has separate Gradle modules.
+The Android project currently has one Gradle application module (`:app`). The functional workstreams below are source-level boundaries, not a claim that the project already has separate Gradle modules.
 
 | Functional area | Current source ownership | Existing test surface |
 |---|---|---|
-| App shell and presentation | \`MainActivity.kt\` | Compose/UI tests are not yet a broad page-level acceptance suite |
-| Market ingestion and live feed | \`MarketApi.kt\`, \`MarketStreamClient.kt\`, \`MarketRepository.kt\` | \`NewsApiTest.kt\`, \`LocalMarketStoreInstrumentedTest.kt\` |
-| Local market persistence | \`LocalMarketStore.kt\` | \`LocalMarketStoreInstrumentedTest.kt\` |
-| Feature/context construction | \`MobileContextBuilder.kt\` | \`MobileContextBuilderTest.kt\` |
-| Forecast, training and backtest | \`MobileQuantModel.kt\` | \`MobileQuantModelTest.kt\` |
-| Risk and execution rules | \`PaperRiskRules.kt\` | \`PaperRiskRulesTest.kt\` |
-| Paper account, positions and cycle ledger | \`PaperTradingStore.kt\`, \`PaperSummaryCalculator.kt\` | \`PaperTradingStoreInstrumentedTest.kt\`, \`PaperSummaryTest.kt\`, \`PaperTradingSettingsTest.kt\` |
-| Historical/offline replay | \`OfflineReplayPlanner.kt\`, \`OfflineReplayCoordinator.kt\` | \`OfflineReplayPlannerTest.kt\`, replay cases in \`PaperTradingStoreInstrumentedTest.kt\` |
-| Background orchestration | \`MarketSyncWorker.kt\`, \`NewsSyncWorker.kt\`, \`PaperTradingWorker.kt\` | Worker lifecycle and generation cases in \`PaperTradingStoreInstrumentedTest.kt\` |
+| App shell and presentation | `MainActivity.kt` | Compose/UI tests are not yet a broad page-level acceptance suite |
+| Market ingestion and live feed | `MarketApi.kt`, `MarketStreamClient.kt`, `MarketRepository.kt` | `NewsApiTest.kt`, `LocalMarketStoreInstrumentedTest.kt` |
+| Local market persistence | `LocalMarketStore.kt` | `LocalMarketStoreInstrumentedTest.kt` |
+| Feature/context construction | `MobileContextBuilder.kt` | `MobileContextBuilderTest.kt` |
+| Forecast, training and backtest | `MobileQuantModel.kt` | `MobileQuantModelTest.kt` |
+| Risk and execution rules | `PaperRiskRules.kt` | `PaperRiskRulesTest.kt` |
+| Paper account, positions and cycle ledger | `PaperTradingStore.kt`, `PaperSummaryCalculator.kt` | `PaperTradingStoreInstrumentedTest.kt`, `PaperSummaryTest.kt`, `PaperTradingSettingsTest.kt` |
+| Historical/offline replay | `OfflineReplayPlanner.kt`, `OfflineReplayCoordinator.kt` | `OfflineReplayPlannerTest.kt`, replay cases in `PaperTradingStoreInstrumentedTest.kt` |
+| Background orchestration | `MarketSyncWorker.kt`, `NewsSyncWorker.kt`, `PaperTradingWorker.kt` | Worker lifecycle and generation cases in `PaperTradingStoreInstrumentedTest.kt` |
 | Build and release | root/app Gradle files, manifest, ProGuard rules | Build/package checks deferred to Phase 3/4 |
 
 Current high-coupling files:
-- \`MainActivity.kt\` is approximately 2,800 lines and currently owns app composition, state refresh, navigation and several large page composables.
-- \`PaperTradingStore.kt\` is approximately 2,700 lines and owns transactions, account state, replay settlement and position-cycle bookkeeping.
-- \`MobileQuantModel.kt\` is approximately 1,800 lines and combines feature consumers, training, prediction and backtesting.
+- `MainActivity.kt` is approximately 2,800 lines and currently owns app composition, state refresh, navigation and several large page composables.
+- `PaperTradingStore.kt` is approximately 2,700 lines and owns transactions, account state, replay settlement and position-cycle bookkeeping.
+- `MobileQuantModel.kt` is approximately 1,800 lines and combines feature consumers, training, prediction and backtesting.
 
 These are explicit integration hotspots. Do not let parallel workers independently edit the same hotspot file.
 
@@ -61,7 +61,7 @@ These are explicit integration hotspots. Do not let parallel workers independent
 - Repository orchestration and cache coverage reporting.
 
 **Primary files**
-- \`MarketApi.kt\`, \`MarketStreamClient.kt\`, \`MarketRepository.kt\`, market portions of \`LocalMarketStore.kt\`.
+- `MarketApi.kt`, `MarketStreamClient.kt`, `MarketRepository.kt`, market portions of `LocalMarketStore.kt`.
 - Market/news sync workers only through coordinated interfaces.
 
 **Contract**
@@ -87,7 +87,7 @@ These are explicit integration hotspots. Do not let parallel workers independent
 - Technical snapshots and historical backtests.
 
 **Primary files**
-- \`MobileContextBuilder.kt\`, \`MobileQuantModel.kt\`.
+- `MobileContextBuilder.kt`, `MobileQuantModel.kt`.
 
 **Contract**
 - Input: closed, validated and synchronized histories with observation availability metadata.
@@ -110,7 +110,7 @@ These are explicit integration hotspots. Do not let parallel workers independent
 - Fill-price/slippage and fee calculation.
 
 **Primary file**
-- \`PaperRiskRules.kt\`.
+- `PaperRiskRules.kt`.
 
 **Contract**
 - Input: validated account settings, position state, market/Mark Price and requested paper action.
@@ -137,13 +137,13 @@ These are explicit integration hotspots. Do not let parallel workers independent
 - Database schema and migrations.
 
 **Primary files**
-- \`PaperTradingStore.kt\`, \`PaperSummaryCalculator.kt\`, database entities/DAO currently colocated in \`LocalMarketStore.kt\` where applicable.
+- `PaperTradingStore.kt`, `PaperSummaryCalculator.kt`, database entities/DAO currently colocated in `LocalMarketStore.kt` where applicable.
 
 **Contract**
 - Input: approved paper action and risk result.
 - Output: committed ledger state and a corresponding user-readable execution result.
 - Every multi-record operation must be atomic. Account cash, trade history, open position, position cycle and snapshots must not disagree after success or failure.
-- Cycle net PnL invariant: \`net_pnl = gross_realized_pnl - fees + funding_pnl\`.
+- Cycle net PnL invariant: `net_pnl = gross_realized_pnl - fees + funding_pnl`.
 - Reversal closes the old cycle and opens a separate new cycle.
 - Reset/generation changes must prevent stale workers from mutating the new account.
 
@@ -169,7 +169,7 @@ These are explicit integration hotspots. Do not let parallel workers independent
 - Historical stop-loss/liquidation and funding settlement.
 
 **Primary files**
-- \`OfflineReplayPlanner.kt\`, \`OfflineReplayCoordinator.kt\`, replay entry points in \`PaperTradingStore.kt\`.
+- `OfflineReplayPlanner.kt`, `OfflineReplayCoordinator.kt`, replay entry points in `PaperTradingStore.kt`.
 
 **Contract**
 - Input: persisted checkpoint and complete validated historical observations.
@@ -195,7 +195,7 @@ These are explicit integration hotspots. Do not let parallel workers independent
 - Automation status and account-generation checks.
 
 **Primary files**
-- \`MarketSyncWorker.kt\`, \`NewsSyncWorker.kt\`, \`PaperTradingWorker.kt\`, worker orchestration in \`MainActivity.kt\`.
+- `MarketSyncWorker.kt`, `NewsSyncWorker.kt`, `PaperTradingWorker.kt`, worker orchestration in `MainActivity.kt`.
 
 **Contract**
 - Workers call the repository/model/replay/ledger contracts; they must not implement independent accounting or risk formulas.
@@ -219,7 +219,7 @@ These are explicit integration hotspots. Do not let parallel workers independent
 - Real interaction wiring, loading/error/empty/stale states and persisted settings.
 
 **Primary file**
-- \`MainActivity.kt\` (currently a large single file).
+- `MainActivity.kt` (currently a large single file).
 
 **Contract**
 - Every control must invoke a real state transition or navigation action and show the result.
@@ -245,7 +245,7 @@ These are explicit integration hotspots. Do not let parallel workers independent
 - Gradle configuration, dependency consistency, manifest, debug/release variants, R8/ProGuard, package metadata, signing and artifact inspection.
 
 **Primary files**
-- \`settings.gradle.kts\`, root \`build.gradle.kts\`, \`app/build.gradle.kts\`, \`AndroidManifest.xml\`, ProGuard configuration and release documentation.
+- `settings.gradle.kts`, root `build.gradle.kts`, `app/build.gradle.kts`, `AndroidManifest.xml`, ProGuard configuration and release documentation.
 
 **Preparation allowed during freeze**
 - Static dependency and plugin-version review.
@@ -279,7 +279,7 @@ Parallel lanes are based on file ownership and dependency boundaries, not on ind
 
 1. Parallelize read/review and independent test-source planning immediately.
 2. Parallel source edits are allowed only when file ownership does not overlap.
-3. \`PaperTradingStore.kt\`, \`MainActivity.kt\`, \`MobileQuantModel.kt\` and schema/migration files are protected integration hotspots.
+3. `PaperTradingStore.kt`, `MainActivity.kt`, `MobileQuantModel.kt` and schema/migration files are protected integration hotspots.
 4. Any change to a public function signature, persisted schema, replay event order or accounting formula requires a short interface note before dependent lanes change.
 5. Tests may be authored alongside the implementation, but test execution remains deferred.
 6. Build configuration may be statically reviewed and prepared, but build execution remains deferred.
@@ -333,7 +333,7 @@ Maintain one row per verification unit. Do not mark a check as passed based on s
 
 | Commit | Module | Changed behavior | Static review | Targeted test | Regression | Build/runtime | Notes |
 |---|---|---|---|---|---|---|---|
-| \`6741daa937e34c9179ad61a9aaed555bc1e288d9\` | M4/M3 | Position-cycle net PnL invariant assertions | Diff inspected | NOT RUN | NOT RUN | NOT RUN | Instrumented test source only |
+| `6741daa937e34c9179ad61a9aaed555bc1e288d9` | M4/M3 | Position-cycle net PnL invariant assertions | Diff inspected | NOT RUN | NOT RUN | NOT RUN | Instrumented test source only |
 
 Required fields for future entries:
 - Exact commit SHA and parent SHA.
