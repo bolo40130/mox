@@ -1,0 +1,359 @@
+# MOX Quant — Functional Module and Parallel Workstream Plan
+
+Version: 1.0
+Baseline commit: 6741daa937e34c9179ad61a9aaed555bc1e288d9
+Status: planning baseline for Phase 2 work; no Gradle module extraction or runtime validation is implied.
+
+## 1. Purpose and governing constraints
+
+This plan applies the shared development governance in \`docs/DEVELOPMENT_GOVERNANCE.md\` to the current Android-first MOX Quant implementation.
+
+Reuse the AI Italian project workflow pattern:
+- decompose the product into bounded functional modules;
+- give each module explicit ownership, inputs, outputs, dependencies and acceptance evidence;
+- develop independent modules in parallel;
+- run an independent static-review lane against each change;
+- prepare targeted tests alongside feature work, rather than postponing test design;
+- maintain one verification ledger and avoid rerunning unaffected checks;
+- integrate only at explicit phase gates.
+
+Mox-specific freeze overrides the generic workflow:
+- Until Phase 3/4 integration and acceptance, do not run unit tests, instrumentation tests, Gradle tasks, Android builds, CI or GitHub Actions.
+- Do not push, merge, create/update branch refs, or trigger workflows.
+- Detached commits are permitted for source/document changes, but are not merged changes or durable branch backups.
+- Test source and build configuration may be prepared and statically reviewed. Mark execution as NOT RUN.
+- The app remains a local virtual-trading simulator. No exchange account, API trading key, order-placement endpoint or real-money execution is permitted.
+
+The current working baseline is a detached commit chain ending at \`6741daa937e34c9179ad61a9aaed555bc1e288d9\`. The active feature and main branch refs must remain unchanged during this frozen window.
+
+## 2. Current source architecture observed at baseline
+
+The Android project currently has one Gradle application module (\`:app\`). The functional workstreams below are source-level boundaries, not a claim that the project already has separate Gradle modules.
+
+| Functional area | Current source ownership | Existing test surface |
+|---|---|---|
+| App shell and presentation | \`MainActivity.kt\` | Compose/UI tests are not yet a broad page-level acceptance suite |
+| Market ingestion and live feed | \`MarketApi.kt\`, \`MarketStreamClient.kt\`, \`MarketRepository.kt\` | \`NewsApiTest.kt\`, \`LocalMarketStoreInstrumentedTest.kt\` |
+| Local market persistence | \`LocalMarketStore.kt\` | \`LocalMarketStoreInstrumentedTest.kt\` |
+| Feature/context construction | \`MobileContextBuilder.kt\` | \`MobileContextBuilderTest.kt\` |
+| Forecast, training and backtest | \`MobileQuantModel.kt\` | \`MobileQuantModelTest.kt\` |
+| Risk and execution rules | \`PaperRiskRules.kt\` | \`PaperRiskRulesTest.kt\` |
+| Paper account, positions and cycle ledger | \`PaperTradingStore.kt\`, \`PaperSummaryCalculator.kt\` | \`PaperTradingStoreInstrumentedTest.kt\`, \`PaperSummaryTest.kt\`, \`PaperTradingSettingsTest.kt\` |
+| Historical/offline replay | \`OfflineReplayPlanner.kt\`, \`OfflineReplayCoordinator.kt\` | \`OfflineReplayPlannerTest.kt\`, replay cases in \`PaperTradingStoreInstrumentedTest.kt\` |
+| Background orchestration | \`MarketSyncWorker.kt\`, \`NewsSyncWorker.kt\`, \`PaperTradingWorker.kt\` | Worker lifecycle and generation cases in \`PaperTradingStoreInstrumentedTest.kt\` |
+| Build and release | root/app Gradle files, manifest, ProGuard rules | Build/package checks deferred to Phase 3/4 |
+
+Current high-coupling files:
+- \`MainActivity.kt\` is approximately 2,800 lines and currently owns app composition, state refresh, navigation and several large page composables.
+- \`PaperTradingStore.kt\` is approximately 2,700 lines and owns transactions, account state, replay settlement and position-cycle bookkeeping.
+- \`MobileQuantModel.kt\` is approximately 1,800 lines and combines feature consumers, training, prediction and backtesting.
+
+These are explicit integration hotspots. Do not let parallel workers independently edit the same hotspot file.
+
+## 3. Functional module contracts
+
+### M1 — Market data and data quality
+
+**Scope**
+- Public REST market data, WebSocket updates, ticker/candle/history retrieval.
+- Candle/Mark Price/funding/OI/news validation and timestamp alignment.
+- Freshness, continuity, duplicate and conflict detection.
+- Repository orchestration and cache coverage reporting.
+
+**Primary files**
+- \`MarketApi.kt\`, \`MarketStreamClient.kt\`, \`MarketRepository.kt\`, market portions of \`LocalMarketStore.kt\`.
+- Market/news sync workers only through coordinated interfaces.
+
+**Contract**
+- Input: public market observations and requested symbol/interval/time window.
+- Output: validated, timestamped observations with explicit coverage/freshness state.
+- Required failure behavior: missing, stale, malformed, contradictory or conflicting duplicate observations are rejected; only byte/value-identical duplicates may be collapsed where the domain permits it.
+- Never substitute current prices for missing historical prices.
+
+**Targeted test inventory**
+- REST payload parsing and numeric edge cases.
+- WebSocket reconnect, cancellation and stale-update rejection.
+- Exact duplicate versus conflicting duplicate candle handling.
+- Gaps, off-grid timestamps, malformed OHLC and non-finite values.
+- Trade/Mark Price pairing and multi-symbol time alignment.
+- Funding/OI coverage gaps and symbol coverage.
+- Cache write atomicity and concurrent refresh behavior.
+
+### M2 — Model, features and forecast
+
+**Scope**
+- Causal feature construction and cross-market context.
+- Training, validation, calibration, approval gates, prediction and expected-return estimates.
+- Technical snapshots and historical backtests.
+
+**Primary files**
+- \`MobileContextBuilder.kt\`, \`MobileQuantModel.kt\`.
+
+**Contract**
+- Input: closed, validated and synchronized histories with observation availability metadata.
+- Output: forecast probability, expected return, direction/no-edge decision, diagnostics and backtest metrics.
+- Required failure behavior: incomplete windows, stale OI, future observations, conflicting data or invalid validation evidence must not produce an approved directional signal.
+
+**Targeted test inventory**
+- No-lookahead and completed-candle boundary behavior.
+- Cross-market synchronization and stale/missing OI gates.
+- Train/calibration/validation/holdout chronological separation.
+- Baseline approval and no-edge behavior.
+- Prediction serialization/model version compatibility.
+- Backtest execution timing, exact Mark Price coverage, fees, spread, funding, risk exits and compounded equity metrics.
+
+### M3 — Risk rules and order sizing
+
+**Scope**
+- Position sizing, leverage limits, exposure limits and expected-net-return cost gate.
+- Isolated margin, maintenance tiers, funding-wallet rules, stop-loss and liquidation thresholds.
+- Fill-price/slippage and fee calculation.
+
+**Primary file**
+- \`PaperRiskRules.kt\`.
+
+**Contract**
+- Input: validated account settings, position state, market/Mark Price and requested paper action.
+- Output: deterministic estimate/adjustment/settlement result or explicit rejection.
+- Required failure behavior: invalid inputs, stale prices, insufficient margin or exceeded risk limits reject the risk-increasing action; risk-reducing closes remain possible when policy allows.
+- This module must not persist account state or perform network requests.
+
+**Targeted test inventory**
+- Long and short symmetry.
+- Leverage 1x–200x and exposure ceilings.
+- Opening/closing fee and spread calculations, including the 10%/10% stress case.
+- Partial close and pro-rata margin/funding allocation.
+- Reverse-side close-then-open behavior.
+- Maintenance-tier boundaries and conservative notional selection.
+- Funding debit capped to available isolated wallet.
+- Liquidation loss cap, liquidation fee and stop/liquidation priority.
+- Non-finite/overflow/invalid configuration rejection.
+
+### M4 — Paper account and audited ledger
+
+**Scope**
+- Virtual account, cash adjustments, positions, fills, decisions, fees, funding cash flows, snapshots and completed/open position cycles.
+- Atomic order execution, close/reduce/reverse and account reset.
+- Database schema and migrations.
+
+**Primary files**
+- \`PaperTradingStore.kt\`, \`PaperSummaryCalculator.kt\`, database entities/DAO currently colocated in \`LocalMarketStore.kt\` where applicable.
+
+**Contract**
+- Input: approved paper action and risk result.
+- Output: committed ledger state and a corresponding user-readable execution result.
+- Every multi-record operation must be atomic. Account cash, trade history, open position, position cycle and snapshots must not disagree after success or failure.
+- Cycle net PnL invariant: \`net_pnl = gross_realized_pnl - fees + funding_pnl\`.
+- Reversal closes the old cycle and opens a separate new cycle.
+- Reset/generation changes must prevent stale workers from mutating the new account.
+
+**Targeted test inventory**
+- Cash and per-trade reconciliation.
+- Open/add/reduce/close/reverse.
+- Multiple adds plus funding plus partial reduction plus liquidation/stop-loss.
+- Fee and funding attribution to the correct cycle.
+- Cash adjustment audit and performance-equity neutrality.
+- Transaction rollback on order/checkpoint failure.
+- Duplicate event protection and stale account generation.
+- DB migration from each supported prior schema version.
+- Summary, win rate, drawdown and cycle totals reconcile with ledger rows.
+
+**Ownership restriction**
+- This is a high-risk, high-coupling file. One ledger owner integrates edits. Other lanes submit narrowly scoped patches or findings; they do not concurrently rewrite this file.
+
+### M5 — Offline replay and checkpoint recovery
+
+**Scope**
+- Replay-window planning, synchronized trade/Mark Price frames, funding-event ordering and historical AI context.
+- Checkpoint catch-up, batch idempotency, rollback and reset-generation safety.
+- Historical stop-loss/liquidation and funding settlement.
+
+**Primary files**
+- \`OfflineReplayPlanner.kt\`, \`OfflineReplayCoordinator.kt\`, replay entry points in \`PaperTradingStore.kt\`.
+
+**Contract**
+- Input: persisted checkpoint and complete validated historical observations.
+- Output: chronological replay batches with a committed watermark.
+- No silent gap skipping. Missing or ambiguous historical data pauses replay.
+- A batch's ledger mutations and checkpoint advance commit atomically.
+- Retrying an already committed batch must not duplicate trades, fees, funding, snapshots or cycle adjustments.
+- Same-bar stop-loss/liquidation ambiguity uses the conservative liquidation-first rule.
+
+**Targeted test inventory**
+- Exact checkpoint boundary and contiguous closed-bar windows.
+- Missing/duplicate/out-of-order trade and Mark Price bars.
+- Funding before/open/inside/close boundary ordering.
+- Incomplete funding history and interior-candle ambiguity.
+- Intrabar stop-loss/liquidation and maintenance-tier consistency.
+- Batch rollback, duplicate replay, restart recovery and stale generation.
+- Checkpoint never advances beyond successfully settled history.
+
+### M6 — Workers and app lifecycle
+
+**Scope**
+- WorkManager scheduling, market/news sync, automated paper decision cycle, retry/backoff, cancellation and app restart recovery.
+- Automation status and account-generation checks.
+
+**Primary files**
+- \`MarketSyncWorker.kt\`, \`NewsSyncWorker.kt\`, \`PaperTradingWorker.kt\`, worker orchestration in \`MainActivity.kt\`.
+
+**Contract**
+- Workers call the repository/model/replay/ledger contracts; they must not implement independent accounting or risk formulas.
+- Network or replay failure must not be reported as a successful trade cycle.
+- Retry must be idempotent and generation-aware.
+- Closing the app must not be represented as continuous execution. On next launch, historical replay catches the virtual account up.
+
+**Targeted test inventory**
+- Retry/backoff and transient/permanent failure classification.
+- Cancellation and interrupted-work recovery.
+- Stale worker after account reset.
+- Auto-trading disabled/symbol changed before execution.
+- Replay catch-up before new automated risk.
+- Status transitions and diagnostics.
+
+### M7 — UI and user interaction
+
+**Scope**
+- Market, forecast/AI analysis, paper trading, positions, history, account statistics and settings.
+- Chinese default and English switching; clear risk/replay explanations.
+- Real interaction wiring, loading/error/empty/stale states and persisted settings.
+
+**Primary file**
+- \`MainActivity.kt\` (currently a large single file).
+
+**Contract**
+- Every control must invoke a real state transition or navigation action and show the result.
+- UI must not fabricate market data, trade results or automation success.
+- Stale/missing market and replay-blocked states must be visible and prevent misleading trade actions.
+- UI formatting must not become a second source of accounting or risk calculations.
+
+**Targeted test inventory**
+- Navigation to every product area.
+- Settings edit/save/reload and language switching.
+- Auto-trading toggle and symbol selection.
+- Open-position, trade-history and account-summary state refresh.
+- Stale data, replay blocked, network error and empty-state messaging.
+- Loading/disabled state prevents duplicate user submissions.
+- Large-screen and ROG Phone 7 layout/interaction acceptance.
+
+**Ownership restriction**
+- UI work may proceed in parallel with domain modules, but only the UI owner edits page/state composition. Domain lanes expose agreed state and callbacks rather than editing the UI file.
+
+### M8 — Build, packaging and release readiness
+
+**Scope**
+- Gradle configuration, dependency consistency, manifest, debug/release variants, R8/ProGuard, package metadata, signing and artifact inspection.
+
+**Primary files**
+- \`settings.gradle.kts\`, root \`build.gradle.kts\`, \`app/build.gradle.kts\`, \`AndroidManifest.xml\`, ProGuard configuration and release documentation.
+
+**Preparation allowed during freeze**
+- Static dependency and plugin-version review.
+- Confirm build variants, application ID/suffix, SDK levels, Java/Kotlin target and test runner declarations.
+- Review manifest permissions and exported components.
+- Review R8 keep rules and Room/KSP generated-code requirements.
+- Prepare exact Phase 3/4 command list and artifact checklist.
+- Document signing policy; never place signing secrets in Git.
+
+**Execution prohibited until Phase 3/4**
+- No Gradle test task, assemble/bundle task, lint, dependency resolution task that triggers build work, emulator launch, CI or GitHub Actions.
+- No APK may be claimed as built or installable until the exact artifact is generated and inspected after the freeze is lifted.
+
+## 4. Parallel execution map
+
+Parallel lanes are based on file ownership and dependency boundaries, not on independent branches being merged immediately.
+
+| Lane | Workstream | Can proceed in parallel with | Must coordinate with |
+|---|---|---|---|
+| A | M1 market data and validation | M2, M7, M8 | M5 for replay data contracts; M6 for sync lifecycle |
+| B | M2 model/features/forecast | M1, M5, M7, M8 | M3 for risk/cost semantics; M6 for worker invocation |
+| C | M3 risk rules | M1, M2, M5, M7, M8 | M4 and M5 before shared rule changes |
+| D | M4 ledger/accounting | M1, M2, M7, M8 | Single-owner serialized edits with M3/M5/M6 |
+| E | M5 replay/checkpoint | M1, M2, M7, M8 | M3/M4; shared settlement contract must be frozen |
+| F | M6 workers/lifecycle | M1, M2, M7, M8 | M4/M5 generation and transaction interfaces |
+| G | M7 UI | M1–M6 static review and interface design | Do not change domain calculations or persistence schemas |
+| H | M8 build/release preparation | All source lanes | Execution remains gated until Phase 3/4 |
+| QA | Independent static review and test-source gap analysis | All lanes | Must not edit the same source patch concurrently |
+
+### Concurrency rules
+
+1. Parallelize read/review and independent test-source planning immediately.
+2. Parallel source edits are allowed only when file ownership does not overlap.
+3. \`PaperTradingStore.kt\`, \`MainActivity.kt\`, \`MobileQuantModel.kt\` and schema/migration files are protected integration hotspots.
+4. Any change to a public function signature, persisted schema, replay event order or accounting formula requires a short interface note before dependent lanes change.
+5. Tests may be authored alongside the implementation, but test execution remains deferred.
+6. Build configuration may be statically reviewed and prepared, but build execution remains deferred.
+7. Every patch is reviewed against its parent and complete diff; no detached commit is described as merged.
+
+## 5. Phase gates and verification sequence
+
+### Phase 2 — Parallel feature completion (current)
+
+Allowed:
+- Source implementation and refactoring within bounded module ownership.
+- Test source additions and updates.
+- Static review of source, call paths, interfaces, migrations, concurrency and failure handling.
+- Build configuration review and release checklist preparation.
+- Detached commits and commit-diff inspection.
+
+Not allowed:
+- Running tests or builds.
+- CI/Actions, pushes, merges or branch-ref movement.
+
+Exit criteria:
+- Every M1–M8 workstream has a complete implementation checklist and no unresolved critical static-review findings.
+- Test sources cover the required high-risk behaviors.
+- Build preparation and package checklist are ready.
+- Cross-module interfaces and schema changes are documented.
+- A candidate integration sequence and affected-test map exist.
+
+### Phase 3 — Controlled integration and version freeze
+
+Only after explicit phase transition:
+1. Re-read all active refs and candidate commit ancestry.
+2. Review commit DAG, changed-file scope, duplicate patches and conflicts.
+3. Integrate in dependency order: M1 → M3/M4 → M5/M6 → M2 → M7 → M8 (adjust only with documented dependency evidence).
+4. Freeze source and database schema.
+5. Run targeted tests for each changed module, then affected regression suites.
+6. Record failures and rerun only the failed test plus its smallest relevant regression surface.
+
+### Phase 4 — Final verification and APK delivery
+
+1. Run full unit and instrumentation suites.
+2. Run static analysis/lint and release build as configured.
+3. Inspect APK identity, version, manifest permissions, signing, size, integrity and native/package contents.
+4. Install and launch on emulator.
+5. Verify the core workflows on ROG Phone 7.
+6. Complete the acceptance checklist for ledger reconciliation, risk controls, stale data, replay recovery, UI and no-real-trading guarantee.
+7. Deliver only the exact verified artifact; distinguish build success from install/runtime acceptance.
+
+## 6. Verification ledger template
+
+Maintain one row per verification unit. Do not mark a check as passed based on source inspection.
+
+| Commit | Module | Changed behavior | Static review | Targeted test | Regression | Build/runtime | Notes |
+|---|---|---|---|---|---|---|---|
+| \`6741daa937e34c9179ad61a9aaed555bc1e288d9\` | M4/M3 | Position-cycle net PnL invariant assertions | Diff inspected | NOT RUN | NOT RUN | NOT RUN | Instrumented test source only |
+
+Required fields for future entries:
+- Exact commit SHA and parent SHA.
+- Exact file paths and behavior changed.
+- Exact test class/methods affected.
+- Exact commands and environment when execution is permitted.
+- Result: PASS / FAIL / BLOCKED / NOT RUN.
+- Failure details and smallest rerun scope.
+- Branch refs before/after any authorized integration.
+
+## 7. Immediate work queue
+
+1. M1: audit REST/WebSocket source freshness and market-cache coverage boundaries.
+2. M2: map model public contracts and backtest/forecast test gaps; preserve causal/no-lookahead behavior.
+3. M3: complete a boundary matrix for leverage, maintenance tiers, funding wallet and fee stress.
+4. M4: audit all cash/position-cycle accounting paths and DB migration invariants; serialize source changes.
+5. M5: cross-check replay ordering, checkpoint atomicity, missing-history fail-closed and idempotency.
+6. M6: map worker retry/cancellation/generation behavior to ledger and replay contracts.
+7. M7: split the large UI source conceptually into page/state ownership areas before any file extraction; ensure all controls have real callbacks and persisted effects.
+8. M8: prepare build and artifact inspection commands/checklist without executing them.
+9. QA: independently review each lane's full diff and maintain the verification ledger.
+
+The next development cycle should take one bounded module at a time for source changes while QA and test-gap analysis proceed in parallel. Shared ledger/replay/schema files remain serialized to avoid conflicting accounting changes.
