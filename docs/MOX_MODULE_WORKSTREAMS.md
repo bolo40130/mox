@@ -383,3 +383,20 @@ The next development cycle should take one bounded module at a time for source c
 ## M1 follow-up review note
 
 The market header must default to cache/offline until a successful live REST response or stream event. Cache timestamps must come from the persisted ticker's original `updatedAt`, not the time the cache is loaded; successful refresh timestamps must come from the fetched ticker. Regression test source is tracked; execution remains blocked by the Phase 2 freeze.
+
+## M7 current static-review status
+
+The following M7 UI/account presentation items have now been reviewed or updated on the current detached development chain:
+
+- Account summary labels distinguish fee-adjusted realized trade PnL from funding PnL; the two are not conflated.
+- Open-position cards display fresh per-symbol Mark Price and signed unrealized PnL, and explicitly withhold those values when the cached mark is missing, invalid or stale.
+- The Performance/History page now includes the latest 100 ledger-backed paper fills alongside forecast history. Each fill shows its execution details, fee and fee-adjusted realized PnL; the page explains that funding is attributed to position cycles rather than individual fills.
+- The existing account summary still reports audited completed position cycles, win/loss/breakeven counts, win rate, fees, funding, ROI and drawdown from the ledger-backed summary.
+
+Remaining M7 acceptance work:
+- Static audit every navigation destination, form validation, busy/duplicate-submit guard, loading/empty/error state and settings persistence path.
+- Verify that all pages refresh from persisted state after process recreation and account reset.
+- Review compact-screen scrolling and layout on the target ROG Phone 7.
+- Add/complete UI-focused test coverage where it can be isolated without changing accounting behavior.
+
+This is partial static-review progress, not M7 completion. UI tests, Gradle tasks, APK build, emulator and device checks remain NOT RUN under the Phase 2 freeze.
