@@ -517,6 +517,34 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun replayContextIncludesCandleThatClosesBeforeNextReplayBoundary() {
+        val interval = 3_600_000L
+        val checkpoint = 10L * interval + 37L * 60_000L
+        val firstReplayOpen = 11L * interval
+        val contextEndExclusive = OfflineReplayPlanner.replayContextEndExclusive(
+            checkpoint, interval
+        )
+
+        assertEquals(firstReplayOpen, contextEndExclusive)
+        assertEquals(firstReplayOpen - interval, contextEndExclusive - interval)
+        assertEquals(
+            firstReplayOpen - 1L,
+            (contextEndExclusive - interval) + interval - 1L
+        )
+    }
+
+    @Test
+    fun replayContextBoundaryDoesNotIncludeTheFirstReplayCandle() {
+        val interval = 3_600_000L
+        val checkpoint = 10L * interval + 37L * 60_000L
+        val endExclusive = OfflineReplayPlanner.replayContextEndExclusive(
+            checkpoint, interval
+        )
+        assertEquals(11L * interval, endExclusive)
+        assertEquals(10L * interval, endExclusive - interval)
+    }
+
+    @Test
     fun historicalForecastUsesImmediatelyPrecedingClosedCandle() {
         assertEquals(
             3_600_000L,

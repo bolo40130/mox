@@ -19,9 +19,9 @@ class MarketRepository(
      * This data is intentionally stored separately from trade-price candles.
      */
     /**
-     * Backfills a bounded pre-checkpoint trade-candle window for deterministic
-     * historical model inference. The exclusive end is checkpoint+1, so no
-     * candle after the last processed market time can enter the model context.
+     * Backfills the bounded pre-replay trade-candle context needed for deterministic
+     * historical inference. The final context candle may close after a non-aligned
+     * checkpoint, but must be fully closed before the first replay frame begins.
      */
     suspend fun syncReplayContextHistory(
         symbol: String,
@@ -37,8 +37,10 @@ class MarketRepository(
         }
         val startIndex = (checkpointTime / intervalMillis - lookbackBars - 1L).coerceAtLeast(0L)
         val startTime = Math.multiplyExact(startIndex, intervalMillis)
-        val endExclusive = Math.addExact(checkpointTime, 1L)
-        val expectedLastOpen = Math.multiplyExact(checkpointTime / intervalMillis, intervalMillis)
+        val endExclusive = OfflineReplayPlanner.replayContextEndExclusive(
+            checkpointTime, intervalMillis
+        )
+        val expectedLastOpen = Math.subtractExact(endExclusive, intervalMillis)
         val downloaded = api.fetchHistoricalCandlesBetween(
             symbol, interval, startTime, endExclusive
         )

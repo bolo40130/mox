@@ -158,3 +158,11 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - Funding settlement now calculates and validates the candidate account cash and accumulated batch total before inserting the payment row or mutating account/position balances. The existing enclosing transaction remains the rollback boundary.
 - Added instrumentation regression source using a deliberately extreme but finite account balance and funding event; it asserts the overflow is rejected and payment, cursor, position funding and cash remain unchanged.
 - Static review only; instrumentation and build execution remain NOT RUN under the Phase 2 freeze.
+
+
+## M5 non-aligned checkpoint AI-context boundary fix
+
+- Static review found that replay context retrieval ended at `checkpointTime + 1`, while the required source candle is the candle immediately preceding the next replay-frame boundary. When a checkpoint is a wall-clock timestamp inside an interval (as at account creation or when enabling automation), that candle can close after the checkpoint but before replay begins. The old code both excluded it from the API request and required it in the validated context, causing automatic catch-up to fail closed.
+- Added `replayContextEndExclusive()` to derive the next replay-frame boundary with checked arithmetic. Context retrieval now ends exclusively at that boundary and validates through the preceding fully closed candle. This does not introduce look-ahead: the candle is closed before the first replay frame opens.
+- Added planner regression sources for a non-aligned hourly checkpoint and exclusion of the first replay candle.
+- Static review only. Unit/instrumentation tests and Gradle/build remain NOT RUN under the Phase 2 freeze.

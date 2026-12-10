@@ -618,6 +618,20 @@ object OfflineReplayPlanner {
      * Its own final OHLC values are not available at decision time and must not
      * enter the historical model feature window.
      */
+    /**
+     * The first replay frame begins at the next interval boundary after the
+     * checkpoint. Its immediately preceding candle may close after a wall-clock
+     * checkpoint, but is still fully closed before replay starts and is therefore
+     * valid model context. Return that frame boundary as the exclusive history end.
+     */
+    fun replayContextEndExclusive(checkpointTime: Long, intervalMillis: Long): Long {
+        require(checkpointTime > 0L && intervalMillis > 0L)
+        return Math.multiplyExact(
+            Math.addExact(checkpointTime / intervalMillis, 1L),
+            intervalMillis
+        )
+    }
+
     fun forecastSourceOpenTime(frameOpenTime: Long, intervalMillis: Long): Long {
         require(frameOpenTime > 0L && intervalMillis > 0L)
         val sourceOpen = Math.subtractExact(frameOpenTime, intervalMillis)
