@@ -455,7 +455,7 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
             funding_pnl,is_complete
         )
         SELECT p.symbol,CASE WHEN p.quantity>0 THEN 1 ELSE -1 END,p.updated_at,
-            0.0,0.0,0.0,p.accumulated_funding,0
+            p.accumulated_funding,0.0,0.0,p.accumulated_funding,0
         FROM paper_positions p
         WHERE ABS(p.quantity)>=1e-12
           AND NOT EXISTS (

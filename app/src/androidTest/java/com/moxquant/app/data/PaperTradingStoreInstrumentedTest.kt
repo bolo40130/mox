@@ -136,6 +136,66 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun versionElevenMigrationCarriesLegacyFundingIntoCycleNetPnl() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        store.createAccount(10_000.0)
+        store.updateSettings(
+            PaperTradingSettings(
+                positionFraction = 0.10,
+                leverage = 2.0,
+                feesEnabled = false,
+                openFeeRate = 0.0,
+                closeFeeRate = 0.0
+            )
+        )
+        val openedAt = System.currentTimeMillis() + 1_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.90,
+            price = 50_000.0,
+            sourceOpenTime = openedAt,
+            marketTimeMillis = openedAt + 1L,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+
+        val fundingTime = openedAt + 3_600_000L
+        val bookedFunding = store.applyFunding(
+            "BTCUSDT",
+            listOf(FundingObservation(fundingTime, 0.001, 50_000.0)),
+            50_000.0
+        )
+        assertTrue(bookedFunding < 0.0)
+
+        // Recreate the v11 schema state: the active position and funding audit
+        // rows exist, but the v12 cycle table has not been introduced yet.
+        store.writableDatabase.execSQL("DROP TABLE paper_position_cycles")
+        store.writableDatabase.setVersion(11)
+        store.close()
+        store = PaperTradingStore(context)
+
+        val migratedCycle = store.readableDatabase.rawQuery(
+            "SELECT net_pnl,gross_realized_pnl,fees,funding_pnl,is_complete " +
+                "FROM paper_position_cycles WHERE symbol='BTCUSDT' AND closed_at IS NULL",
+            null
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            doubleArrayOf(
+                cursor.getDouble(0), cursor.getDouble(1), cursor.getDouble(2),
+                cursor.getDouble(3), cursor.getInt(4).toDouble()
+            )
+        }
+        assertEquals(bookedFunding, migratedCycle[3], 1e-8)
+        assertEquals(
+            migratedCycle[1] - migratedCycle[2] + migratedCycle[3],
+            migratedCycle[0],
+            1e-8
+        )
+        assertEquals(0.0, migratedCycle[4], 0.0)
+    }
+
+    @Test
     fun openBoundaryFundingIsOrderedBeforeSubsequentRiskExit() {
         store.createAccount(10_000.0)
         store.updateSettings(
