@@ -431,6 +431,9 @@ object PaperRiskRules {
             openFee.isFinite() && closeFee.isFinite() && roundTripFees.isFinite() &&
                 quantity.isFinite() && quantity > 0.0
         ) { "Order quantity or fee calculation overflowed; the estimate was rejected." }
+        require(openFee < margin) {
+            "Opening fee consumes the entire isolated margin budget; the estimate was rejected."
+        }
         val openingFeePerUnit = openFee / quantity
         val marginPerUnit = margin / quantity
         val maintenancePerUnit = tier.maintenanceAmount / quantity

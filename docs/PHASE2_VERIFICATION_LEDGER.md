@@ -335,3 +335,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Extended the WebSocket freshness review to delayed/out-of-order stream events. Previously a valid but older event could replace the currently cached mark and move `updatedAt` backwards after a newer REST/stream quote had already been applied.
 - Added `isNewerMarkPriceUpdate()`. MainActivity now applies mark/index/funding values and invalidates the cached spread only when the exchange event timestamp is valid and not older than the current Mark Price watermark. Events without valid timestamps or with older timestamps cannot replace the mark, clear the current spread, or alter freshness.
 - Added unit-test source `delayedMarkPriceEventCannotRegressFreshnessOrReplaceNewerMark` for equal/newer, delayed and missing-time cases. Static review only; tests/build remain NOT RUN under the Phase 2 freeze.
+
+
+## M3 Preview/execution consistency — opening fee versus isolated margin
+
+- Cross-checked `PaperRiskRules.estimate()` against the execution boundary in `PaperRiskRules.adjustPosition()` and `PaperTradingStore.executeForecast()`.
+- Found a deterministic preview inconsistency: the estimate validated that notional and nominal margin were finite and that nominal margin fit account equity, but did not reject an opening fee that consumed all (or more than all) of the isolated margin. At 200x leverage, a 0.5% opening fee exactly consumes the 0.5% initial margin; the configured 10% stress fee exceeds it. The actual execution path rejects the resulting non-positive isolated wallet, while the estimate could still return a liquidation-price estimate and appear executable.
+- Added a fail-closed `openFee < margin` check to `PaperRiskRules.estimate()` and regression test source `estimateRejectsOpeningFeeThatConsumesIsolatedMargin`. This aligns preview eligibility with the existing execution rejection; it does not change successful lower-fee executions.
+- Static source/diff review only. The new unit test and all other tests/builds remain NOT RUN under the Phase 2 freeze.

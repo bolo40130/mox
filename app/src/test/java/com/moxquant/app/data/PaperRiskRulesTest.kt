@@ -163,6 +163,23 @@ class PaperRiskRulesTest {
         assertNotNull(result.estimatedLiquidationPrice)
     }
 
+    @Test fun estimateRejectsOpeningFeeThatConsumesIsolatedMargin() {
+        // At 200x, a 0.5% opening fee consumes the full 0.5% initial margin.
+        // A 10% stress fee exceeds it by a wide margin; neither is an executable entry.
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.estimate(
+                equity = 10_000.0,
+                entryPrice = 50_000.0,
+                side = 1,
+                config = PaperRiskConfig(
+                    positionFraction = 0.20,
+                    leverage = 200.0,
+                    openFeeRate = 0.005
+                )
+            )
+        }
+    }
+
     @Test fun tenPercentEachSideProducesTwentyPercentRoundTripFee() {
         val result = PaperRiskRules.estimate(
             10_000.0, 50_000.0, 1,
