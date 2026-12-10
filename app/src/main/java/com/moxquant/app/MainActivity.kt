@@ -1016,7 +1016,7 @@ private fun MoxApp() {
                                         symbol = symbol,
                                         signal = freshPrediction.signal,
                                         probabilityUp = freshPrediction.probabilityUp,
-                                        tradePrice = currentTicker.markPrice,
+                                        tradePrice = currentTicker.lastPrice,
                                         sourceOpenTime = freshPrediction.sourceOpenTime,
                                         markPrices = currentMarks,
                                         markPriceUpdatedAt = markUpdatedAt,
@@ -1027,7 +1027,7 @@ private fun MoxApp() {
                                         expectedReturn = MobileQuantModel.rebaseExpectedReturnForEntry(
                                             freshPrediction.sourcePrice,
                                             freshPrediction.expectedReturn,
-                                            currentTicker.markPrice
+                                            currentTicker.lastPrice
                                         )
                                     )
                                     cycle.execution.copy(

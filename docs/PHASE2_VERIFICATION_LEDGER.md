@@ -353,3 +353,10 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
   2. The model's expected return is measured from the forecast source candle close, while live manual execution and historical replay execute from a later current/next-candle price. The backtest already rebased the predicted target price onto its entry reference, but manual and replay execution passed the unadjusted source-close return to the fee/spread cost gate. Both paths now call `rebaseExpectedReturnForEntry(sourcePrice, expectedReturn, actualEntryReference)` before ledger execution, so the cost gate evaluates the same target price against the actual entry reference. Invalid rebases become non-finite and are rejected by the ledger input guard.
 - Added unit-test source `liveForecastRequiresBothDirectionAndReturnHeadsToBeApproved`; existing `expectedReturnIsRebasedFromSignalCloseToNextBarEntryPrice` already covers rising/falling entry references and invalid entry values.
 - Static call-site and diff review only. Tests, Gradle, build, emulator/device and CI remain NOT RUN under the Phase 2 freeze.
+
+
+## M1/M2 Live trade-price versus Mark Price separation
+
+- Follow-up inspection of `MarketTicker` and `MarketApi.fetchTicker()` found that manual AI execution passed `currentTicker.markPrice` as its trade execution reference, even though the same response contains the exchange's `lastPrice`. The ledger then applied the observed bid/ask spread to Mark Price, while the risk/accounting path separately received Mark Price through `markPrices`.
+- Changed the manual execution reference and expected-return rebasing reference to `currentTicker.lastPrice`. Mark Price remains the independent valuation/liquidation input in `currentMarks`. This matches the replay/backtest separation: trade-price candles determine simulated fills; Mark Price determines unrealized equity and liquidation.
+- Static field/call-site review only. Existing rebase unit tests cover the pure price-reference calculation; all tests/build/runtime remain NOT RUN under the Phase 2 freeze.
