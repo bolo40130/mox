@@ -890,33 +890,14 @@ object MobileQuantModel {
                 (dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean
             ).coerceIn(-0.95, 0.95)
             val entry = ordered[entryIndex]
-            // Replay every paired mark bar after entry before accepting the target exit.
             val entryPrice = entry.close
-            val positionNotional = sizingEquity * positionFraction * leverage
-            val openingFee = if (feesEnabled) positionNotional * openFeeBps / 10_000.0 else 0.0
-            val isolatedMargin = positionNotional / leverage - openingFee
-            if (!positionNotional.isFinite() || positionNotional <= 0.0 ||
-                !isolatedMargin.isFinite() || isolatedMargin <= 0.0
-            ) return null
-            val simulatedPosition = PaperPosition(
-                symbol = asset, quantity = position * positionNotional / entryPrice,
-                averageEntry = entryPrice, leverage = leverage,
-                isolatedMargin = isolatedMargin, accumulatedFunding = 0.0
-            )
-            val riskOutcome = backtestRiskExit(
-                ordered, markPriceCandles, fundingEvents, entryIndex, exitIndex,
-                simulatedPosition, stopLossPercent
-            ) ?: return null
-            val exit = ordered[riskOutcome.exitIndex]
-            val exitPrice = riskOutcome.exitPrice
             // The model forecasts from the signal candle close, while replay
             // executes at the next candle close. Rebase the predicted target price
             // onto that simulated fill reference before applying the live-style cost gate.
             val expectedReturnFromEntry = rebaseExpectedReturnForEntry(
                 ordered[candleIndex].close, expectedReturnFromSignalClose, entryPrice
             )
-            // The live path requires both model approvals, matching context
-            // gates, directional agreement, and positive expected net return.
+            // Do not inspect future risk bars unless the signal actually opens a position.
             val marketContext = marketContexts[candleIndex]
             val position = backtestPosition(
                 probability, expectedReturnFromEntry,
@@ -925,7 +906,25 @@ object MobileQuantModel {
                 marketContext.regime, marketContext.riskLevel,
                 marketContext.nearSupport, marketContext.nearResistance
             )
-            if (position != 0 && entryPrice > 0.0 && exitPrice > 0.0) {
+            if (position != 0 && entryPrice > 0.0) {
+                val positionNotional = sizingEquity * positionFraction * leverage
+                val openingFee = if (feesEnabled) positionNotional * openFeeBps / 10_000.0 else 0.0
+                val isolatedMargin = positionNotional / leverage - openingFee
+                if (!positionNotional.isFinite() || positionNotional <= 0.0 ||
+                    !isolatedMargin.isFinite() || isolatedMargin <= 0.0
+                ) return null
+                val simulatedPosition = PaperPosition(
+                    symbol = asset, quantity = position * positionNotional / entryPrice,
+                    averageEntry = entryPrice, leverage = leverage,
+                    isolatedMargin = isolatedMargin, accumulatedFunding = 0.0
+                )
+                val riskOutcome = backtestRiskExit(
+                    ordered, markPriceCandles, fundingEvents, entryIndex, exitIndex,
+                    simulatedPosition, stopLossPercent
+                ) ?: return null
+                val exit = ordered[riskOutcome.exitIndex]
+                val exitPrice = riskOutcome.exitPrice
+                if (exitPrice <= 0.0) return null
                 val marketReturn = if (position > 0) {
                     exitPrice / entryPrice - 1.0
                 } else {

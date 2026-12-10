@@ -3,6 +3,7 @@ package com.moxquant.app.model
 import com.moxquant.app.data.Candle
 import com.moxquant.app.data.FundingObservation
 import com.moxquant.app.data.OpenInterestObservation
+import com.moxquant.app.data.PaperPosition
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.sin
