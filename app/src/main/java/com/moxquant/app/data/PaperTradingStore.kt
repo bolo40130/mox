@@ -279,6 +279,26 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
         check(!duplicatePhase) {
             "Multiple position events share the same timestamp and ordering phase for $symbol."
         }
+        // Live workers and foreground actions can finish out of order after
+        // capturing their market timestamps. Position mutations must never append
+        // behind a newer persisted event. Flat funding observations are the one
+        // exception: they may be safely backfilled before a later OPEN event.
+        if (eventType != "FUNDING") {
+            val latestPositionEvent = db.rawQuery(
+                "SELECT event_time,event_order FROM paper_position_events " +
+                    "WHERE symbol=? ORDER BY event_time DESC,event_order DESC,id DESC LIMIT 1",
+                arrayOf(symbol)
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getLong(0) to cursor.getInt(1)
+            }
+            if (latestPositionEvent != null) {
+                check(eventTime > latestPositionEvent.first ||
+                    (eventTime == latestPositionEvent.first && eventOrder > latestPositionEvent.second)
+                ) {
+                    "Position event for $symbol would move the persisted timeline backwards."
+                }
+            }
+        }
         val state = if (snapshotOverrideProvided) snapshotOverride else db.rawQuery(
             "SELECT quantity,average_entry,leverage,isolated_margin,accumulated_funding " +
                 "FROM paper_positions WHERE symbol=?",

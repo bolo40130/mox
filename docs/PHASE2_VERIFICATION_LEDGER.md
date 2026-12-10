@@ -270,3 +270,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Reviewed live settlement's outer transaction and account-generation guard, and the synchronized replay batch's expected-checkpoint/status compare-and-set plus same-transaction checkpoint advance. No confirmed cursor skip, duplicate booking, or checkpoint-ahead defect was found in the inspected paths.
 - Conservative behavior is intentional: an ambiguous funding/position chronology blocks settlement instead of guessing. Remaining work includes full source audit of every caller and targeted runtime/failure-injection verification.
 - Static review only. All tests, Gradle tasks, worker execution, builds and device checks remain NOT RUN under the Phase 2 freeze.
+
+## M3/M4 live position-event chronology guard
+
+- Static concurrency review found that foreground and WorkManager callers can capture market timestamps before contending for the same SQLite ledger transaction. A delayed caller could therefore append a liquidation, stop, open, close or other position mutation with an older event timestamp after a newer position event had already committed. The existing cycle check only prevented events predating cycle opening; it did not enforce the latest event watermark.
+- `recordPositionEvent()` now enforces strictly increasing lexicographic `(event_time,event_order)` for position mutations. A same-time event is accepted only when its explicit phase is later than the last persisted phase. This preserves replay's documented event phases and rejects stale live settlement rather than rewriting event chronology.
+- Flat funding observations remain exempt because the funding ledger deliberately supports safe historical backfill before a later OPEN; open-position funding backfill is separately rejected when a later position mutation exists.
+- Added instrumentation regression source `stalePositionMutationCannotAppendBehindLatestPositionEvent`: opens a position, attempts a later-committing but older-timestamp EXIT, and asserts the transaction rolls back without changing position, cash or trade history.
+- Static diff review only. Instrumentation/unit tests, Gradle and build remain NOT RUN under the Phase 2 freeze.

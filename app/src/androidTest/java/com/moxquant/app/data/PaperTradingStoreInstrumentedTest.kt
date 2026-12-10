@@ -69,6 +69,45 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun stalePositionMutationCannotAppendBehindLatestPositionEvent() {
+        store.createAccount(10_000.0)
+        val openedAt = System.currentTimeMillis() + 60_000L
+        val opened = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.90,
+            price = 50_000.0,
+            sourceOpenTime = openedAt - 1_000L,
+            marketTimeMillis = openedAt,
+            expectedReturn = 0.25
+        )
+        assertTrue(opened.executed)
+        val originalPosition = requireNotNull(store.positions().singleOrNull())
+        val originalCash = requireNotNull(store.account()).cash
+
+        val staleEventTime = openedAt - 10_000L
+        var rejected = false
+        try {
+            store.executeForecast(
+                symbol = "BTCUSDT",
+                signal = "EXIT",
+                probabilityUp = 0.50,
+                price = 49_000.0,
+                sourceOpenTime = staleEventTime - 1_000L,
+                marketTimeMillis = staleEventTime,
+                expectedReturn = 0.0
+            )
+        } catch (_: IllegalStateException) {
+            rejected = true
+        }
+
+        assertTrue("A delayed position mutation must not move event history backwards.", rejected)
+        assertEquals(originalPosition, store.positions().single())
+        assertEquals(originalCash, requireNotNull(store.account()).cash, 0.0)
+        assertEquals(1, store.trades().size)
+    }
+
+    @Test
     fun automationWorkerStatusPersistsFailureAndClearsAfterSuccess() {
         store.createAccount(10_000.0)
 
