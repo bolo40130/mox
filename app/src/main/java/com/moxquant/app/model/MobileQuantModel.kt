@@ -6,6 +6,7 @@ import com.moxquant.app.data.OpenInterestObservation
 import com.moxquant.app.data.NewsHeadline
 import com.moxquant.app.data.OfflineReplayPlanner
 import com.moxquant.app.data.PaperPosition
+import com.moxquant.app.data.MaintenanceMarginTier
 import com.moxquant.app.data.PaperRiskRules
 import com.moxquant.app.data.ReplayExitReason
 import org.json.JSONArray
@@ -743,11 +744,13 @@ object MobileQuantModel {
         targetExitIndex: Int,
         initialPosition: PaperPosition,
         stopLossPercent: Double?,
-        maintenanceMarginRate: Double = 0.005
+        maintenanceMarginRate: Double = 0.005,
+        maintenanceMarginTiers: List<MaintenanceMarginTier> = emptyList()
     ): BacktestRiskOutcome? {
         if (entryIndex < 0 || targetExitIndex <= entryIndex ||
             targetExitIndex >= tradeCandles.size || markPriceCandles.isEmpty()
         ) return null
+        PaperRiskRules.maintenanceTierForNotional(0.0, maintenanceMarginTiers, maintenanceMarginRate)
         val marks = markPriceCandles.associateBy { it.openTime }
         if (marks.size != markPriceCandles.size) return null
         var position = initialPosition
@@ -774,7 +777,7 @@ object MobileQuantModel {
             }
             events.filter { it.fundingTime == mark.openTime }.forEach { if (!applyFunding(it)) return null }
             val openTier = PaperRiskRules.maintenanceTierForNotional(
-                kotlin.math.abs(position.quantity * mark.open), emptyList(), maintenanceMarginRate
+                kotlin.math.abs(position.quantity * mark.open), maintenanceMarginTiers, maintenanceMarginRate
             )
             if (PaperRiskRules.isLiquidationBreached(
                     position.quantity, position.averageEntry, mark.open,
@@ -797,7 +800,7 @@ object MobileQuantModel {
             }
             events.filter { it.fundingTime == mark.closeTime }.forEach { if (!applyFunding(it)) return null }
             val closeTier = PaperRiskRules.maintenanceTierForNotional(
-                kotlin.math.abs(position.quantity * mark.close), emptyList(), maintenanceMarginRate
+                kotlin.math.abs(position.quantity * mark.close), maintenanceMarginTiers, maintenanceMarginRate
             )
             if (PaperRiskRules.isLiquidationBreached(
                     position.quantity, position.averageEntry, mark.close,
@@ -830,7 +833,10 @@ object MobileQuantModel {
         assumedSpreadBps: Double = 4.0,
         positionFraction: Double = 0.20,
         leverage: Double = 1.0,
-        stopLossPercent: Double? = null
+        stopLossPercent: Double? = null,
+        maintenanceMarginRate: Double = 0.005,
+        liquidationFeeRate: Double = 0.005,
+        maintenanceMarginTiers: List<MaintenanceMarginTier> = emptyList()
     ): MobileBacktestResult? {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         if (!openFeeBps.isFinite() || openFeeBps < 0.0 ||
@@ -845,6 +851,9 @@ object MobileQuantModel {
         require(leverage.isFinite() && leverage in 1.0..200.0) {
             "Backtest leverage must be between 1x and 200x."
         }
+        require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
+        require(liquidationFeeRate.isFinite() && liquidationFeeRate in 0.0..0.05)
+        PaperRiskRules.maintenanceTierForNotional(0.0, maintenanceMarginTiers, maintenanceMarginRate)
         require(stopLossPercent == null ||
             (stopLossPercent.isFinite() && stopLossPercent in 0.1..99.0)) {
             "Backtest stop-loss distance must be between 0.1% and 99%, or disabled."
@@ -897,16 +906,6 @@ object MobileQuantModel {
                 fundingRows, firstFundingTime + 1L, ordered[lastExitIndex].closeTime
             )) return null
         val fundingEvents = fundingRows.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
-        val fundingTimes = LongArray(fundingEvents.size) { fundingEvents[it].fundingTime }
-        // Funding is paid on mark-price notional, not as a flat return
-        // percentage on entry notional. Store quote-currency funding per unit
-        // quantity, then normalize by each trade's actual entry price.
-        val fundingPrefix = DoubleArray(fundingEvents.size + 1)
-        for (i in fundingEvents.indices) {
-            fundingPrefix[i + 1] = fundingPrefix[i] +
-                fundingEvents[i].fundingRate * fundingEvents[i].markPrice
-            if (!fundingPrefix[i + 1].isFinite()) return null
-        }
         val netReturns = ArrayList<Double>()
         var sizingEquity = 1.0
         var index = holdoutStart
@@ -963,7 +962,8 @@ object MobileQuantModel {
                 )
                 val riskOutcome = backtestRiskExit(
                     ordered, markPriceCandles, fundingEvents, entryIndex, exitIndex,
-                    simulatedPosition, stopLossPercent
+                    simulatedPosition, stopLossPercent,
+                    maintenanceMarginRate, maintenanceMarginTiers
                 ) ?: return null
                 val exit = ordered[riskOutcome.exitIndex]
                 val exitPrice = riskOutcome.exitPrice
@@ -974,16 +974,10 @@ object MobileQuantModel {
                     (entryPrice - exitPrice) / entryPrice
                 }
                 if (!marketReturn.isFinite()) return null
-                // Replay settles funding in the frame before executing its close-time
-                // AI order. Exclude an event at entry close; include later events
-                // through the exit close, matching the ledger's event ordering.
-                val fundingStart = upperBound(fundingTimes, entry.closeTime)
-                val fundingEnd = upperBound(fundingTimes, exit.closeTime)
-                val fundingCost = fundingReturnCost(
-                    fundingPrefix[fundingEnd] - fundingPrefix[fundingStart],
-                    entryPrice, position
-                )
-                if (!fundingCost.isFinite()) return null
+                // Use funding actually settled by the ordered risk replay. This
+                // excludes close-boundary funding when an intrabar exit happened first.
+                val fundingReturnOnNotional = -riskOutcome.accumulatedFunding / positionNotional
+                if (!fundingReturnOnNotional.isFinite()) return null
                 val netReturn = if (riskOutcome.liquidation) {
                     val side = if (position > 0) "SELL" else "BUY"
                     val liquidationFill = PaperRiskRules.estimatedFillPrice(
@@ -996,7 +990,7 @@ object MobileQuantModel {
                         simulatedPosition.quantity * exitPrice
                     )
                     val closingFee = if (feesEnabled) closingNotional * closeFeeBps / 10_000.0 else 0.0
-                    val liquidationFee = markNotional * 0.005
+                    val liquidationFee = markNotional * liquidationFeeRate
                     val grossRealized = simulatedPosition.quantity * (liquidationFill - entryPrice)
                     backtestLiquidationEquityReturn(
                         grossRealizedPnl = grossRealized,
@@ -1012,7 +1006,7 @@ object MobileQuantModel {
                 } else {
                     backtestEquityReturn(
                         marketReturn = marketReturn,
-                        fundingReturnOnNotional = fundingCost,
+                        fundingReturnOnNotional = fundingReturnOnNotional,
                         positionFraction = positionFraction,
                         leverage = leverage,
                         openFeeBps = openFeeBps,

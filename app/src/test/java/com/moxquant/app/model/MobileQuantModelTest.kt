@@ -4,6 +4,7 @@ import com.moxquant.app.data.Candle
 import com.moxquant.app.data.FundingObservation
 import com.moxquant.app.data.OpenInterestObservation
 import com.moxquant.app.data.PaperPosition
+import com.moxquant.app.data.MaintenanceMarginTier
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.sin
@@ -208,6 +209,59 @@ class MobileQuantModelTest {
         assertEquals(1, result?.exitIndex)
         assertEquals(75.0, result?.exitPrice ?: 0.0, 1e-12)
         assertEquals(true, result?.liquidation)
+    }
+
+
+    @Test
+    fun backtestRiskExitDoesNotChargeCloseFundingAfterIntrabarStop() {
+        val trades = (0..2).map { i ->
+            Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
+        }
+        val marks = trades.mapIndexed { i, c -> if (i == 2) c.copy(low = 90.0) else c }
+        val closeFunding = listOf(FundingObservation(179_999L, 0.01, 100.0))
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 5.0, 20.0, 0.0)
+        val result = MobileQuantModel.backtestRiskExit(
+            trades, marks, closeFunding, 0, 2, position, 5.0
+        )
+        assertEquals(2, result?.exitIndex)
+        assertEquals(false, result?.liquidation)
+        assertEquals(0.0, result?.accumulatedFunding ?: Double.NaN, 1e-12)
+    }
+
+    @Test
+    fun backtestRiskExitIncludesFundingAtTargetCloseWhenPositionSurvivesBar() {
+        val trades = (0..2).map { i ->
+            Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
+        }
+        val marks = trades.map { it.copy(volume = 0.0) }
+        val closeFunding = listOf(FundingObservation(179_999L, 0.001, 100.0))
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 5.0, 20.0, 0.0)
+        val result = MobileQuantModel.backtestRiskExit(
+            trades, marks, closeFunding, 0, 2, position, null
+        )
+        assertEquals(2, result?.exitIndex)
+        assertEquals(-0.1, result?.accumulatedFunding ?: Double.NaN, 1e-12)
+    }
+
+    @Test
+    fun backtestRiskExitUsesConfiguredMaintenanceMarginTier() {
+        val trades = (0..2).map { i ->
+            Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
+        }
+        val marks = trades.mapIndexed { i, c ->
+            if (i == 1) c.copy(open = 99.0, high = 101.0, low = 95.0, close = 99.0) else c
+        }
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 10.0, 10.0, 0.0)
+        val tiers = listOf(MaintenanceMarginTier(1_000.0, 0.20, 0.0))
+        val defaultResult = MobileQuantModel.backtestRiskExit(
+            trades, marks, emptyList(), 0, 2, position, null
+        )
+        val tieredResult = MobileQuantModel.backtestRiskExit(
+            trades, marks, emptyList(), 0, 2, position, null,
+            maintenanceMarginRate = 0.005, maintenanceMarginTiers = tiers
+        )
+        assertEquals(false, defaultResult?.liquidation)
+        assertEquals(true, tieredResult?.liquidation)
     }
 
     @Test
