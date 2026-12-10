@@ -820,7 +820,7 @@ object MobileQuantModel {
                 )
             ) return BacktestRiskOutcome(
                 index, mark.open, true, false, position.accumulatedFunding,
-                maxOf(worstUnrealizedPnl, -position.isolatedMargin),
+                maxOf(worstUnrealizedPnl, -(position.isolatedMargin + position.accumulatedFunding).coerceAtLeast(0.0)),
                 bestUnrealizedPnl
             )
             val exit = OfflineReplayPlanner.evaluatePositionRisk(
@@ -835,7 +835,7 @@ object MobileQuantModel {
                 observeMark(if (position.quantity > 0.0) mark.high else mark.low)
                 observeMark(fillPrice)
                 val exitPnl = if (exit.reason == ReplayExitReason.LIQUIDATION) {
-                    maxOf(worstUnrealizedPnl, -position.isolatedMargin)
+                    maxOf(worstUnrealizedPnl, -(position.isolatedMargin + position.accumulatedFunding).coerceAtLeast(0.0))
                 } else worstUnrealizedPnl
                 return BacktestRiskOutcome(
                     index, fillPrice,
@@ -866,7 +866,7 @@ object MobileQuantModel {
                 )
             ) return BacktestRiskOutcome(
                 index, mark.close, true, false, position.accumulatedFunding,
-                maxOf(worstUnrealizedPnl, -position.isolatedMargin),
+                maxOf(worstUnrealizedPnl, -(position.isolatedMargin + position.accumulatedFunding).coerceAtLeast(0.0)),
                 bestUnrealizedPnl
             )
             previousClose = mark.closeTime
