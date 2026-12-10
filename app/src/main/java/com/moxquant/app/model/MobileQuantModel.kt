@@ -299,6 +299,32 @@ object MobileQuantModel {
     }
 
     /**
+     * Profit factor uses each trade's PnL converted to initial-account-equity units.
+     * Returns are compounded in sequence so later trades carry their actual equity weight.
+     */
+    internal fun profitFactorFromCompoundedReturns(tradeReturns: List<Double>): Double {
+        var equity = 1.0
+        var grossWins = 0.0
+        var grossLosses = 0.0
+        for (tradeReturn in tradeReturns) {
+            if (!tradeReturn.isFinite() || tradeReturn <= -1.0) return Double.NaN
+            val pnlInInitialEquity = equity * tradeReturn
+            if (!pnlInInitialEquity.isFinite()) return Double.NaN
+            if (pnlInInitialEquity > 0.0) grossWins += pnlInInitialEquity
+            else grossLosses -= pnlInInitialEquity
+            equity *= 1.0 + tradeReturn
+            if (!equity.isFinite() || equity <= 0.0 ||
+                !grossWins.isFinite() || !grossLosses.isFinite()
+            ) return Double.NaN
+        }
+        return when {
+            grossLosses > 0.0 -> grossWins / grossLosses
+            grossWins > 0.0 -> 99.0
+            else -> 0.0
+        }
+    }
+
+    /**
      * Applies the same isolated-wallet loss cap as PaperTradingStore liquidation.
      * Funding is a separate cash flow; it is added after liquidation settlement,
      * while opening fee has already reduced the isolated wallet at entry.
@@ -1129,23 +1155,15 @@ object MobileQuantModel {
             index++
         }
         var equity = 1.0
-        var grossWins = 0.0
-        var grossLosses = 0.0
-        netReturns.forEach { value ->
-            equity *= 1.0 + value
-            if (value > 0) grossWins += value else grossLosses += abs(value)
-        }
+        netReturns.forEach { value -> equity *= 1.0 + value }
         val winRate = if (netReturns.isEmpty()) 0.0 else netReturns.count { it > 0 }.toDouble() / netReturns.size
         val average = if (netReturns.isEmpty()) 0.0 else netReturns.average()
         val variance = if (netReturns.size < 2) 0.0 else
             netReturns.sumOf { (it - average) * (it - average) } / (netReturns.size - 1)
         val deviation = sqrt(variance)
         val sharpe = if (deviation > 1e-12) average / deviation * sqrt(netReturns.size.toDouble()) else 0.0
-        val profitFactor = when {
-            grossLosses > 0 -> grossWins / grossLosses
-            grossWins > 0 -> 99.0
-            else -> 0.0
-        }
+        val profitFactor = profitFactorFromCompoundedReturns(netReturns)
+        if (!profitFactor.isFinite()) return null
         return MobileBacktestResult(
             netReturns.size, equity - 1.0, maxDrawdown, winRate, profitFactor, sharpe,
             model.edgeApproved && model.returnForecastApproved,

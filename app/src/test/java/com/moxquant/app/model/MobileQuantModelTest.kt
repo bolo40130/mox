@@ -423,6 +423,15 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun profitFactorWeightsEachTradeByCompoundedAccountEquity() {
+        val result = MobileQuantModel.profitFactorFromCompoundedReturns(listOf(0.10, -0.10))
+        assertEquals(10.0 / 9.0, result, 1e-12)
+        assertEquals(99.0, MobileQuantModel.profitFactorFromCompoundedReturns(listOf(0.10)), 1e-12)
+        assertEquals(0.0, MobileQuantModel.profitFactorFromCompoundedReturns(listOf(-0.10)), 1e-12)
+        assertTrue(MobileQuantModel.profitFactorFromCompoundedReturns(listOf(Double.NaN)).isNaN())
+    }
+
+    @Test
     fun backtestExecutionWindowMatchesReplayCloseToCloseSchedule() {
         assertEquals(1 to 4, MobileQuantModel.backtestExecutionWindow(0, 4, 5))
         assertEquals(10 to 13, MobileQuantModel.backtestExecutionWindow(9, 4, 15))
