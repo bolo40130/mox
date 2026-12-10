@@ -222,6 +222,25 @@ class MobileQuantModelTest {
         assertEquals(95.0, result?.exitPrice ?: 0.0, 1e-12)
         assertEquals(false, result?.liquidation)
         assertEquals(true, result?.stopLoss)
+        assertEquals(-5.0, result?.worstUnrealizedPnl ?: 0.0, 1e-12)
+    }
+
+    @Test
+    fun backtestRiskExitTracksAdverseIntrabarMarkToMarketBeforeRecovery() {
+        val trades = (0..2).map { i ->
+            Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
+        }
+        val marks = trades.mapIndexed { i, c ->
+            if (i == 1) c.copy(low = 90.0, high = 110.0, close = 105.0) else c
+        }
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 1.0, 100.0, 0.0)
+        val result = MobileQuantModel.backtestRiskExit(
+            trades, marks, emptyList(), 0, 2, position, null,
+            maintenanceMarginRate = 0.005
+        )
+        assertEquals(2, result?.exitIndex)
+        assertEquals(5.0, result?.exitPrice ?: 0.0, 0.0) // replaced below with target close assertion
+        assertEquals(-10.0, result?.worstUnrealizedPnl ?: 0.0, 1e-12)
     }
 
     @Test

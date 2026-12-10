@@ -74,7 +74,9 @@ internal data class BacktestRiskOutcome(
     val exitPrice: Double,
     val liquidation: Boolean,
     val stopLoss: Boolean,
-    val accumulatedFunding: Double
+    val accumulatedFunding: Double,
+    /** Worst conservative mark-to-market PnL observed before the exit, including settled funding. */
+    val worstUnrealizedPnl: Double
 )
 
 data class MobileForecast(
@@ -766,6 +768,12 @@ object MobileQuantModel {
         val marks = markPriceCandles.associateBy { it.openTime }
         if (marks.size != markPriceCandles.size) return null
         var position = initialPosition
+        var worstUnrealizedPnl = 0.0
+        fun observeMark(price: Double) {
+            val pnl = position.quantity * (price - position.averageEntry) + position.accumulatedFunding
+            if (pnl.isFinite()) worstUnrealizedPnl = minOf(worstUnrealizedPnl, pnl)
+            else worstUnrealizedPnl = Double.NaN
+        }
         var previousClose = tradeCandles[entryIndex].closeTime
         for (index in entryIndex + 1..targetExitIndex) {
             val trade = tradeCandles[index]
@@ -788,6 +796,8 @@ object MobileQuantModel {
                 return position.accumulatedFunding.isFinite()
             }
             events.filter { it.fundingTime == mark.openTime }.forEach { if (!applyFunding(it)) return null }
+            observeMark(mark.open)
+            if (!worstUnrealizedPnl.isFinite()) return null
             val openTier = PaperRiskRules.maintenanceTierForNotional(
                 kotlin.math.abs(position.quantity * mark.open), maintenanceMarginTiers, maintenanceMarginRate
             )
@@ -797,21 +807,36 @@ object MobileQuantModel {
                     position.isolatedMargin, position.accumulatedFunding,
                     openTier.maintenanceAmount
                 )
-            ) return BacktestRiskOutcome(index, mark.open, true, false, position.accumulatedFunding)
+            ) return BacktestRiskOutcome(
+                index, mark.open, true, false, position.accumulatedFunding,
+                minOf(worstUnrealizedPnl, -position.isolatedMargin)
+            )
             val exit = OfflineReplayPlanner.evaluatePositionRisk(
                 position, mark, stopLossPercent, maintenanceMarginRate, maintenanceMarginTiers
             )
             if (exit != null) {
                 val gap = if (position.quantity > 0.0) mark.open <= exit.triggerPrice
                     else mark.open >= exit.triggerPrice
+                val fillPrice = if (gap) mark.open else exit.triggerPrice
+                observeMark(fillPrice)
+                val exitPnl = if (exit.reason == ReplayExitReason.LIQUIDATION) {
+                    maxOf(worstUnrealizedPnl, -position.isolatedMargin)
+                } else worstUnrealizedPnl
                 return BacktestRiskOutcome(
-                    index, if (gap) mark.open else exit.triggerPrice,
+                    index, fillPrice,
                     exit.reason == ReplayExitReason.LIQUIDATION,
                     exit.reason == ReplayExitReason.STOP_LOSS,
-                    position.accumulatedFunding
+                    position.accumulatedFunding,
+                    exitPnl
                 )
             }
+            // If no risk event exits the position, the adverse OHLC extreme is
+            // a conservative intrabar mark. We do not assume an unobserved path.
+            observeMark(if (position.quantity > 0.0) mark.low else mark.high)
+            if (!worstUnrealizedPnl.isFinite()) return null
             events.filter { it.fundingTime == mark.closeTime }.forEach { if (!applyFunding(it)) return null }
+            observeMark(mark.close)
+            if (!worstUnrealizedPnl.isFinite()) return null
             val closeTier = PaperRiskRules.maintenanceTierForNotional(
                 kotlin.math.abs(position.quantity * mark.close), maintenanceMarginTiers, maintenanceMarginRate
             )
@@ -821,12 +846,15 @@ object MobileQuantModel {
                     position.isolatedMargin, position.accumulatedFunding,
                     closeTier.maintenanceAmount
                 )
-            ) return BacktestRiskOutcome(index, mark.close, true, false, position.accumulatedFunding)
+            ) return BacktestRiskOutcome(
+                index, mark.close, true, false, position.accumulatedFunding,
+                maxOf(worstUnrealizedPnl, -position.isolatedMargin)
+            )
             previousClose = mark.closeTime
         }
         return BacktestRiskOutcome(
             targetExitIndex, tradeCandles[targetExitIndex].close, false, false,
-            position.accumulatedFunding
+            position.accumulatedFunding, worstUnrealizedPnl
         )
     }
 
@@ -921,6 +949,8 @@ object MobileQuantModel {
         val fundingEvents = fundingRows.distinctBy { it.fundingTime }.sortedBy { it.fundingTime }
         val netReturns = ArrayList<Double>()
         var sizingEquity = 1.0
+        var peakEquity = 1.0
+        var maxDrawdown = 0.0
         var stopLossCount = 0
         var liquidationCount = 0
         // The backtest starts with normalized equity=1.0, so these quote-currency
@@ -984,6 +1014,12 @@ object MobileQuantModel {
                     simulatedPosition, stopLossPercent,
                     maintenanceMarginRate, maintenanceMarginTiers
                 ) ?: return null
+                val entrySpreadCost = positionNotional * (assumedSpreadBps / 2.0) / 10_000.0
+                val interimEquity = sizingEquity - openingFee - entrySpreadCost +
+                    riskOutcome.worstUnrealizedPnl
+                if (!interimEquity.isFinite() || interimEquity <= 0.0) return null
+                peakEquity = max(peakEquity, sizingEquity)
+                maxDrawdown = max(maxDrawdown, (peakEquity - interimEquity) / peakEquity)
                 val exit = ordered[riskOutcome.exitIndex]
                 val exitPrice = riskOutcome.exitPrice
                 if (exitPrice <= 0.0) return null
@@ -1055,19 +1091,17 @@ object MobileQuantModel {
                 netReturns.add(netReturn)
                 sizingEquity *= 1.0 + netReturn
                 if (!sizingEquity.isFinite() || sizingEquity <= 0.0) return null
+                peakEquity = max(peakEquity, sizingEquity)
+                maxDrawdown = max(maxDrawdown, (peakEquity - sizingEquity) / peakEquity)
                 nextAllowedCandleIndex = riskOutcome.exitIndex
             }
             index++
         }
         var equity = 1.0
-        var peak = 1.0
-        var maxDrawdown = 0.0
         var grossWins = 0.0
         var grossLosses = 0.0
         netReturns.forEach { value ->
             equity *= 1.0 + value
-            peak = max(peak, equity)
-            maxDrawdown = max(maxDrawdown, (peak - equity) / peak)
             if (value > 0) grossWins += value else grossLosses += abs(value)
         }
         val winRate = if (netReturns.isEmpty()) 0.0 else netReturns.count { it > 0 }.toDouble() / netReturns.size
