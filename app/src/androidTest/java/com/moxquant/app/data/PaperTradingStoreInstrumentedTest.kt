@@ -634,8 +634,14 @@ class PaperTradingStoreInstrumentedTest {
 
         assertTrue(failure is IllegalArgumentException)
         assertEquals(1.0e308, requireNotNull(store.account()).cash, 0.0)
-        assertTrue(store.fundingPayments().isEmpty())
-        assertEquals(null, store.fundingCursor("BTCUSDT"))
+        val paymentCount = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_funding_payments WHERE symbol='BTCUSDT'", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        val cursorCount = store.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM paper_funding_cursors WHERE symbol='BTCUSDT'", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(0, paymentCount)
+        assertEquals(0, cursorCount)
         assertEquals(0.0, store.positions().single().accumulatedFunding, 0.0)
     }
 
