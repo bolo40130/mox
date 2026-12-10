@@ -310,20 +310,23 @@ object MobileQuantModel {
         closingFee: Double,
         liquidationFee: Double,
         openingFee: Double,
-        accountEquity: Double
+        accountEquity: Double,
+        entrySpreadCost: Double = 0.0
     ): Double {
         val values = listOf(
             grossRealizedPnl, accumulatedFunding, isolatedWalletBalance,
-            closingFee, liquidationFee, openingFee, accountEquity
+            closingFee, liquidationFee, openingFee, accountEquity, entrySpreadCost
         )
         if (values.any { !it.isFinite() } || isolatedWalletBalance < 0.0 ||
             closingFee < 0.0 || liquidationFee < 0.0 || openingFee < 0.0 ||
-            accountEquity <= 0.0
+            accountEquity <= 0.0 || entrySpreadCost < 0.0
         ) return Double.NaN
         val settlement = PaperRiskRules.settleIsolatedLiquidation(
             grossRealizedPnl, closingFee, liquidationFee, isolatedWalletBalance
         )
-        val accountDelta = settlement.first + accumulatedFunding - openingFee
+        // Entry half-spread is an account-level execution cost, just like the
+        // opening fee; it must also be charged on forced-liquidation exits.
+        val accountDelta = settlement.first + accumulatedFunding - openingFee - entrySpreadCost
         val result = accountDelta / accountEquity
         return result.takeIf { it.isFinite() } ?: Double.NaN
     }
@@ -1084,7 +1087,8 @@ object MobileQuantModel {
                         closingFee = closingFee,
                         liquidationFee = liquidationFee,
                         openingFee = openingFee,
-                        accountEquity = sizingEquity
+                        accountEquity = sizingEquity,
+                        entrySpreadCost = entrySpreadCost
                     )
                 } else {
                     val closingFee = if (feesEnabled) {

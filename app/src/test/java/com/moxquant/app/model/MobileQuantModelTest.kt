@@ -208,6 +208,30 @@ class MobileQuantModelTest {
         // Ledger caps gross loss + liquidation fees at -18, then books the
         // separately paid funding and opening fee against account equity.
         assertEquals(-0.22, result, 1e-12)
+
+        val withEntrySpread = MobileQuantModel.backtestLiquidationEquityReturn(
+            grossRealizedPnl = -40.0,
+            accumulatedFunding = -2.0,
+            isolatedWalletBalance = 18.0,
+            closingFee = 1.0,
+            liquidationFee = 1.0,
+            openingFee = 2.0,
+            accountEquity = 100.0,
+            entrySpreadCost = 0.4
+        )
+        // Forced exits must include the same entry half-spread already used by
+        // ordinary backtest exits and intratrade drawdown accounting.
+        assertEquals(-0.224, withEntrySpread, 1e-12)
+        assertTrue(MobileQuantModel.backtestLiquidationEquityReturn(
+            grossRealizedPnl = -1.0,
+            accumulatedFunding = 0.0,
+            isolatedWalletBalance = 10.0,
+            closingFee = 0.0,
+            liquidationFee = 0.0,
+            openingFee = 0.0,
+            accountEquity = 100.0,
+            entrySpreadCost = -0.1
+        ).isNaN())
     }
 
     @Test
