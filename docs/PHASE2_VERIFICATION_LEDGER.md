@@ -17,7 +17,7 @@ State: Phase 2 parallel development; runtime verification remains frozen.
 |---|---|---|---|
 | M1 Market data and quality | PARTIAL — active | MarketApi.kt, MarketRepository.kt, MarketStreamClient.kt, LocalMarketStore.kt; new regression source | REST funding/OI and Mark Price parsers validate core numeric/timestamp fields; market stream validates kline OHLC and uses reconnect backoff. A queued callback could outlive a symbol/socket switch; fixed in be5cee267d9dabee767ab66fc780d2bf1eec88c1. Dedicated stream test source added. Still need review of stream freshness propagation, reconnect lifecycle and cache coverage end-to-end. |
 | M2 Model and forecast | PARTIAL — active | MobileContextBuilder.kt, MobileQuantModel.kt, MobileContextBuilderTest.kt, MobileQuantModelTest.kt; train split and artifact version gates | Training uses chronological calibration/validation/holdout slices with horizon purging; local artifacts require exact version 12 and feature-schema compatibility. Fixed a 20-return cross-asset correlation boundary that could bridge a missing paired candle; regression source added in 2ab9e62542c056913ca61f8836b4104ff1317bb6. Full optimizer/forecast lifecycle review remains open. |
-| M3 Risk and sizing | PARTIAL — pending boundary audit | PaperRiskRules.kt, PaperRiskRulesTest.kt | Inspected position adjustment, funding debit cap, isolated wallet-at-mark and liquidation wallet cap. Existing test suite has a substantial risk-rule surface. Still need a complete 1x–200x/tier/overflow/fee-stress matrix review. |
+| M3 Risk and sizing | PARTIAL — active | PaperRiskRules.kt, PaperRiskRulesTest.kt; estimate, liquidation and adjustment paths | Inspected 1x–200x limits, 10% open/close fee bounds, tier selection, funding wallet cap, isolated mark wallet and liquidation fee cap. Fixed finite-input overflow leakage in order estimate and liquidation checks in c25e5b458fdbff1b4a4a4322786c5bbad15a6571; regression source added. Full caller/ledger formula audit and remaining boundary matrix still open. |
 | M4 Paper ledger | PARTIAL — active | PaperTradingStore.kt, PaperSummaryCalculator.kt, PaperTradingStoreInstrumentedTest.kt and recent ledger test diffs | Existing scenarios cover add/reduce/reverse, funding, liquidation, stop loss, rollback, account reset and cycle totals. Position-cycle invariant assertions were added in commit 6741daa937e34c9179ad61a9aaed555bc1e288d9; execution remains NOT RUN. Full transaction/migration audit remains open. |
 | M5 Offline replay | PARTIAL — pending deeper review | OfflineReplayPlanner.kt, OfflineReplayCoordinator.kt, replay instrumentation cases | Inspected READY/BLOCKED checkpoint gate, approved-model gate, synchronized batch settlement and exception handling. Existing cases cover missing history, funding boundaries, liquidation priority, batch rollback, duplicate replay and generation guards. Full end-to-end checkpoint/cursor review remains open. |
 | M6 Workers and lifecycle | PARTIAL — pending deeper review | PaperTradingWorker.kt, MarketSyncWorker.kt, NewsSyncWorker.kt | Paper worker catches cancellation separately, records failure/retry, runs historical catch-up before live settlement and rejects missing/stale marks for open positions. Need full scheduling, backoff, interruption and process-restart audit. |
@@ -45,6 +45,18 @@ State: Phase 2 parallel development; runtime verification remains frozen.
 **Correction:** Commit 2ab9e62542c056913ca61f8836b4104ff1317bb6 expands the continuity check to include the full 21-close window for both target and paired assets.
 
 **Regression test source:** `crossAssetReturnsDoNotBridgeMissingCandleIntervals` now also checks the boundary case at index 40, where the missing paired candle is the base close for the first return.
+
+**Execution:** NOT RUN (frozen).
+
+## M3 defect record
+
+**Issue:** Finite user inputs could overflow derived order notional, quantity or per-unit values in `estimate()`, allowing a non-finite order estimate to escape. Liquidation checks could similarly compare infinities after mark-notional or unrealized-PnL overflow instead of stopping risk settlement.
+
+**Correction:** Commit c25e5b458fdbff1b4a4a4322786c5bbad15a6571 validates derived estimate and liquidation intermediates and rejects overflow before returning a result.
+
+**Regression test source:**
+- `orderEstimateRejectsFiniteInputsThatOverflowNotionalOrQuantity`
+- `liquidationCheckRejectsFiniteInputsThatOverflowMarkNotional`
 
 **Execution:** NOT RUN (frozen).
 
