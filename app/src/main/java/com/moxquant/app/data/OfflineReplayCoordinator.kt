@@ -31,7 +31,8 @@ class OfflineReplayCoordinator(
         modelFile: File? = null,
         horizon: Int = 4,
         expectedAccountGeneration: Long? = null,
-        maintenanceTiers: List<MaintenanceMarginTier> = emptyList()
+        maintenanceTiers: List<MaintenanceMarginTier> = emptyList(),
+        riskConfig: PaperRiskConfig? = null
     ): OfflineReplayResult {
         require(nowMillis > 0L)
         require(horizon in 1..288)
@@ -43,6 +44,14 @@ class OfflineReplayCoordinator(
             ?: return OfflineReplayResult(0, 0L, emptyList(), "No virtual account exists.")
         val account = store.account()
             ?: return OfflineReplayResult(0, 0L, emptyList(), "No virtual account exists.")
+        val effectiveRiskConfig = riskConfig ?: store.settings().toPaperRiskConfig(
+            maintenanceMarginTiers = maintenanceTiers
+        )
+        effectiveRiskConfig.validate()
+        require(effectiveRiskConfig.maintenanceMarginTiers == maintenanceTiers ||
+            maintenanceTiers.isEmpty()) {
+            "Offline replay maintenance tiers conflict with the shared risk configuration."
+        }
         store.initializeReplayCheckpointIfMissing()
         val checkpoint = store.replayCheckpoint()
             ?: throw IllegalStateException("Offline replay checkpoint is unavailable.")
@@ -256,7 +265,9 @@ class OfflineReplayCoordinator(
                 val frameForcedExits = store.settleReplayFrame(
                     frame,
                     recordSnapshot = autoSymbol == null,
-                    maintenanceTiers = maintenanceTiers
+                    maintenanceMarginRate = effectiveRiskConfig.maintenanceMarginRate,
+                    liquidationFeeRate = effectiveRiskConfig.liquidationFeeRate,
+                    maintenanceTiers = effectiveRiskConfig.maintenanceMarginTiers
                 )
                 batchForcedExits += frameForcedExits
 

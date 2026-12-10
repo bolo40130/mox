@@ -268,7 +268,10 @@ private fun MoxApp() {
             File(context.filesDir, "models/" + autoSymbol + "_1h_4.json")
         }
         val result = withContext(Dispatchers.IO) {
-            replayCoordinator.catchUp(modelFile = replayModelFile, horizon = 4)
+            replayCoordinator.catchUp(
+                modelFile = replayModelFile, horizon = 4,
+                riskConfig = paperStore.settings().toPaperRiskConfig()
+            )
         }
         when {
             result.skippedReason != null -> {
@@ -716,7 +719,10 @@ private fun MoxApp() {
                                         feesEnabled = testPaperSettings.feesEnabled,
                                         positionFraction = testPaperSettings.positionFraction,
                                         leverage = testPaperSettings.leverage,
-                                        stopLossPercent = testPaperSettings.stopLossPercent
+                                        stopLossPercent = testPaperSettings.stopLossPercent,
+                                        maintenanceMarginRate = testPaperSettings.toPaperRiskConfig().maintenanceMarginRate,
+                                        liquidationFeeRate = testPaperSettings.toPaperRiskConfig().liquidationFeeRate,
+                                        maintenanceMarginTiers = testPaperSettings.toPaperRiskConfig().maintenanceMarginTiers
                                     )
                                 }
                                 if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
@@ -754,7 +760,8 @@ private fun MoxApp() {
                                     }
                                     val catchUp = replayCoordinator.catchUp(
                                         modelFile = activeModel, horizon = 4,
-                                        expectedAccountGeneration = activeGeneration
+                                        expectedAccountGeneration = activeGeneration,
+                                        riskConfig = paperStore.settings().toPaperRiskConfig()
                                     )
                                     check(catchUp.skippedReason == null) {
                                         catchUp.skippedReason ?: if (isEnglish) "Historical settlement is incomplete; risk settings cannot be changed yet." else "历史结算未完成，暂不能修改风险参数。"

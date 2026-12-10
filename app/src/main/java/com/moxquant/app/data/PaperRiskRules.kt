@@ -31,7 +31,8 @@ data class PaperRiskConfig(
     val openFeeRate: Double = 0.001,
     val closeFeeRate: Double = 0.001,
     val maintenanceMarginRate: Double = 0.005,
-    val maintenanceMarginTiers: List<MaintenanceMarginTier> = emptyList()
+    val maintenanceMarginTiers: List<MaintenanceMarginTier> = emptyList(),
+    val liquidationFeeRate: Double = 0.005
 ) {
     fun validate() {
         require(positionFraction.isFinite() && positionFraction in 0.01..1.0) {
@@ -43,6 +44,7 @@ data class PaperRiskConfig(
         require(openFeeRate.isFinite() && openFeeRate in 0.0..0.10)
         require(closeFeeRate.isFinite() && closeFeeRate in 0.0..0.10)
         require(maintenanceMarginRate.isFinite() && maintenanceMarginRate in 0.0..0.25)
+        require(liquidationFeeRate.isFinite() && liquidationFeeRate in 0.0..0.05)
         maintenanceMarginTiers.forEach { it.validate() }
         require(maintenanceMarginTiers.zipWithNext().all { (a, b) ->
             a.maxNotional < b.maxNotional &&

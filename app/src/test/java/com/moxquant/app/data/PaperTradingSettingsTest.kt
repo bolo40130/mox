@@ -17,6 +17,41 @@ class PaperTradingSettingsTest {
         assertEquals(15.0, settings.drawdownGuardPercent, 0.000001)
     }
 
+    @Test fun sharedRiskConfigCarriesPersistedSizingAndFeeSettings() {
+        val settings = PaperTradingSettings(
+            positionFraction = 0.35,
+            leverage = 8.0,
+            feesEnabled = false,
+            openFeeRate = 0.0012,
+            closeFeeRate = 0.0018
+        )
+        val config = settings.toPaperRiskConfig()
+        config.validate()
+        assertEquals(0.35, config.positionFraction, 0.000001)
+        assertEquals(8.0, config.leverage, 0.000001)
+        assertEquals(false, config.feesEnabled)
+        assertEquals(0.0012, config.openFeeRate, 0.000001)
+        assertEquals(0.0018, config.closeFeeRate, 0.000001)
+        assertEquals(0.005, config.maintenanceMarginRate, 0.000001)
+        assertEquals(0.005, config.liquidationFeeRate, 0.000001)
+        assertEquals(emptyList<MaintenanceMarginTier>(), config.maintenanceMarginTiers)
+    }
+
+    @Test fun sharedRiskConfigValidatesCustomTierAndLiquidationFeeInputs() {
+        val tier = MaintenanceMarginTier(100_000.0, 0.01, 50.0)
+        val config = PaperTradingSettings().toPaperRiskConfig(
+            maintenanceMarginRate = 0.0075,
+            maintenanceMarginTiers = listOf(tier),
+            liquidationFeeRate = 0.006
+        )
+        assertEquals(0.0075, config.maintenanceMarginRate, 0.000001)
+        assertEquals(listOf(tier), config.maintenanceMarginTiers)
+        assertEquals(0.006, config.liquidationFeeRate, 0.000001)
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperTradingSettings().toPaperRiskConfig(liquidationFeeRate = 0.051)
+        }
+    }
+
     @Test fun acceptsTwoHundredTimesAsConfiguredMaximum() {
         PaperTradingSettings(leverage = 200.0).validate()
     }

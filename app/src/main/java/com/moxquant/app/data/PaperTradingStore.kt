@@ -69,6 +69,27 @@ data class PaperTradingSettings(
     }
 }
 
+/**
+ * Canonical risk configuration adapter shared by historical backtests and offline
+ * ledger replay. Maintenance tiers remain explicit inputs because they are
+ * contract-specific; absent tier data deliberately falls back to the documented
+ * base maintenance rate rather than inventing exchange brackets.
+ */
+fun PaperTradingSettings.toPaperRiskConfig(
+    maintenanceMarginRate: Double = 0.005,
+    maintenanceMarginTiers: List<MaintenanceMarginTier> = emptyList(),
+    liquidationFeeRate: Double = 0.005
+): PaperRiskConfig = PaperRiskConfig(
+    positionFraction = positionFraction,
+    leverage = leverage,
+    feesEnabled = feesEnabled,
+    openFeeRate = openFeeRate,
+    closeFeeRate = closeFeeRate,
+    maintenanceMarginRate = maintenanceMarginRate,
+    maintenanceMarginTiers = maintenanceMarginTiers,
+    liquidationFeeRate = liquidationFeeRate
+).also { it.validate() }
+
 data class PaperPosition(
     val symbol: String,
     val quantity: Double,
