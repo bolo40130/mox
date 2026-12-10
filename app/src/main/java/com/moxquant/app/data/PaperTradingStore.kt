@@ -1799,8 +1799,6 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 )
                 val requestedPayment = if (snapshot == null) 0.0
                     else -quantity * mark * event.fundingRate
-                val unrealizedAtFunding = if (snapshot == null) 0.0
-                    else quantity * (mark - snapshot.averageEntry)
                 val isolatedWallet = if (snapshot == null) 0.0 else {
                     PaperRiskRules.isolatedWalletBalanceAtMark(
                         snapshot.quantity, snapshot.averageEntry, snapshot.isolatedMargin,
