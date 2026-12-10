@@ -164,6 +164,30 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun backtestRiskExitFindsLongStopLossOnHistoricalMarkBar() {
+        val trades = (0..2).map { i ->
+            Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
+        }
+        val marks = trades.mapIndexed { i, c -> if (i == 2) c.copy(low = 90.0) else c }
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 5.0, 20.0, 0.0)
+        val result = MobileQuantModel.backtestRiskExit(trades, marks, emptyList(), 0, 2, position, 5.0)
+        assertEquals(2, result?.exitIndex)
+        assertEquals(95.0, result?.exitPrice ?: 0.0, 1e-12)
+        assertEquals(false, result?.liquidation)
+    }
+
+    @Test
+    fun backtestRiskExitFailsClosedOnFundingInsideMarkCandle() {
+        val trades = (0..2).map { i ->
+            Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
+        }
+        val marks = trades.map { it.copy(volume = 0.0) }
+        val position = PaperPosition("BTCUSDT", 1.0, 100.0, 5.0, 20.0, 0.0)
+        val funding = listOf(FundingObservation(90_000L, 0.001, 100.0))
+        assertEquals(null, MobileQuantModel.backtestRiskExit(trades, marks, funding, 0, 2, position, null))
+    }
+
+    @Test
     fun backtestExecutionWindowMatchesReplayCloseToCloseSchedule() {
         assertEquals(1 to 4, MobileQuantModel.backtestExecutionWindow(0, 4, 5))
         assertEquals(10 to 13, MobileQuantModel.backtestExecutionWindow(9, 4, 15))

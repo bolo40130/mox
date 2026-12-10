@@ -715,7 +715,8 @@ private fun MoxApp() {
                                         markPriceCandles = markHistory,
                                         feesEnabled = testPaperSettings.feesEnabled,
                                         positionFraction = testPaperSettings.positionFraction,
-                                        leverage = testPaperSettings.leverage
+                                        leverage = testPaperSettings.leverage,
+                                        stopLossPercent = testPaperSettings.stopLossPercent
                                     )
                                 }
                                 if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {

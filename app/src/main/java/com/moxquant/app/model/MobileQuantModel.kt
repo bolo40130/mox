@@ -4,6 +4,10 @@ import com.moxquant.app.data.Candle
 import com.moxquant.app.data.FundingObservation
 import com.moxquant.app.data.OpenInterestObservation
 import com.moxquant.app.data.NewsHeadline
+import com.moxquant.app.data.OfflineReplayPlanner
+import com.moxquant.app.data.PaperPosition
+import com.moxquant.app.data.PaperRiskRules
+import com.moxquant.app.data.ReplayExitReason
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -56,6 +60,12 @@ data class MobileBacktestResult(
     val profitFactor: Double,
     val sharpe: Double,
     val edgeApproved: Boolean
+)
+
+internal data class BacktestRiskOutcome(
+    val exitIndex: Int,
+    val exitPrice: Double,
+    val liquidation: Boolean
 )
 
 data class MobileForecast(
@@ -689,6 +699,78 @@ object MobileQuantModel {
             trainingUpRate, calibrationUpRate, validationUpRate, holdoutUpRate)
     }
 
+    /**
+     * Replays isolated-position risk over aligned historical mark bars.
+     * Funding observations must land on candle boundaries while a position is
+     * open; ambiguous intrabar event ordering or capped funding fails closed.
+     */
+    internal fun backtestRiskExit(
+        tradeCandles: List<Candle>,
+        markPriceCandles: List<Candle>,
+        fundingEvents: List<FundingObservation>,
+        entryIndex: Int,
+        targetExitIndex: Int,
+        initialPosition: PaperPosition,
+        stopLossPercent: Double?,
+        maintenanceMarginRate: Double = 0.005
+    ): BacktestRiskOutcome? {
+        if (entryIndex < 0 || targetExitIndex <= entryIndex ||
+            targetExitIndex >= tradeCandles.size || markPriceCandles.isEmpty()
+        ) return null
+        val marks = markPriceCandles.associateBy { it.openTime }
+        if (marks.size != markPriceCandles.size) return null
+        var position = initialPosition
+        var previousClose = tradeCandles[entryIndex].closeTime
+        for (index in entryIndex + 1..targetExitIndex) {
+            val trade = tradeCandles[index]
+            val mark = marks[trade.openTime] ?: return null
+            if (mark.closeTime != trade.closeTime) return null
+            val events = fundingEvents.filter {
+                it.fundingTime > previousClose && it.fundingTime <= mark.closeTime
+            }
+            if (events.any { it.fundingTime != mark.openTime && it.fundingTime != mark.closeTime }) return null
+            fun applyFunding(event: FundingObservation): Boolean {
+                if (!event.markPrice.isFinite() || event.markPrice <= 0.0 ||
+                    !event.fundingRate.isFinite()) return false
+                val requested = -position.quantity * event.markPrice * event.fundingRate
+                if (!requested.isFinite()) return false
+                val wallet = (position.isolatedMargin + position.accumulatedFunding +
+                    position.quantity * (event.markPrice - position.averageEntry)).coerceAtLeast(0.0)
+                val settled = PaperRiskRules.settleFundingPayment(requested, wallet)
+                if (kotlin.math.abs(settled - requested) > 1e-10) return false
+                position = position.copy(accumulatedFunding = position.accumulatedFunding + settled)
+                return position.accumulatedFunding.isFinite()
+            }
+            events.filter { it.fundingTime == mark.openTime }.forEach { if (!applyFunding(it)) return null }
+            if (PaperRiskRules.isLiquidationBreached(
+                    position.quantity, position.averageEntry, mark.open,
+                    position.leverage, maintenanceMarginRate,
+                    position.isolatedMargin, position.accumulatedFunding
+                )
+            ) return BacktestRiskOutcome(index, mark.open, true)
+            val exit = OfflineReplayPlanner.evaluatePositionRisk(
+                position, mark, stopLossPercent, maintenanceMarginRate
+            )
+            if (exit != null) {
+                val gap = if (position.quantity > 0.0) mark.open <= exit.triggerPrice
+                    else mark.open >= exit.triggerPrice
+                return BacktestRiskOutcome(
+                    index, if (gap) mark.open else exit.triggerPrice,
+                    exit.reason == ReplayExitReason.LIQUIDATION
+                )
+            }
+            events.filter { it.fundingTime == mark.closeTime }.forEach { if (!applyFunding(it)) return null }
+            if (PaperRiskRules.isLiquidationBreached(
+                    position.quantity, position.averageEntry, mark.close,
+                    position.leverage, maintenanceMarginRate,
+                    position.isolatedMargin, position.accumulatedFunding
+                )
+            ) return BacktestRiskOutcome(index, mark.close, true)
+            previousClose = mark.closeTime
+        }
+        return BacktestRiskOutcome(targetExitIndex, tradeCandles[targetExitIndex].close, false)
+    }
+
     fun backtest(
         candles: List<Candle>,
         horizon: Int,
@@ -704,7 +786,8 @@ object MobileQuantModel {
         feesEnabled: Boolean = true,
         assumedSpreadBps: Double = 4.0,
         positionFraction: Double = 0.20,
-        leverage: Double = 1.0
+        leverage: Double = 1.0,
+        stopLossPercent: Double? = null
     ): MobileBacktestResult? {
         require(horizon in 1..288) { "Forecast horizon must be between 1 and 288 candles" }
         if (!openFeeBps.isFinite() || openFeeBps < 0.0 ||
@@ -718,6 +801,10 @@ object MobileQuantModel {
         }
         require(leverage.isFinite() && leverage in 1.0..200.0) {
             "Backtest leverage must be between 1x and 200x."
+        }
+        require(stopLossPercent == null ||
+            (stopLossPercent.isFinite() && stopLossPercent in 0.1..99.0)) {
+            "Backtest stop-loss distance must be between 0.1% and 99%, or disabled."
         }
         if (!modelFile.isFile || candles.size < 700 || otherAssetCandles.size < 700) return null
         val sorted = candles.sortedBy { it.openTime }
@@ -778,6 +865,7 @@ object MobileQuantModel {
             if (!fundingPrefix[i + 1].isFinite()) return null
         }
         val netReturns = ArrayList<Double>()
+        var sizingEquity = 1.0
         var index = holdoutStart
         var nextAllowedCandleIndex = 0
         while (index < samples.size) {
@@ -802,11 +890,25 @@ object MobileQuantModel {
                 (dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean
             ).coerceIn(-0.95, 0.95)
             val entry = ordered[entryIndex]
-            val exit = ordered[exitIndex]
-            // Historical replay settles the frame first and fills the forecast
-            // at that frame's close, not its opening print.
+            // Replay every paired mark bar after entry before accepting the target exit.
             val entryPrice = entry.close
-            val exitPrice = exit.close
+            val positionNotional = sizingEquity * positionFraction * leverage
+            val openingFee = if (feesEnabled) positionNotional * openFeeBps / 10_000.0 else 0.0
+            val isolatedMargin = positionNotional / leverage - openingFee
+            if (!positionNotional.isFinite() || positionNotional <= 0.0 ||
+                !isolatedMargin.isFinite() || isolatedMargin <= 0.0
+            ) return null
+            val simulatedPosition = PaperPosition(
+                symbol = asset, quantity = position * positionNotional / entryPrice,
+                averageEntry = entryPrice, leverage = leverage,
+                isolatedMargin = isolatedMargin, accumulatedFunding = 0.0
+            )
+            val riskOutcome = backtestRiskExit(
+                ordered, markPriceCandles, fundingEvents, entryIndex, exitIndex,
+                simulatedPosition, stopLossPercent
+            ) ?: return null
+            val exit = ordered[riskOutcome.exitIndex]
+            val exitPrice = riskOutcome.exitPrice
             // The model forecasts from the signal candle close, while replay
             // executes at the next candle close. Rebase the predicted target price
             // onto that simulated fill reference before applying the live-style cost gate.
@@ -846,13 +948,15 @@ object MobileQuantModel {
                     positionFraction = positionFraction,
                     leverage = leverage,
                     openFeeBps = openFeeBps,
-                    closeFeeBps = closeFeeBps,
+                    closeFeeBps = closeFeeBps + if (riskOutcome.liquidation) 50.0 else 0.0,
                     assumedSpreadBps = assumedSpreadBps,
                     feesEnabled = feesEnabled
                 )
                 if (!netReturn.isFinite()) return null
                 netReturns.add(netReturn)
-                nextAllowedCandleIndex = exitIndex
+                sizingEquity *= 1.0 + netReturn
+                if (!sizingEquity.isFinite() || sizingEquity <= 0.0) return null
+                nextAllowedCandleIndex = riskOutcome.exitIndex
             }
             index++
         }
