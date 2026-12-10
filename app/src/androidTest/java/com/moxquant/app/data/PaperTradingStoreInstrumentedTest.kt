@@ -79,7 +79,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt - 1_000L,
             marketTimeMillis = openedAt,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
         val originalPosition = requireNotNull(store.positions().singleOrNull())
@@ -95,7 +95,7 @@ class PaperTradingStoreInstrumentedTest {
                 price = 49_000.0,
                 sourceOpenTime = staleEventTime - 1_000L,
                 marketTimeMillis = staleEventTime,
-                expectedReturn = 0.0
+                expectedReturn = 0.0, spreadBps = 0.0
             )
         } catch (_: IllegalStateException) {
             rejected = true
@@ -153,7 +153,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -195,7 +195,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -283,7 +283,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -359,7 +359,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = fundingTime - 3_600_000L,
             marketTimeMillis = openTime,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -413,7 +413,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -490,7 +490,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = now,
             marketTimeMillis = now + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
         val position = store.positions().single()
@@ -546,7 +546,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -557,7 +557,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt + 4_000L,
             marketTimeMillis = openedAt + 5_000L,
-            expectedReturn = 0.0
+            expectedReturn = 0.0, spreadBps = 0.0
         )
         assertTrue(closed.executed)
         assertTrue(store.positions().isEmpty())
@@ -597,7 +597,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
         val positionUpdatedAt = store.readableDatabase.rawQuery(
@@ -646,7 +646,7 @@ class PaperTradingStoreInstrumentedTest {
             probabilityUp = 0.95,
             price = 50_000.0,
             sourceOpenTime = now,
-            expectedReturn = -0.02
+            expectedReturn = -0.02, spreadBps = 0.0
         )
         val bearishWithPositiveReturn = store.executeForecast(
             symbol = "BTCUSDT",
@@ -654,7 +654,7 @@ class PaperTradingStoreInstrumentedTest {
             probabilityUp = 0.05,
             price = 50_000.0,
             sourceOpenTime = now + 1_000L,
-            expectedReturn = 0.02
+            expectedReturn = 0.02, spreadBps = 0.0
         )
 
         assertFalse(bullishWithNegativeReturn.executed)
@@ -720,19 +720,19 @@ class PaperTradingStoreInstrumentedTest {
             {
                 store.executeForecast(
                     symbol = " ", signal = "UP", probabilityUp = 0.9, price = 50_000.0,
-                    sourceOpenTime = now, expectedReturn = 0.02
+                    sourceOpenTime = now, expectedReturn = 0.02, spreadBps = 0.0
                 )
             },
             {
                 store.executeForecast(
                     symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.9, price = 50_000.0,
-                    sourceOpenTime = 0L, expectedReturn = 0.02
+                    sourceOpenTime = 0L, expectedReturn = 0.02, spreadBps = 0.0
                 )
             },
             {
                 store.executeForecast(
                     symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.9, price = 50_000.0,
-                    sourceOpenTime = now, positionEventOrder = -1, expectedReturn = 0.02
+                    sourceOpenTime = now, positionEventOrder = -1, expectedReturn = 0.02, spreadBps = 0.0
                 )
             }
         )
@@ -829,7 +829,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = frameOpen - 2L,
             marketTimeMillis = frameOpen - 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
         val candle = Candle(
@@ -899,7 +899,7 @@ class PaperTradingStoreInstrumentedTest {
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.99,
             price = 100.0, sourceOpenTime = start,
-            marketTimeMillis = start, expectedReturn = 0.20
+            marketTimeMillis = start, expectedReturn = 0.20, spreadBps = 0.0
         ).executed)
         val frameOpen = start + 60_000L
         val frameClose = frameOpen + 3_599_999L
@@ -950,7 +950,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = frameOpen - 2L,
             marketTimeMillis = frameOpen - 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
         val candle = Candle(
@@ -1025,7 +1025,7 @@ class PaperTradingStoreInstrumentedTest {
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.90,
             price = 50_000.0, sourceOpenTime = frameOpen,
             marketTimeMillis = frameOpen + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         val candle = Candle(
             openTime = frameOpen, open = 50_000.0, high = 50_100.0,
@@ -1092,7 +1092,7 @@ class PaperTradingStoreInstrumentedTest {
                 probabilityUp = 0.95,
                 price = 50_000.0,
                 sourceOpenTime = System.currentTimeMillis() + 1_000L,
-                expectedReturn = 0.25
+                expectedReturn = 0.25, spreadBps = 0.0
             )
         }.exceptionOrNull()
 
@@ -1122,7 +1122,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
         assertEquals(1, store.positions().size)
@@ -1136,7 +1136,7 @@ class PaperTradingStoreInstrumentedTest {
             sourceOpenTime = closedAt,
             markPrices = mapOf("BTCUSDT" to 40_000.0),
             marketTimeMillis = closedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
 
         assertTrue(closed.executed)
@@ -1163,7 +1163,7 @@ class PaperTradingStoreInstrumentedTest {
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 50_000.0, sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
         assertEquals(1, store.positions().size)
@@ -1185,7 +1185,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 40_000.0, sourceOpenTime = exitTime,
             markPrices = mapOf("BTCUSDT" to 40_000.0),
             marketTimeMillis = exitTime + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
 
         assertTrue(closed.executed)
@@ -1211,7 +1211,7 @@ class PaperTradingStoreInstrumentedTest {
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 50_000.0, sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
         assertEquals(100.0, store.trades().first().fee, 1e-6)
@@ -1222,7 +1222,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 44_000.0, sourceOpenTime = exitTime,
             markPrices = mapOf("BTCUSDT" to 44_000.0),
             marketTimeMillis = exitTime + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
 
         assertTrue(closed.executed)
@@ -1252,7 +1252,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
 
         assertTrue(execution.executed)
@@ -1382,7 +1382,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -1443,7 +1443,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = openedAt,
             marketTimeMillis = openedAt + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -1460,7 +1460,7 @@ class PaperTradingStoreInstrumentedTest {
             sourceOpenTime = addedAt,
             marketTimeMillis = addedAt + 1L,
             markPrices = mapOf("BTCUSDT" to 50_500.0),
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(added.executed)
         assertTrue(kotlin.math.abs(store.positions().single().quantity) >
@@ -1494,7 +1494,7 @@ class PaperTradingStoreInstrumentedTest {
             sourceOpenTime = partialCloseTime - 1L,
             marketTimeMillis = partialCloseTime,
             markPrices = mapOf("BTCUSDT" to 51_000.0),
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(partial.executed)
         val remaining = store.positions().single()
@@ -1521,7 +1521,7 @@ class PaperTradingStoreInstrumentedTest {
             sourceOpenTime = finalCloseTime - 1L,
             marketTimeMillis = finalCloseTime,
             markPrices = mapOf("BTCUSDT" to 52_000.0),
-            expectedReturn = 0.0
+            expectedReturn = 0.0, spreadBps = 0.0
         )
         assertTrue(closed.executed)
         assertTrue(store.positions().isEmpty())
@@ -1580,7 +1580,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = staleCheckpoint - 3_600_000L,
             marketTimeMillis = staleCheckpoint,
-            expectedReturn = 0.50
+            expectedReturn = 0.50, spreadBps = 0.0
         )
         assertTrue(execution.executed)
         store.writableDatabase.execSQL(
@@ -1623,7 +1623,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 100.0,
             sourceOpenTime = checkpoint,
             marketTimeMillis = checkpoint + 1L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
         val interval = 3_600_000L
@@ -1738,7 +1738,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = peakTime + 10_000L,
             marketTimeMillis = peakTime + 10_001L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
 
         assertFalse("A cash deposit must not mask a drawdown beyond the 15% guard.", result.executed)
@@ -1771,7 +1771,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0,
             sourceOpenTime = peakTime + 10_000L,
             marketTimeMillis = peakTime + 10_001L,
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
 
         assertTrue("A withdrawal alone must not trigger the 15% drawdown guard.", result.executed)
@@ -1895,7 +1895,7 @@ class PaperTradingStoreInstrumentedTest {
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 100.0, sourceOpenTime = start,
             targetFraction = 0.20, marketTimeMillis = start,
-            expectedReturn = 0.10
+            expectedReturn = 0.10, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -1905,7 +1905,7 @@ class PaperTradingStoreInstrumentedTest {
             targetFraction = 0.10,
             markPrices = mapOf("BTCUSDT" to 110.0),
             marketTimeMillis = start + 60_000L,
-            expectedReturn = 0.10
+            expectedReturn = 0.10, spreadBps = 0.0
         )
         assertTrue(reduced.executed)
         assertTrue(store.positions().isNotEmpty())
@@ -1916,7 +1916,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 120.0, sourceOpenTime = start + 120_000L,
             markPrices = mapOf("BTCUSDT" to 120.0),
             marketTimeMillis = start + 120_000L,
-            expectedReturn = 0.0
+            expectedReturn = 0.0, spreadBps = 0.0
         )
         assertTrue(closed.executed)
         val summary = requireNotNull(store.summary(emptyMap()))
@@ -1942,14 +1942,14 @@ class PaperTradingStoreInstrumentedTest {
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 100.0, sourceOpenTime = start,
-            marketTimeMillis = start, expectedReturn = 0.10
+            marketTimeMillis = start, expectedReturn = 0.10, spreadBps = 0.0
         ).executed)
 
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "DOWN", probabilityUp = 0.05,
             price = 90.0, sourceOpenTime = start + 60_000L,
             markPrices = mapOf("BTCUSDT" to 90.0),
-            marketTimeMillis = start + 60_000L, expectedReturn = -0.10
+            marketTimeMillis = start + 60_000L, expectedReturn = -0.10, spreadBps = 0.0
         ).executed)
         val afterReverse = requireNotNull(store.summary(mapOf("BTCUSDT" to 90.0)))
         assertEquals(1, afterReverse.closedCycles)
@@ -1960,7 +1960,7 @@ class PaperTradingStoreInstrumentedTest {
             symbol = "BTCUSDT", signal = "CLOSE", probabilityUp = 0.50,
             price = 80.0, sourceOpenTime = start + 120_000L,
             markPrices = mapOf("BTCUSDT" to 80.0),
-            marketTimeMillis = start + 120_000L, expectedReturn = 0.0
+            marketTimeMillis = start + 120_000L, expectedReturn = 0.0, spreadBps = 0.0
         ).executed)
         val finalSummary = requireNotNull(store.summary(emptyMap()))
         assertEquals(2, finalSummary.closedCycles)
@@ -1986,7 +1986,7 @@ class PaperTradingStoreInstrumentedTest {
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 100.0, sourceOpenTime = start,
-            marketTimeMillis = start, expectedReturn = 0.10
+            marketTimeMillis = start, expectedReturn = 0.10, spreadBps = 0.0
         ).executed)
 
         val stopped = store.closeStopLossPositions(
@@ -2018,19 +2018,19 @@ class PaperTradingStoreInstrumentedTest {
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 100.0, sourceOpenTime = start,
-            marketTimeMillis = start, expectedReturn = 0.20
+            marketTimeMillis = start, expectedReturn = 0.20, spreadBps = 0.0
         ).executed)
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "DOWN", probabilityUp = 0.05,
             price = 90.0, sourceOpenTime = start + 60_000L,
             markPrices = mapOf("BTCUSDT" to 90.0),
-            marketTimeMillis = start + 60_000L, expectedReturn = -0.20
+            marketTimeMillis = start + 60_000L, expectedReturn = -0.20, spreadBps = 0.0
         ).executed)
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "CLOSE", probabilityUp = 0.50,
             price = 80.0, sourceOpenTime = start + 120_000L,
             markPrices = mapOf("BTCUSDT" to 80.0),
-            marketTimeMillis = start + 120_000L, expectedReturn = 0.0
+            marketTimeMillis = start + 120_000L, expectedReturn = 0.0, spreadBps = 0.0
         ).executed)
 
         val cycleRows = store.readableDatabase.rawQuery(
@@ -2072,7 +2072,7 @@ class PaperTradingStoreInstrumentedTest {
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 100.0, sourceOpenTime = start,
-            marketTimeMillis = start, expectedReturn = 0.10
+            marketTimeMillis = start, expectedReturn = 0.10, spreadBps = 0.0
         ).executed)
 
         // Recreate the database boundary immediately before the v12 migration.
@@ -2086,7 +2086,7 @@ class PaperTradingStoreInstrumentedTest {
             symbol = "BTCUSDT", signal = "CLOSE", probabilityUp = 0.50,
             price = 110.0, sourceOpenTime = start + 60_000L,
             markPrices = mapOf("BTCUSDT" to 110.0),
-            marketTimeMillis = start + 60_000L, expectedReturn = 0.0
+            marketTimeMillis = start + 60_000L, expectedReturn = 0.0, spreadBps = 0.0
         ).executed)
 
         val summary = requireNotNull(store.summary(emptyMap()))
@@ -2113,20 +2113,20 @@ class PaperTradingStoreInstrumentedTest {
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.95,
             price = 100.0, sourceOpenTime = start,
-            marketTimeMillis = start, expectedReturn = 0.20
+            marketTimeMillis = start, expectedReturn = 0.20, spreadBps = 0.0
         ).executed)
         assertTrue(store.executeForecast(
             symbol = "BTCUSDT", signal = "CLOSE", probabilityUp = 0.50,
             price = 110.0, sourceOpenTime = start + 60_000L,
             markPrices = mapOf("BTCUSDT" to 110.0),
-            marketTimeMillis = start + 60_000L, expectedReturn = 0.0
+            marketTimeMillis = start + 60_000L, expectedReturn = 0.0, spreadBps = 0.0
         ).executed)
         assertEquals(1, requireNotNull(store.summary(emptyMap())).closedCycles)
 
         assertTrue(store.executeForecast(
             symbol = "ETHUSDT", signal = "UP", probabilityUp = 0.95,
             price = 2_000.0, sourceOpenTime = start + 120_000L,
-            marketTimeMillis = start + 120_000L, expectedReturn = 0.20
+            marketTimeMillis = start + 120_000L, expectedReturn = 0.20, spreadBps = 0.0
         ).executed)
         val beforeReset = store.readableDatabase.rawQuery(
             "SELECT COUNT(*) FROM paper_position_cycles", null
@@ -2163,7 +2163,7 @@ class PaperTradingStoreInstrumentedTest {
         val opened = store.executeForecast(
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.99,
             price = 50_000.0, sourceOpenTime = start,
-            marketTimeMillis = start + 1L, expectedReturn = 0.25
+            marketTimeMillis = start + 1L, expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -2173,7 +2173,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0, sourceOpenTime = start + 1_000L,
             marketTimeMillis = start + 1_001L,
             markPrices = mapOf("BTCUSDT" to 50_000.0),
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(added.executed)
         val quantityAfterAdd = store.positions().single().quantity
@@ -2194,7 +2194,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0, sourceOpenTime = start + 3_000L,
             marketTimeMillis = start + 3_001L,
             markPrices = mapOf("BTCUSDT" to 50_000.0),
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(partial.executed)
         val remaining = store.positions().single()
@@ -2266,7 +2266,7 @@ class PaperTradingStoreInstrumentedTest {
         val opened = store.executeForecast(
             symbol = "BTCUSDT", signal = "UP", probabilityUp = 0.99,
             price = 50_000.0, sourceOpenTime = start,
-            marketTimeMillis = start + 1L, expectedReturn = 0.25
+            marketTimeMillis = start + 1L, expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(opened.executed)
 
@@ -2276,7 +2276,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0, sourceOpenTime = start + 1_000L,
             marketTimeMillis = start + 1_001L,
             markPrices = mapOf("BTCUSDT" to 50_000.0),
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(added.executed)
         val quantityAfterAdd = store.positions().single().quantity
@@ -2297,7 +2297,7 @@ class PaperTradingStoreInstrumentedTest {
             price = 50_000.0, sourceOpenTime = start + 3_000L,
             marketTimeMillis = start + 3_001L,
             markPrices = mapOf("BTCUSDT" to 50_000.0),
-            expectedReturn = 0.25
+            expectedReturn = 0.25, spreadBps = 0.0
         )
         assertTrue(partial.executed)
         val remaining = store.positions().single()
@@ -2461,5 +2461,26 @@ class PaperTradingStoreInstrumentedTest {
         assertTrue(store.trades().isEmpty())
         assertTrue(store.cashAdjustments().isEmpty())
     }
+
+    @Test
+    fun directionalExecutionWithoutObservedSpreadDoesNotOpenPosition() {
+        store.createAccount(10_000.0)
+        val now = System.currentTimeMillis() + 60_000L
+
+        val execution = store.executeForecast(
+            symbol = "BTCUSDT",
+            signal = "UP",
+            probabilityUp = 0.95,
+            price = 50_000.0,
+            sourceOpenTime = now - 1_000L,
+            marketTimeMillis = now,
+            expectedReturn = 0.25
+        )
+
+        assertFalse(execution.executed)
+        assertTrue(store.positions().isEmpty())
+        assertTrue(store.trades().isEmpty())
+    }
+
 
 }
