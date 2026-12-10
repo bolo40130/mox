@@ -65,7 +65,8 @@ data class MobileBacktestResult(
 internal data class BacktestRiskOutcome(
     val exitIndex: Int,
     val exitPrice: Double,
-    val liquidation: Boolean
+    val liquidation: Boolean,
+    val accumulatedFunding: Double
 )
 
 data class MobileForecast(
@@ -278,6 +279,36 @@ object MobileQuantModel {
         val result = notionalToEquity * (marketReturn - fundingReturnOnNotional - roundTripCost)
         if (!result.isFinite()) return Double.NaN
         return result.coerceAtLeast(-positionFraction)
+    }
+
+    /**
+     * Applies the same isolated-wallet loss cap as PaperTradingStore liquidation.
+     * Funding is a separate cash flow; it is added after liquidation settlement,
+     * while opening fee has already reduced the isolated wallet at entry.
+     */
+    internal fun backtestLiquidationEquityReturn(
+        grossRealizedPnl: Double,
+        accumulatedFunding: Double,
+        isolatedWalletBalance: Double,
+        closingFee: Double,
+        liquidationFee: Double,
+        openingFee: Double,
+        accountEquity: Double
+    ): Double {
+        val values = listOf(
+            grossRealizedPnl, accumulatedFunding, isolatedWalletBalance,
+            closingFee, liquidationFee, openingFee, accountEquity
+        )
+        if (values.any { !it.isFinite() } || isolatedWalletBalance < 0.0 ||
+            closingFee < 0.0 || liquidationFee < 0.0 || openingFee < 0.0 ||
+            accountEquity <= 0.0
+        ) return Double.NaN
+        val settlement = PaperRiskRules.settleIsolatedLiquidation(
+            grossRealizedPnl, closingFee, liquidationFee, isolatedWalletBalance
+        )
+        val accountDelta = settlement.first + accumulatedFunding - openingFee
+        val result = accountDelta / accountEquity
+        return result.takeIf { it.isFinite() } ?: Double.NaN
     }
 
     /**
@@ -742,12 +773,6 @@ object MobileQuantModel {
                 return position.accumulatedFunding.isFinite()
             }
             events.filter { it.fundingTime == mark.openTime }.forEach { if (!applyFunding(it)) return null }
-            if (PaperRiskRules.isLiquidationBreached(
-                    position.quantity, position.averageEntry, mark.open,
-                    position.leverage, maintenanceMarginRate,
-                    position.isolatedMargin, position.accumulatedFunding
-                )
-            ) return BacktestRiskOutcome(index, mark.open, true)
             val exit = OfflineReplayPlanner.evaluatePositionRisk(
                 position, mark, stopLossPercent, maintenanceMarginRate
             )
@@ -756,19 +781,27 @@ object MobileQuantModel {
                     else mark.open >= exit.triggerPrice
                 return BacktestRiskOutcome(
                     index, if (gap) mark.open else exit.triggerPrice,
-                    exit.reason == ReplayExitReason.LIQUIDATION
+                    exit.reason == ReplayExitReason.LIQUIDATION,
+                    position.accumulatedFunding
                 )
             }
             events.filter { it.fundingTime == mark.closeTime }.forEach { if (!applyFunding(it)) return null }
+            val closeTier = PaperRiskRules.maintenanceTierForNotional(
+                kotlin.math.abs(position.quantity * mark.close), emptyList(), maintenanceMarginRate
+            )
             if (PaperRiskRules.isLiquidationBreached(
                     position.quantity, position.averageEntry, mark.close,
-                    position.leverage, maintenanceMarginRate,
-                    position.isolatedMargin, position.accumulatedFunding
+                    position.leverage, closeTier.maintenanceMarginRate,
+                    position.isolatedMargin, position.accumulatedFunding,
+                    closeTier.maintenanceAmount
                 )
-            ) return BacktestRiskOutcome(index, mark.close, true)
+            ) return BacktestRiskOutcome(index, mark.close, true, position.accumulatedFunding)
             previousClose = mark.closeTime
         }
-        return BacktestRiskOutcome(targetExitIndex, tradeCandles[targetExitIndex].close, false)
+        return BacktestRiskOutcome(
+            targetExitIndex, tradeCandles[targetExitIndex].close, false,
+            position.accumulatedFunding
+        )
     }
 
     fun backtest(
@@ -941,16 +974,43 @@ object MobileQuantModel {
                     entryPrice, position
                 )
                 if (!fundingCost.isFinite()) return null
-                val netReturn = backtestEquityReturn(
-                    marketReturn = marketReturn,
-                    fundingReturnOnNotional = fundingCost,
-                    positionFraction = positionFraction,
-                    leverage = leverage,
-                    openFeeBps = openFeeBps,
-                    closeFeeBps = closeFeeBps + if (riskOutcome.liquidation) 50.0 else 0.0,
-                    assumedSpreadBps = assumedSpreadBps,
-                    feesEnabled = feesEnabled
-                )
+                val netReturn = if (riskOutcome.liquidation) {
+                    val side = if (position > 0) "SELL" else "BUY"
+                    val liquidationFill = PaperRiskRules.estimatedFillPrice(
+                        exitPrice, side, assumedSpreadBps
+                    )
+                    val closingNotional = kotlin.math.abs(
+                        simulatedPosition.quantity * liquidationFill
+                    )
+                    val markNotional = kotlin.math.abs(
+                        simulatedPosition.quantity * exitPrice
+                    )
+                    val closingFee = if (feesEnabled) closingNotional * closeFeeBps / 10_000.0 else 0.0
+                    val liquidationFee = markNotional * 0.005
+                    val grossRealized = simulatedPosition.quantity * (liquidationFill - entryPrice)
+                    backtestLiquidationEquityReturn(
+                        grossRealizedPnl = grossRealized,
+                        accumulatedFunding = riskOutcome.accumulatedFunding,
+                        isolatedWalletBalance = (
+                            simulatedPosition.isolatedMargin + riskOutcome.accumulatedFunding
+                        ).coerceAtLeast(0.0),
+                        closingFee = closingFee,
+                        liquidationFee = liquidationFee,
+                        openingFee = openingFee,
+                        accountEquity = sizingEquity
+                    )
+                } else {
+                    backtestEquityReturn(
+                        marketReturn = marketReturn,
+                        fundingReturnOnNotional = fundingCost,
+                        positionFraction = positionFraction,
+                        leverage = leverage,
+                        openFeeBps = openFeeBps,
+                        closeFeeBps = closeFeeBps,
+                        assumedSpreadBps = assumedSpreadBps,
+                        feesEnabled = feesEnabled
+                    )
+                }
                 if (!netReturn.isFinite()) return null
                 netReturns.add(netReturn)
                 sizingEquity *= 1.0 + netReturn

@@ -165,6 +165,22 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun backtestLiquidationReturnUsesLedgerWalletLossCapAndFundingCashFlow() {
+        val result = MobileQuantModel.backtestLiquidationEquityReturn(
+            grossRealizedPnl = -40.0,
+            accumulatedFunding = -2.0,
+            isolatedWalletBalance = 18.0,
+            closingFee = 1.0,
+            liquidationFee = 1.0,
+            openingFee = 2.0,
+            accountEquity = 100.0
+        )
+        // Ledger caps gross loss + liquidation fees at -18, then books the
+        // separately paid funding and opening fee against account equity.
+        assertEquals(-0.22, result, 1e-12)
+    }
+
+    @Test
     fun backtestRiskExitFindsLongStopLossOnHistoricalMarkBar() {
         val trades = (0..2).map { i ->
             Candle(i * 60_000L, 100.0, 102.0, 98.0, 100.0, 1.0, (i + 1) * 60_000L - 1L)
