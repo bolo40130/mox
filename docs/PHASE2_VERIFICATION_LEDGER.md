@@ -259,3 +259,14 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - No accounting or persistence contract changed.
 - No dedicated Worker test harness is currently present in the declared test dependencies; add focused worker cancellation coverage when the Phase 3 test environment is enabled rather than adding an unexecutable test with invented infrastructure.
 - Static review only. Worker execution and all tests/build remain NOT RUN under the Phase 2 freeze.
+
+## M5 funding cursor and replay-order static audit
+
+- Reviewed `PaperTradingStore.applyFunding()` from its shared live/replay entry boundary through payment, position, position-cycle and cursor writes.
+- Confirmed duplicate timestamps within one submitted batch are rejected before the transaction; an already-booked (symbol, funding_time) row is idempotently skipped; a cursor that has passed an event without its corresponding payment audit row fails closed rather than silently dropping the event.
+- Confirmed funding settlement resolves the historical position snapshot strictly before the event's persisted ordering phase, rejects ambiguous same-time position/funding phases, rejects backfilling an open-position funding event across a later position mutation, and compares the current position with the trusted latest snapshot before mutating it.
+- Payment row, account cash, position accumulated funding, position-cycle funding PnL, position-event snapshot and funding cursor are committed in the same SQLite transaction. Derived cash, accumulated funding and batch totals are checked for finite results; a later cycle/event/cursor failure rolls the enclosing transaction back.
+- Reviewed planner coverage and replay ordering: funding history requires a prior coverage anchor and bounded gaps; events are attached to the first frame that covers their exchange timestamp; equal-time cross-symbol events use a stable symbol tie-break; funding inside an OHLC candle is rejected for positions carried into that frame because its order relative to an intrabar exit is unknowable. Replay event phases remain explicit: open funding (10), opening-gap risk (20), intrabar close risk (10), close funding (20), post-funding liquidation (30), and AI close execution (40).
+- Reviewed live settlement's outer transaction and account-generation guard, and the synchronized replay batch's expected-checkpoint/status compare-and-set plus same-transaction checkpoint advance. No confirmed cursor skip, duplicate booking, or checkpoint-ahead defect was found in the inspected paths.
+- Conservative behavior is intentional: an ambiguous funding/position chronology blocks settlement instead of guessing. Remaining work includes full source audit of every caller and targeted runtime/failure-injection verification.
+- Static review only. All tests, Gradle tasks, worker execution, builds and device checks remain NOT RUN under the Phase 2 freeze.
