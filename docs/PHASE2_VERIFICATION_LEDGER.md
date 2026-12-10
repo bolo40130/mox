@@ -251,3 +251,11 @@ Reasons:
 4. Test sources exist for many high-risk paths, but their execution is intentionally NOT RUN; the integration candidate and its exact verification fingerprint have not been frozen.
 
 No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolution, lint, builds, emulator/device runs, CI/Actions remain NOT RUN and prohibited. No refs were moved, no push/merge performed.
+
+## M6 cancellation propagation fix
+
+- Static worker review found that MarketSyncWorker and PaperTradingWorker explicitly rethrow coroutine CancellationException, but NewsSyncWorker caught every Exception and converted cancellation into retry/failure.
+- Updated NewsSyncWorker to rethrow CancellationException before handling ordinary fetch/storage errors. This lets WorkManager cancellation and stop signals propagate instead of being swallowed by the worker's generic retry branch.
+- No accounting or persistence contract changed.
+- No dedicated Worker test harness is currently present in the declared test dependencies; add focused worker cancellation coverage when the Phase 3 test environment is enabled rather than adding an unexecutable test with invented infrastructure.
+- Static review only. Worker execution and all tests/build remain NOT RUN under the Phase 2 freeze.
