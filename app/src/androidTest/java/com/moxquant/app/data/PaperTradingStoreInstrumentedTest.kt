@@ -599,6 +599,47 @@ class PaperTradingStoreInstrumentedTest {
     }
 
     @Test
+    fun fundingCashOverflowRollsBackPaymentAndCursor() {
+        store.createAccount(1.0e308)
+        val now = System.currentTimeMillis()
+        store.writableDatabase.execSQL(
+            """INSERT INTO paper_positions(
+                symbol,quantity,average_entry,leverage,isolated_margin,
+                accumulated_funding,updated_at
+            ) VALUES('BTCUSDT',1.0,1.0,1.0,1.0,0.0,?)""",
+            arrayOf(now)
+        )
+        store.writableDatabase.execSQL(
+            """INSERT INTO paper_position_events(
+                symbol,event_time,event_order,event_type,quantity,average_entry,
+                leverage,isolated_margin,accumulated_funding
+            ) VALUES('BTCUSDT',?,0,'OPEN',1.0,1.0,1.0,1.0,0.0)""",
+            arrayOf(now)
+        )
+        store.writableDatabase.execSQL(
+            """INSERT INTO paper_position_cycles(
+                symbol,direction,opened_at,net_pnl,gross_realized_pnl,
+                fees,funding_pnl,is_complete
+            ) VALUES('BTCUSDT',1,?,0.0,0.0,0.0,0.0,1)""",
+            arrayOf(now)
+        )
+
+        val failure = runCatching {
+            store.applyFunding(
+                symbol = "BTCUSDT",
+                rows = listOf(FundingObservation(now + 1L, -1.0e308, 1.0)),
+                fallbackMark = 1.0
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(1.0e308, requireNotNull(store.account()).cash, 0.0)
+        assertTrue(store.fundingPayments().isEmpty())
+        assertEquals(null, store.fundingCursor("BTCUSDT"))
+        assertEquals(0.0, store.positions().single().accumulatedFunding, 0.0)
+    }
+
+    @Test
     fun executeForecastRejectsInvalidDecisionIdentityBeforeWriting() {
         store.createAccount(10_000.0)
         val now = System.currentTimeMillis()

@@ -1808,6 +1808,25 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 val payment = PaperRiskRules.settleFundingPayment(
                     requestedPayment, isolatedWallet
                 )
+                val nextTotal = total + payment
+                require(nextTotal.isFinite()) {
+                    "Accumulated funding settlement overflowed; the ledger transaction was rejected."
+                }
+                val nextCash = if (snapshot != null && payment != 0.0) {
+                    val currentCash = db.rawQuery(
+                        "SELECT cash FROM paper_account WHERE id=1", null
+                    ).use { cursor ->
+                        if (!cursor.moveToFirst()) {
+                            throw IllegalStateException("Virtual account is missing during funding settlement.")
+                        }
+                        cursor.getDouble(0)
+                    }
+                    val candidate = currentCash + payment
+                    require(currentCash.isFinite() && candidate.isFinite()) {
+                        "Funding settlement would make account cash non-finite; settlement was rejected."
+                    }
+                    candidate
+                } else null
                 db.insertOrThrow("paper_funding_payments", null, ContentValues().apply {
                     put("symbol", symbol); put("funding_time", event.fundingTime)
                     put("position_quantity", quantity); put("mark_price", mark)
@@ -1817,10 +1836,10 @@ class PaperTradingStore(context: Context) : SQLiteOpenHelper(
                 if (snapshot != null && payment != 0.0) {
                     val updatedFunding = snapshot.accumulatedFunding + payment
                     require(updatedFunding.isFinite()) { "Funding balance became invalid." }
-                    db.execSQL("UPDATE paper_account SET cash=cash+? WHERE id=1", arrayOf(payment))
+                    db.execSQL("UPDATE paper_account SET cash=? WHERE id=1", arrayOf(nextCash))
                     db.execSQL("UPDATE paper_positions SET accumulated_funding=? WHERE symbol=?",
                         arrayOf(updatedFunding, symbol))
-                    total += payment
+                    total = nextTotal
                 }
                 // Preserve the position state at the funding timestamp. The current
                 // database row may already represent a later OPEN when this event

@@ -150,3 +150,11 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 - The ledger entry point now validates a normalized non-empty symbol (maximum 32 characters, no control characters), a non-empty bounded signal, positive source candle open time, positive market event time, and non-negative position-event ordering before opening the database transaction.
 - Added instrumentation regression source covering blank symbol, zero source timestamp, and negative event ordering; it also asserts no decision or trade rows were persisted after rejection.
 - Static review only. Instrumentation tests, Gradle and build remain NOT RUN under the Phase 2 freeze.
+
+
+## M5 funding settlement overflow guard
+
+- Static review found that a finite positive funding payment could still overflow the persisted account cash when added to a large but finite balance. The previous SQL expression `cash=cash+payment` did not validate the derived balance before writing.
+- Funding settlement now calculates and validates the candidate account cash and accumulated batch total before inserting the payment row or mutating account/position balances. The existing enclosing transaction remains the rollback boundary.
+- Added instrumentation regression source using a deliberately extreme but finite account balance and funding event; it asserts the overflow is rejected and payment, cursor, position funding and cash remain unchanged.
+- Static review only; instrumentation and build execution remain NOT RUN under the Phase 2 freeze.
