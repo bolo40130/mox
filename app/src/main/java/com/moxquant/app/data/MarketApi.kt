@@ -140,9 +140,10 @@ class MarketApi {
                 }
                 result.add(FundingObservation(fundingTime, fundingRate, markPrice))
             }
-            val next = array.getJSONObject(array.length() - 1).optLong("fundingTime") + 1L
-            if (next <= cursor) break
-            cursor = next
+            val next = Math.addExact(
+                array.getJSONObject(array.length() - 1).optLong("fundingTime"), 1L
+            )
+            cursor = OfflineReplayPlanner.nextHistoryPageCursor(cursor, next)
             pages++
             if (array.length() < 1000) break
             kotlinx.coroutines.delay(120)
@@ -216,9 +217,10 @@ class MarketApi {
                 }
                 result.add(OpenInterestObservation(timestamp, amount, value))
             }
-            val next = array.getJSONObject(array.length() - 1).optLong("timestamp") + 1L
-            if (next <= cursor) break
-            cursor = next
+            val next = Math.addExact(
+                array.getJSONObject(array.length() - 1).optLong("timestamp"), 1L
+            )
+            cursor = OfflineReplayPlanner.nextHistoryPageCursor(cursor, next)
             pages++
             if (array.length() < 500) break
             kotlinx.coroutines.delay(150)
@@ -266,9 +268,10 @@ class MarketApi {
                 )
                 if (candle.closeTime < endTime) collected.add(candle)
             }
-            val nextCursor = array.getJSONArray(array.length() - 1).getLong(6) + 1L
-            if (nextCursor <= cursor) break
-            cursor = nextCursor
+            val nextCursor = Math.addExact(
+                array.getJSONArray(array.length() - 1).getLong(6), 1L
+            )
+            cursor = OfflineReplayPlanner.nextHistoryPageCursor(cursor, nextCursor)
             pages += 1
             onProgress?.invoke(minOf(collected.size, estimated), estimated)
             if (array.length() < 1500) break

@@ -409,3 +409,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Centralized complete Mark Price candle validation in `OfflineReplayPlanner.isValidMarkPriceCandle()`; the API now rejects misaligned, truncated, malformed or out-of-range rows before returning them.
 - Added pure test source `markPriceCandlesRequireAlignedCompleteIntervalsAndValidOhlc`.
 - Static source/diff review only. All tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
+
+
+## M1 Historical pagination must fail closed instead of silently returning a partial series
+
+- Follow-up review found three historical pagination loops (incremental funding, open interest, and general historical klines) that broke out and returned whatever had been collected when the final row failed to advance the request cursor. This could make an incomplete history look like a successful sync and feed a truncated context into downstream analytics.
+- Added a shared strict cursor-advance guard and switched those loops to checked timestamp arithmetic. A non-advancing or regressing page now raises a data error instead of returning a partial result. Existing replay-specific funding/trade/Mark Price pagination already failed closed on this condition.
+- Added unit-test source `historicalPaginationMustAdvanceOrFailClosed` for forward, equal and regressing cursors.
+- Static source/diff review only. All tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.

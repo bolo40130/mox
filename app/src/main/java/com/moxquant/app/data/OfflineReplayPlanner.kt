@@ -113,6 +113,14 @@ object OfflineReplayPlanner {
         return candles.last().closeTime
     }
 
+    /** Reject a paginated history response that cannot move the request cursor forward. */
+    fun nextHistoryPageCursor(currentCursor: Long, nextCursor: Long): Long {
+        require(currentCursor > 0L && nextCursor > currentCursor) {
+            "Historical data pagination did not advance; refusing to accept a partial history."
+        }
+        return nextCursor
+    }
+
     /** True when a bounded replay run has not yet reached the latest closed candle. */
     fun hasRemainingClosedFrames(
         processedThroughTime: Long,

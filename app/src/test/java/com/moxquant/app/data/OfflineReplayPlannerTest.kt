@@ -19,6 +19,17 @@ class OfflineReplayPlannerTest {
         )
 
     @Test
+    fun historicalPaginationMustAdvanceOrFailClosed() {
+        assertEquals(101L, OfflineReplayPlanner.nextHistoryPageCursor(100L, 101L))
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.nextHistoryPageCursor(100L, 100L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.nextHistoryPageCursor(100L, 99L)
+        }
+    }
+
+    @Test
     fun boundedReplayReportsRemainingClosedCandlesUntilLatestIsReached() {
         assertTrue(OfflineReplayPlanner.hasRemainingClosedFrames(119_999L, 180_000L))
         assertFalse(OfflineReplayPlanner.hasRemainingClosedFrames(179_999L, 180_000L))
