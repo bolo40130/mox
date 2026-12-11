@@ -367,3 +367,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Added `trainingThroughCloseTime` to model metadata (schema version 13), defined as the close time of the latest target candle used by any optimizer training row. Backtest now requires its first holdout signal candle to close strictly after this timestamp; live prediction also refuses a source candle at or before the training-label cutoff. Old model artifacts are rejected and must be retrained rather than assigned a guessed cutoff.
 - Added unit-test source `predictionsAndBacktestsMustStartStrictlyAfterTrainingLabelWindow` for earlier/equal/later timestamps and missing cutoff. The model-training test now checks the schema version and persisted cutoff.
 - Static source/diff review only. Tests, Gradle, build, emulator/device and CI remain NOT RUN under the Phase 2 freeze.
+
+
+## M2 Consistent funding-observation validation before training features
+
+- Compared the training and backtest input boundaries. Backtest already rejected invalid funding timestamps/rates/mark prices and conflicting observations at one funding timestamp, while training passed the same rows directly to `MobileContextBuilder`, which sorts them and would select one conflicting same-time row according to input order.
+- Added one shared validation predicate used by both training and backtest. Exact duplicate rows from overlapping pages remain harmless; invalid/non-finite values and conflicting rate/mark pairs at the same event time now fail closed before model features or replay are calculated.
+- Added unit-test source `trainingAndBacktestRejectConflictingFundingEventsButAllowExactDuplicates` for exact duplicates, conflicting rates, invalid timestamps and non-finite Mark Price.
+- Static source/diff review only. Tests, Gradle, build, emulator/device and CI remain NOT RUN under the Phase 2 freeze.

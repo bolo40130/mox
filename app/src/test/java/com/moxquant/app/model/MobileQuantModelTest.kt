@@ -36,6 +36,22 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun trainingAndBacktestRejectConflictingFundingEventsButAllowExactDuplicates() {
+        val valid = FundingObservation(10_000L, 0.0001, 50_000.0)
+        assertTrue(MobileQuantModel.hasValidFundingObservations(emptyList()))
+        assertTrue(MobileQuantModel.hasValidFundingObservations(listOf(valid, valid)))
+        assertFalse(MobileQuantModel.hasValidFundingObservations(listOf(
+            valid, valid.copy(fundingRate = 0.0002)
+        )))
+        assertFalse(MobileQuantModel.hasValidFundingObservations(listOf(
+            valid.copy(fundingTime = 0L)
+        )))
+        assertFalse(MobileQuantModel.hasValidFundingObservations(listOf(
+            valid.copy(markPrice = Double.NaN)
+        )))
+    }
+
+    @Test
     fun predictionsAndBacktestsMustStartStrictlyAfterTrainingLabelWindow() {
         assertFalse(MobileQuantModel.evaluationStartsAfterTrainingCutoff(10_000L, 9_999L))
         assertFalse(MobileQuantModel.evaluationStartsAfterTrainingCutoff(10_000L, 10_000L))

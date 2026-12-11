@@ -204,6 +204,19 @@ object MobileQuantModel {
         }
     }
 
+    /** Reject ambiguous or unusable funding observations before they become model features. */
+    internal fun hasValidFundingObservations(rows: List<FundingObservation>): Boolean {
+        if (rows.any {
+                it.fundingTime <= 0L || !it.fundingRate.isFinite() ||
+                    !it.markPrice.isFinite() || it.markPrice <= 0.0 ||
+                    !(it.fundingRate * it.markPrice).isFinite()
+            }
+        ) return false
+        return rows.groupBy { it.fundingTime }.values.none { sameTime ->
+            sameTime.map { it.fundingRate to it.markPrice }.distinct().size > 1
+        }
+    }
+
     internal fun fundingReturnCost(
         fundingQuoteAmountPerUnit: Double,
         entryPrice: Double,
@@ -539,6 +552,9 @@ object MobileQuantModel {
         require(validCandles(ordered)) { "Primary history contains invalid OHLCV candles" }
         require(validCandles(otherAssetCandles) && hasRegularIntervals(otherAssetCandles)) {
             "Paired-market history must contain valid, contiguous OHLCV candles"
+        }
+        require(hasValidFundingObservations(fundingRows)) {
+            "Funding history contains invalid values or conflicting observations at one event time"
         }
         val intervalMillis = inferIntervalMillis(ordered)
             ?: throw IllegalArgumentException("Could not infer a valid candle interval")
@@ -982,16 +998,9 @@ object MobileQuantModel {
         val ordered = sorted.distinctBy { it.openTime }
         if (!validCandles(ordered) || !validCandles(otherAssetCandles) ||
             !hasRegularIntervals(otherAssetCandles)) return null
-        if (fundingRows.any {
-                it.fundingTime <= 0L || !it.fundingRate.isFinite() ||
-                    !it.markPrice.isFinite() || it.markPrice <= 0.0 ||
-                    !(it.fundingRate * it.markPrice).isFinite()
-            }) return null
-        // Duplicate pages can overlap during sync. Exact duplicates are harmless,
-        // but conflicting observations at one funding timestamp make replay ambiguous.
-        if (fundingRows.groupBy { it.fundingTime }.values.any { rows ->
-                rows.map { it.fundingRate to it.markPrice }.distinct().size > 1
-            }) return null
+        // Exact duplicate rows from overlapping history pages are harmless, but
+        // conflicting observations at one event time make features/replay ambiguous.
+        if (!hasValidFundingObservations(fundingRows)) return null
         val model = runCatching { decode(JSONObject(modelFile.readText(Charsets.UTF_8))) }.getOrNull() ?: return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (model.asset != asset || model.horizon != horizon || model.intervalMillis != intervalMillis) return null
