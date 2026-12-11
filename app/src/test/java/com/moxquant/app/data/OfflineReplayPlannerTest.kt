@@ -19,7 +19,7 @@ class OfflineReplayPlannerTest {
         )
 
     @Test
-    fun offlineReplayRetriesForRemainingFramesOrBlockedHistoryEvenWhenAutomationIsDisabled() {
+    fun offlineReplayContinuationDecisionRetriesUntilHistoryIsComplete() {
         assertTrue(OfflineReplayPlanner.requiresOfflineReplayContinuation(null, true))
         assertTrue(OfflineReplayPlanner.requiresOfflineReplayContinuation("missing history", false))
         assertFalse(OfflineReplayPlanner.requiresOfflineReplayContinuation(null, false))

@@ -434,3 +434,4 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Added a pure planner helper and unit-test source covering continuation decisions for remaining frames, blocked history, and completion.
 - Static source/diff review only. All tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
 
+- Follow-up static review of the worker transition identified two edge cases and corrected them: a manual-position continuation must hand off cleanly if automatic trading is enabled while it is running, and the monitored ticker list must not include a nullable symbol when the worker began in manual-only mode. Failure status is now written only when automation remains enabled. These are source-level corrections, not runtime verification.
