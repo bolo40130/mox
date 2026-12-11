@@ -67,15 +67,9 @@ object OfflineReplayPlanner {
                 "Historical mark-price gap or duplicate at $openTime; replay is blocked."
             }
             val candle = matches.single()
-            require(
-                candle.closeTime == openTime + intervalMillis - 1L &&
-                    candle.open.isFinite() && candle.high.isFinite() &&
-                    candle.low.isFinite() && candle.close.isFinite() &&
-                    candle.open > 0.0 && candle.high > 0.0 &&
-                    candle.low > 0.0 && candle.close > 0.0 &&
-                    candle.high >= maxOf(candle.open, candle.close, candle.low) &&
-                    candle.low <= minOf(candle.open, candle.close, candle.high)
-            ) { "Invalid historical mark-price candle at $openTime; replay is blocked." }
+            require(isValidMarkPriceCandle(candle, intervalMillis)) {
+                "Invalid historical mark-price candle at $openTime; replay is blocked."
+            }
             ordered.add(candle)
             openTime = Math.addExact(openTime, intervalMillis)
         }
@@ -118,6 +112,25 @@ object OfflineReplayPlanner {
         }
         return candles.last().closeTime
     }
+
+    /** True when a bounded replay run has not yet reached the latest closed candle. */
+    fun hasRemainingClosedFrames(
+        processedThroughTime: Long,
+        lastClosedOpenTime: Long
+    ): Boolean = processedThroughTime < lastClosedOpenTime
+
+    /** Validate a complete, aligned historical Mark Price candle. */
+    fun isValidMarkPriceCandle(candle: Candle, intervalMillis: Long): Boolean =
+        intervalMillis > 0L && candle.openTime >= 0L &&
+            candle.openTime % intervalMillis == 0L &&
+            candle.closeTime >= candle.openTime &&
+            candle.closeTime - candle.openTime == intervalMillis - 1L &&
+            candle.open.isFinite() && candle.high.isFinite() &&
+            candle.low.isFinite() && candle.close.isFinite() &&
+            candle.open > 0.0 && candle.high > 0.0 &&
+            candle.low > 0.0 && candle.close > 0.0 &&
+            candle.high >= maxOf(candle.open, candle.close, candle.low) &&
+            candle.low <= minOf(candle.open, candle.close, candle.high)
 
     /**
      * Builds time-aligned frames for every symbol with an open position or an

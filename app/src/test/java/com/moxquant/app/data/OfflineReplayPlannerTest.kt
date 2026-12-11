@@ -1,6 +1,8 @@
 package com.moxquant.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -15,6 +17,22 @@ class OfflineReplayPlannerTest {
             volume = 0.0,
             closeTime = openTime + interval - 1L
         )
+
+    @Test
+    fun boundedReplayReportsRemainingClosedCandlesUntilLatestIsReached() {
+        assertTrue(OfflineReplayPlanner.hasRemainingClosedFrames(119_999L, 180_000L))
+        assertFalse(OfflineReplayPlanner.hasRemainingClosedFrames(179_999L, 180_000L))
+        assertFalse(OfflineReplayPlanner.hasRemainingClosedFrames(239_999L, 180_000L))
+    }
+
+    @Test
+    fun markPriceCandlesRequireAlignedCompleteIntervalsAndValidOhlc() {
+        val valid = candle(60_000L)
+        assertTrue(OfflineReplayPlanner.isValidMarkPriceCandle(valid, 60_000L))
+        assertFalse(OfflineReplayPlanner.isValidMarkPriceCandle(valid.copy(openTime = 60_001L), 60_000L))
+        assertFalse(OfflineReplayPlanner.isValidMarkPriceCandle(valid.copy(closeTime = 119_998L), 60_000L))
+        assertFalse(OfflineReplayPlanner.isValidMarkPriceCandle(valid.copy(low = 111.0), 60_000L))
+    }
 
     @Test
     fun identicalDuplicateCandlesCollapseToOneOrderedObservation() {

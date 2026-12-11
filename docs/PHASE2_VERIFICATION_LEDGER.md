@@ -395,3 +395,17 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 
 
 - Follow-up input-boundary check applies the same funding-observation validation to live prediction as well as training and backtesting, so conflicting same-time funding rows cannot enter inference features through an alternate caller.
+
+
+## M5/M6 Bounded offline replay must not be followed by live settlement
+
+- Static call-chain review found a critical edge case in the existing 5,000-frame per-invocation replay cap. When an outage exceeded that cap, `catchUp()` committed the first bounded segment and returned a normal result with no `skippedReason`, even though additional fully closed candles remained. `PaperTradingWorker` then continued into current Mark Price settlement at wall-clock time, potentially writing newer position events ahead of the unprocessed historical interval. The next replay would encounter stale event chronology and could no longer safely reconstruct the missing interval.
+- Added an explicit `hasMoreClosedFrames` result flag derived from the committed replay watermark and latest closed candle. The worker now retries without live settlement while more historical frames remain. Foreground startup displays a continuation state, and risk-setting changes, automation enablement and manual trades are blocked until the replay reaches the latest closed candle. The user can still disable automation.
+- Added pure planner test source `boundedReplayReportsRemainingClosedCandlesUntilLatestIsReached` for pending/equal/already-caught-up boundaries.
+
+## M1 Mark Price historical candle shape validation
+
+- The Mark Price history endpoint previously checked OHLC positivity/ordering but did not enforce interval-aligned open time, exact close-time duration, or lower-bound membership in the requested interval before standalone cache persistence. The synchronized replay planner later checked interval duration, but the general Mark Price history cache path did not.
+- Centralized complete Mark Price candle validation in `OfflineReplayPlanner.isValidMarkPriceCandle()`; the API now rejects misaligned, truncated, malformed or out-of-range rows before returning them.
+- Added pure test source `markPriceCandlesRequireAlignedCompleteIntervalsAndValidOhlc`.
+- Static source/diff review only. All tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.

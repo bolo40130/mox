@@ -62,8 +62,10 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             // Do not settle a newer mark price on top of an unresolved historical
             // interval: that would move the ledger past its checkpoint and make a
             // later replay non-chronological or duplicate a risk exit.
-            if (replay.skippedReason != null) {
-                store.recordAutomationFailure(replay.skippedReason, expectedAccountGeneration = accountGeneration)
+            if (replay.skippedReason != null || replay.hasMoreClosedFrames) {
+                val reason = replay.skippedReason
+                    ?: "Historical replay is continuing in bounded batches; live settlement is paused until every closed candle is processed."
+                store.recordAutomationFailure(reason, expectedAccountGeneration = accountGeneration)
                 return@withContext Result.retry()
             }
             // Refresh current marks directly in this worker instead of assuming the

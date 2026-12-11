@@ -284,6 +284,13 @@ private fun MoxApp() {
                 result.skippedReason != null -> {
                     paperMessage = (if (isEnglish) "Offline settlement skipped: " else "离线结算暂未执行：") + result.skippedReason
                 }
+                result.hasMoreClosedFrames -> {
+                    paperMessage = if (isEnglish) {
+                        "Offline replay is continuing in bounded batches; live settlement remains paused."
+                    } else {
+                        "离线历史正在分批补算；完成全部历史 K 线前暂停实时结算。"
+                    }
+                }
                 result.framesProcessed > 0 -> {
                     val forced = if (result.forcedExitSymbols.isEmpty()) "" else
                         (if (isEnglish) "; liquidation/stop-loss: " else "；强平/止损：") + result.forcedExitSymbols.joinToString()
@@ -793,8 +800,8 @@ private fun MoxApp() {
                                         expectedAccountGeneration = activeGeneration,
                                         riskConfig = paperStore.settings().toPaperRiskConfig()
                                     )
-                                    check(catchUp.skippedReason == null) {
-                                        catchUp.skippedReason ?: if (isEnglish) "Historical settlement is incomplete; risk settings cannot be changed yet." else "历史结算未完成，暂不能修改风险参数。"
+                                    check(catchUp.skippedReason == null && !catchUp.hasMoreClosedFrames) {
+                                        catchUp.skippedReason ?: if (isEnglish) "Historical replay is still catching up; risk settings cannot be changed yet." else "历史回放仍在补算，暂不能修改风险参数。"
                                     }
                                     val settledBoundary = paperStore.replayCheckpoint()?.lastProcessedMarketTime
                                         ?: throw IllegalStateException(
@@ -843,8 +850,8 @@ private fun MoxApp() {
                                         // Before enabling automation, settle any manual-position
                                         // history under the previous (disabled) strategy state.
                                         val catchUp = replayCoordinator.catchUp()
-                                        check(catchUp.skippedReason == null) {
-                                            catchUp.skippedReason ?: if (isEnglish) "Historical settlement is incomplete." else "历史结算未完成。"
+                                        check(catchUp.skippedReason == null && !catchUp.hasMoreClosedFrames) {
+                                            catchUp.skippedReason ?: if (isEnglish) "Historical replay is still catching up." else "历史回放仍在补算。"
                                         }
                                         require(MobileQuantModel.isTradingApproved(
                                             modelFile, if (symbol == "BTCUSDT") "BTC" else "ETH", "1h", 4
@@ -953,8 +960,8 @@ private fun MoxApp() {
                                     val replay = replayCoordinator.catchUp(
                                         modelFile = activeModel, horizon = 4
                                     )
-                                    check(replay.skippedReason == null) {
-                                        replay.skippedReason ?: if (isEnglish) "Historical settlement is incomplete; manual trading was stopped." else "历史结算未完成，已停止手动交易。"
+                                    check(replay.skippedReason == null && !replay.hasMoreClosedFrames) {
+                                        replay.skippedReason ?: if (isEnglish) "Historical replay is still catching up; manual trading was stopped." else "历史回放仍在补算，已停止手动交易。"
                                     }
                                     val marketNow = System.currentTimeMillis()
                                     val currentTickers = listOf("BTCUSDT", "ETHUSDT").mapNotNull { marketSymbol ->

@@ -17,7 +17,9 @@ data class OfflineReplayResult(
     val framesProcessed: Int,
     val throughTime: Long,
     val forcedExitSymbols: List<String>,
-    val skippedReason: String? = null
+    val skippedReason: String? = null,
+    /** More fully closed candles remain after this invocation's bounded replay window. */
+    val hasMoreClosedFrames: Boolean = false
 )
 
 class OfflineReplayCoordinator(
@@ -324,7 +326,13 @@ class OfflineReplayCoordinator(
             expectedCheckpoint = through
             processed += batch.size
         }
-        return OfflineReplayResult(processed, expectedCheckpoint, forcedExits.toList())
+        val hasMoreClosedFrames = OfflineReplayPlanner.hasRemainingClosedFrames(
+            expectedCheckpoint, lastClosedOpen
+        )
+        return OfflineReplayResult(
+            processed, expectedCheckpoint, forcedExits.toList(),
+            hasMoreClosedFrames = hasMoreClosedFrames
+        )
     }
 
     private companion object {

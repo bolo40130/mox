@@ -385,12 +385,12 @@ class MarketApi {
                     closeTime = row.getLong(6)
                 )
                 require(
-                    candle.openTime >= 0L && candle.closeTime >= candle.openTime &&
-                        candle.open > 0.0 && candle.high > 0.0 && candle.low > 0.0 &&
-                        candle.close > 0.0 && candle.high >= maxOf(candle.open, candle.close, candle.low) &&
-                        candle.low <= minOf(candle.open, candle.close, candle.high)
-                ) { "Binance returned an invalid mark-price candle" }
-                if (candle.closeTime < endTimeMillis) result.add(candle)
+                    OfflineReplayPlanner.isValidMarkPriceCandle(candle, intervalMillis) &&
+                        candle.openTime >= startTimeMillis
+                ) { "Binance returned an invalid or out-of-range mark-price candle" }
+                if (candle.openTime >= startTimeMillis && candle.closeTime < endTimeMillis) {
+                    result.add(candle)
+                }
             }
             val next = array.getJSONArray(array.length() - 1).getLong(6) + 1L
             if (next <= cursor) throw IllegalStateException("Mark-price history pagination did not advance")
