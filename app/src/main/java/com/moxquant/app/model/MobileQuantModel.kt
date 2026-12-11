@@ -783,7 +783,7 @@ object MobileQuantModel {
         val edgeApproved = directionEdgeApproved && returnForecastApproved
         // Parameters also consume calibration labels and validation residuals;
         // the backtest must begin after all fitted/calibrated slices, not just optimizer rows.
-        val modelFitThroughCloseTime = candles[
+        val modelFitThroughCloseTime = ordered[
             maxOf(
                 trainRows.maxOf { it.candleIndex + horizon },
                 calibrationRows.maxOf { it.candleIndex + horizon },
@@ -793,7 +793,7 @@ object MobileQuantModel {
         // The final holdout is not fitted, but its outcomes decide whether the
         // model is approved. Historical inference must not be presented before
         // those approval observations have actually elapsed.
-        val holdoutEvaluatedThroughCloseTime = candles[
+        val holdoutEvaluatedThroughCloseTime = ordered[
             holdoutRows.maxOf { it.candleIndex + horizon }
         ].closeTime
         // Fit empirical return bounds on validation residuals only. The holdout
