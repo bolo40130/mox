@@ -359,3 +359,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Follow-up inspection of `MarketTicker` and `MarketApi.fetchTicker()` found that manual AI execution passed `currentTicker.markPrice` as its trade execution reference, even though the same response contains the exchange's `lastPrice`. The ledger then applied the observed bid/ask spread to Mark Price, while the risk/accounting path separately received Mark Price through `markPrices`.
 - Changed the manual execution reference and expected-return rebasing reference to `currentTicker.lastPrice`. Mark Price remains the independent valuation/liquidation input in `currentMarks`. This matches the replay/backtest separation: trade-price candles determine simulated fills; Mark Price determines unrealized equity and liquidation.
 - Static field/call-site review only. Existing rebase unit tests cover the pure price-reference calculation; all tests/build/runtime remain NOT RUN under the Phase 2 freeze.
+
+
+## M2 Prevent backtest and inference reuse of a model inside its own training-label window
+
+- A follow-up audit found that model artifacts stored asset, interval and horizon but not the chronological end of the labels consumed by the optimizer. `backtest()` checked only asset/interval/horizon before scoring the supplied dataset's final holdout slice. If a caller supplied an older or differently windowed history, a model trained on later candles could be evaluated against earlier candles, creating direct temporal look-ahead despite the normal UI usually passing the same local history snapshot.
+- Added `trainingThroughCloseTime` to model metadata (schema version 13), defined as the close time of the latest target candle used by any optimizer training row. Backtest now requires its first holdout signal candle to close strictly after this timestamp; live prediction also refuses a source candle at or before the training-label cutoff. Old model artifacts are rejected and must be retrained rather than assigned a guessed cutoff.
+- Added unit-test source `predictionsAndBacktestsMustStartStrictlyAfterTrainingLabelWindow` for earlier/equal/later timestamps and missing cutoff. The model-training test now checks the schema version and persisted cutoff.
+- Static source/diff review only. Tests, Gradle, build, emulator/device and CI remain NOT RUN under the Phase 2 freeze.

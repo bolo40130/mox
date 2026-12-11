@@ -137,6 +137,8 @@ private data class ModelData(
     val asset: String,
     val horizon: Int,
     val intervalMillis: Long,
+    /** Latest close time used by any training label; evaluation must be strictly later. */
+    val trainingThroughCloseTime: Long,
     val means: DoubleArray,
     val scales: DoubleArray,
     val directionWeights: DoubleArray,
@@ -175,6 +177,14 @@ private data class ModelData(
 
 object MobileQuantModel {
     const val DEFAULT_AI_CONFIDENCE_THRESHOLD = 0.62
+
+    /** Reject predictions/evaluations whose signal candle is not later than the training labels. */
+    internal fun evaluationStartsAfterTrainingCutoff(
+        trainingThroughCloseTime: Long,
+        evaluationSignalCloseTime: Long
+    ): Boolean = trainingThroughCloseTime > 0L &&
+        evaluationSignalCloseTime > trainingThroughCloseTime
+
     /** Match live forecast approval to the stricter backtest entry contract. */
     internal fun approvalGateReasons(
         edgeApproved: Boolean,
@@ -748,11 +758,16 @@ object MobileQuantModel {
         // The regression head is an independent trading dependency: it must beat a
         // zero-return forecast on both chronological validation and untouched holdout.
         val edgeApproved = directionEdgeApproved && returnForecastApproved
+        // Persist the latest timestamp consumed by any optimizer label. A later
+        // backtest dataset must not silently overlap this model's training outcomes.
+        val trainingThroughCloseTime = candles[
+            trainRows.maxOf { it.candleIndex + horizon }
+        ].closeTime
         // Fit empirical return bounds on validation residuals only. The holdout
         // remains unseen by interval calibration and stays reserved for evaluation.
         validationResiduals.sort()
         val model = ModelData(
-            asset, horizon, intervalMillis,
+            asset, horizon, intervalMillis, trainingThroughCloseTime,
             means, scales, directionWeights, directionBias, calibrationA, calibrationB, calibrationFitSucceeded,
             returnWeights, returnBias,
             returnMean, returnScale, quantile(validationResiduals, .10), quantile(validationResiduals, .90),
@@ -992,6 +1007,11 @@ object MobileQuantModel {
         val calibrationEnd = (samples.size * .75).toInt().coerceAtLeast(trainEnd + horizon + 50)
         val holdoutStart = (samples.size * .85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
         if (holdoutStart >= samples.size) return null
+        val firstHoldoutSignalCloseTime = ordered[samples[holdoutStart].candleIndex].closeTime
+        if (!evaluationStartsAfterTrainingCutoff(
+                model.trainingThroughCloseTime, firstHoldoutSignalCloseTime
+            )
+        ) return null
         val firstWindow = backtestExecutionWindow(
             samples[holdoutStart].candleIndex, horizon, ordered.size
         ) ?: return null
@@ -1252,6 +1272,10 @@ object MobileQuantModel {
         val expectedReturn = ((dot(model.returnWeights, x) + model.returnBias) * model.returnScale + model.returnMean)
             .coerceIn(-0.95, 0.95)
         val sourceCandle = ordered.lastOrNull() ?: return null
+        if (!evaluationStartsAfterTrainingCutoff(
+                model.trainingThroughCloseTime, sourceCandle.closeTime
+            )
+        ) return null
         val lastPrice = sourceCandle.close
         val marketContext = mobileMarketContext(ordered)
         val gateReasons = approvalGateReasons(
@@ -1690,10 +1714,11 @@ object MobileQuantModel {
     }
 
     private fun encode(model: ModelData) = JSONObject()
-        .put("version", 12)
+        .put("version", 13)
         .put("asset", model.asset)
         .put("horizon", model.horizon)
         .put("intervalMillis", model.intervalMillis)
+        .put("trainingThroughCloseTime", model.trainingThroughCloseTime)
         .put("features", JSONArray(featureNames))
         .put("means", JSONArray(model.means.toList()))
         .put("scales", JSONArray(model.scales.toList()))
@@ -1735,13 +1760,14 @@ object MobileQuantModel {
             DoubleArray(values.length()) { values.getDouble(it) }
         }
         val modelVersion = json.optInt("version")
-        require(modelVersion == 12) { "Unsupported local model version; retraining is required" }
+        require(modelVersion == 13) { "Unsupported local model version; retraining is required" }
         val storedFeatures = json.getJSONArray("features")
         require(storedFeatures.length() == featureNames.size && featureNames.indices.all { storedFeatures.getString(it) == featureNames[it] }) {
             "Local model feature schema does not match this app version"
         }
         return ModelData(
             json.getString("asset"), json.getInt("horizon"), json.getLong("intervalMillis"),
+            json.getLong("trainingThroughCloseTime"),
             array("means"), array("scales"), array("directionWeights"), json.getDouble("directionBias"),
             json.getDouble("calibrationA"), json.getDouble("calibrationB"),
             json.optBoolean("calibrationFitSucceeded", false), array("returnWeights"), json.getDouble("returnBias"), json.getDouble("returnMean"),
@@ -1785,7 +1811,8 @@ object MobileQuantModel {
                     model.validationUpRate in 0.0..1.0 && model.holdoutUpRate in 0.0..1.0
             ) { "Local model class-balance diagnostics are invalid" }
             require(
-                model.returnScale > 0.0 && model.returnMae >= 0.0 &&
+                model.trainingThroughCloseTime > 0L &&
+                    model.returnScale > 0.0 && model.returnMae >= 0.0 &&
                     model.validationIndependentSamples >= 100 && model.holdoutIndependentSamples >= 100 &&
                     model.calibrationA > 0.0 && model.residualLow <= model.residualHigh &&
                     (!model.edgeApproved || (model.validationEdgeApproved && model.calibrationFitSucceeded &&

@@ -36,6 +36,14 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun predictionsAndBacktestsMustStartStrictlyAfterTrainingLabelWindow() {
+        assertFalse(MobileQuantModel.evaluationStartsAfterTrainingCutoff(10_000L, 9_999L))
+        assertFalse(MobileQuantModel.evaluationStartsAfterTrainingCutoff(10_000L, 10_000L))
+        assertTrue(MobileQuantModel.evaluationStartsAfterTrainingCutoff(10_000L, 10_001L))
+        assertFalse(MobileQuantModel.evaluationStartsAfterTrainingCutoff(0L, 10_001L))
+    }
+
+    @Test
     fun directionAndReturnHeadsMustAgreeBeforeEmittingDirectionalSignal() {
         assertTrue(MobileQuantModel.returnDirectionConsistent("UP", 0.01))
         assertTrue(MobileQuantModel.returnDirectionConsistent("DOWN", -0.01))
@@ -604,7 +612,8 @@ class MobileQuantModelTest {
         assertTrue(result.holdoutCalibrationError in 0.0..1.0)
         assertTrue(savedModel.getDouble("validationCalibrationError") in 0.0..1.0)
         assertTrue(savedModel.getDouble("holdoutCalibrationError") in 0.0..1.0)
-        assertEquals(12, savedModel.getInt("version"))
+        assertEquals(13, savedModel.getInt("version"))
+        assertTrue(savedModel.getLong("trainingThroughCloseTime") > 0L)
         assertTrue(result.trainingUpRate in 0.0..1.0)
         assertTrue(result.calibrationUpRate in 0.0..1.0)
         assertTrue(result.validationUpRate in 0.0..1.0)
