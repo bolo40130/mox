@@ -30,6 +30,52 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun fundingHistoryPagesMustBeOrderedAndStayInsideRequestedCursorWindow() {
+        val valid = listOf(
+            FundingObservation(100L, 0.001, 50_000.0),
+            FundingObservation(200L, -0.001, 50_100.0)
+        )
+        assertEquals(valid, OfflineReplayPlanner.validateFundingHistoryPage(valid, 100L, 201L))
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateFundingHistoryPage(valid, 101L, 201L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateFundingHistoryPage(valid, 100L, 200L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateFundingHistoryPage(valid.reversed(), 100L, 201L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateFundingHistoryPage(
+                listOf(valid.first(), valid.first()), 100L, 201L
+            )
+        }
+    }
+
+    @Test
+    fun openInterestHistoryPagesMustBeOrderedAndStayInsideRequestedCursorWindow() {
+        val valid = listOf(
+            OpenInterestObservation(100L, 10.0, 500_000.0),
+            OpenInterestObservation(200L, 11.0, 550_000.0)
+        )
+        assertEquals(valid, OfflineReplayPlanner.validateOpenInterestHistoryPage(valid, 100L, 201L))
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateOpenInterestHistoryPage(valid, 101L, 201L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateOpenInterestHistoryPage(valid, 100L, 200L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateOpenInterestHistoryPage(valid.reversed(), 100L, 201L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.validateOpenInterestHistoryPage(
+                listOf(valid.first(), valid.first()), 100L, 201L
+            )
+        }
+    }
+
+    @Test
     fun boundedReplayReportsRemainingClosedCandlesUntilLatestIsReached() {
         assertTrue(OfflineReplayPlanner.hasRemainingClosedFrames(119_999L, 180_000L))
         assertFalse(OfflineReplayPlanner.hasRemainingClosedFrames(179_999L, 180_000L))

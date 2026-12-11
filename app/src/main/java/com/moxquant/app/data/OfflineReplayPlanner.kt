@@ -303,6 +303,44 @@ object OfflineReplayPlanner {
         return validated
     }
 
+    /** Validate one exchange page without sorting away malformed page order or bounds. */
+    fun validateFundingHistoryPage(
+        observations: List<FundingObservation>,
+        startInclusive: Long,
+        endExclusive: Long
+    ): List<FundingObservation> {
+        require(startInclusive > 0L && endExclusive > startInclusive)
+        validateUniqueFundingEvents(observations)
+        require(observations.all { it.fundingTime in startInclusive until endExclusive }) {
+            "Funding history page contains an event outside the requested cursor window."
+        }
+        require(observations.zipWithNext().all { (a, b) -> a.fundingTime < b.fundingTime }) {
+            "Funding history page is not in strict chronological order."
+        }
+        return observations
+    }
+
+    /** Validate one OI page before its last timestamp is trusted as the next cursor. */
+    fun validateOpenInterestHistoryPage(
+        observations: List<OpenInterestObservation>,
+        startInclusive: Long,
+        endExclusive: Long
+    ): List<OpenInterestObservation> {
+        require(startInclusive > 0L && endExclusive > startInclusive)
+        observations.forEach { row ->
+            require(row.timestamp > 0L && row.openInterest.isFinite() &&
+                row.openInterestValue.isFinite() && row.openInterest > 0.0 && row.openInterestValue > 0.0
+            ) { "Historical open-interest data contains an invalid observation." }
+        }
+        require(observations.all { it.timestamp in startInclusive until endExclusive }) {
+            "Open-interest history page contains an observation outside the requested cursor window."
+        }
+        require(observations.zipWithNext().all { (a, b) -> a.timestamp < b.timestamp }) {
+            "Open-interest history page is not in strict chronological order."
+        }
+        return observations
+    }
+
     /** Reject duplicate or malformed exchange funding rows before cache persistence. */
     fun validateUniqueFundingEvents(observations: List<FundingObservation>) {
         require(observations.map { it.fundingTime }.distinct().size == observations.size) {

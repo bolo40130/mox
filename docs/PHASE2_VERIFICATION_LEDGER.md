@@ -417,3 +417,12 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Added a shared strict cursor-advance guard and switched those loops to checked timestamp arithmetic. A non-advancing or regressing page now raises a data error instead of returning a partial result. Existing replay-specific funding/trade/Mark Price pagination already failed closed on this condition.
 - Added unit-test source `historicalPaginationMustAdvanceOrFailClosed` for forward, equal and regressing cursors.
 - Static source/diff review only. All tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
+
+## M1 Funding and open-interest history page bounds/order validation
+
+- Continued the exchange-history audit after adding strict cursor advancement. The incremental funding endpoint previously accepted timestamps earlier than its current cursor or at/after the local end boundary; its final row alone determined the next cursor, so a malformed/out-of-order page could advance past unseen observations. The exact replay funding endpoint checked range membership but did not reject page-local timestamp regression before choosing the next cursor.
+- The open-interest history endpoint likewise validated numeric values but not symbol/period parameters, request-window membership, or strict page ordering. Its existing deduplication helper sorted the final aggregate, which could conceal an out-of-order page before cursor advancement.
+- Added shared page validators that preserve page order and require every funding/OI timestamp to lie in the current half-open cursor window. Both funding paths and the OI path now validate a complete page before appending it or advancing the cursor, and use checked timestamp arithmetic. OI requests now validate the symbol and supported period set before network access.
+- Added unit-test source for funding and OI pages covering valid windows, lower/upper-bound violations, reversed order and duplicate timestamps.
+- Static source/diff review only. All tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
+

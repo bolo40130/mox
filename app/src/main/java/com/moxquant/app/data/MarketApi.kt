@@ -129,20 +129,17 @@ class MarketApi {
         while (cursor < endTime) {
             val array = JSONArray(get("/fapi/v1/fundingRate?symbol=" + symbol + "&startTime=" + cursor + "&limit=1000"))
             if (array.length() == 0) break
-            for (i in 0 until array.length()) {
+            val page = (0 until array.length()).map { i ->
                 val row = array.getJSONObject(i)
                 val fundingTime = row.optLong("fundingTime")
                 val fundingRate = row.optString("fundingRate").toDoubleOrNull()
                     ?: throw IllegalStateException("Invalid Binance funding rate")
                 val markPrice = row.optString("markPrice").toDoubleOrNull() ?: 0.0
-                require(fundingTime > 0L && fundingRate.isFinite() && markPrice.isFinite() && markPrice >= 0.0) {
-                    "Binance returned an invalid funding observation"
-                }
-                result.add(FundingObservation(fundingTime, fundingRate, markPrice))
+                FundingObservation(fundingTime, fundingRate, markPrice)
             }
-            val next = Math.addExact(
-                array.getJSONObject(array.length() - 1).optLong("fundingTime"), 1L
-            )
+            OfflineReplayPlanner.validateFundingHistoryPage(page, cursor, endTime)
+            result.addAll(page)
+            val next = Math.addExact(page.last().fundingTime, 1L)
             cursor = OfflineReplayPlanner.nextHistoryPageCursor(cursor, next)
             pages++
             if (array.length() < 1000) break
@@ -169,20 +166,18 @@ class MarketApi {
                 "&startTime=" + cursor + "&endTime=" + endTimeMillis + "&limit=1000"
             val array = JSONArray(get(url))
             if (array.length() == 0) break
-            for (i in 0 until array.length()) {
+            val page = (0 until array.length()).map { i ->
                 val row = array.getJSONObject(i)
                 val time = row.optLong("fundingTime")
                 val rate = row.optString("fundingRate").toDoubleOrNull()
                     ?: throw IllegalStateException("Invalid historical funding rate")
                 val mark = row.optString("markPrice").toDoubleOrNull() ?: 0.0
-                require(time > 0L && time >= startTimeMillis && time < endTimeMillis &&
-                    rate.isFinite() && mark.isFinite() && mark >= 0.0
-                ) { "Binance returned an invalid historical funding observation." }
-                result.add(FundingObservation(time, rate, mark))
+                FundingObservation(time, rate, mark)
             }
-            val next = array.getJSONObject(array.length() - 1).optLong("fundingTime") + 1L
-            if (next <= cursor) throw IllegalStateException("Funding history pagination did not advance")
-            cursor = next
+            OfflineReplayPlanner.validateFundingHistoryPage(page, cursor, endTimeMillis)
+            result.addAll(page)
+            val next = Math.addExact(page.last().fundingTime, 1L)
+            cursor = OfflineReplayPlanner.nextHistoryPageCursor(cursor, next)
             pages++
             if (array.length() < 1000) break
             kotlinx.coroutines.delay(120)
@@ -194,6 +189,10 @@ class MarketApi {
     suspend fun fetchOpenInterestHistory(
         symbol: String, period: String = "5m", days: Int = 30
     ): List<OpenInterestObservation> = withContext(Dispatchers.IO) {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(period in setOf("5m", "15m", "30m", "1h", "2h", "4h")) {
+            "Unsupported Binance open-interest period."
+        }
         require(days in 1..30) { "Binance historical open interest is limited to a recent window" }
         val endTime = System.currentTimeMillis()
         var cursor = endTime - days.toLong() * 86_400_000L
@@ -205,21 +204,18 @@ class MarketApi {
                     "&period=" + period + "&startTime=" + cursor + "&limit=500"
             ))
             if (array.length() == 0) break
-            for (i in 0 until array.length()) {
+            val page = (0 until array.length()).map { i ->
                 val row = array.getJSONObject(i)
                 val timestamp = row.optLong("timestamp")
                 val amount = row.optString("sumOpenInterest").toDoubleOrNull()
                     ?: throw IllegalStateException("Invalid Binance open-interest amount")
                 val value = row.optString("sumOpenInterestValue").toDoubleOrNull()
                     ?: throw IllegalStateException("Invalid Binance open-interest value")
-                require(timestamp > 0L && amount.isFinite() && value.isFinite() && amount > 0.0 && value > 0.0) {
-                    "Binance returned an invalid open-interest observation"
-                }
-                result.add(OpenInterestObservation(timestamp, amount, value))
+                OpenInterestObservation(timestamp, amount, value)
             }
-            val next = Math.addExact(
-                array.getJSONObject(array.length() - 1).optLong("timestamp"), 1L
-            )
+            OfflineReplayPlanner.validateOpenInterestHistoryPage(page, cursor, endTime)
+            result.addAll(page)
+            val next = Math.addExact(page.last().timestamp, 1L)
             cursor = OfflineReplayPlanner.nextHistoryPageCursor(cursor, next)
             pages++
             if (array.length() < 500) break
