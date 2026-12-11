@@ -364,8 +364,9 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 ## M2 Prevent backtest and inference reuse of a model inside its own training-label window
 
 - A follow-up audit found that model artifacts stored asset, interval and horizon but not the chronological end of the labels consumed by the optimizer. `backtest()` checked only asset/interval/horizon before scoring the supplied dataset's final holdout slice. If a caller supplied an older or differently windowed history, a model trained on later candles could be evaluated against earlier candles, creating direct temporal look-ahead despite the normal UI usually passing the same local history snapshot.
-- Added `trainingThroughCloseTime` to model metadata (schema version 13), defined as the close time of the latest target candle used by any optimizer training row. Backtest now requires its first holdout signal candle to close strictly after this timestamp; live prediction also refuses a source candle at or before the training-label cutoff. Old model artifacts are rejected and must be retrained rather than assigned a guessed cutoff.
-- Added unit-test source `predictionsAndBacktestsMustStartStrictlyAfterTrainingLabelWindow` for earlier/equal/later timestamps and missing cutoff. The model-training test now checks the schema version and persisted cutoff.
+- Added separate model-fit and approval-evaluation cutoffs to model metadata (schema version 14). The fit cutoff is the latest target-candle close consumed by optimizer training, Platt calibration or validation residual calibration; backtest holdout signals must be strictly later. A second cutoff records the latest label inspected by the final approval holdout; live inference is permitted only at or after that point. Old artifacts are rejected and must be retrained rather than assigned guessed timestamps.
+- Added unit-test source `predictionsAndBacktestsMustRespectFitAndApprovalTimeBoundaries` for earlier/equal/later timestamps and missing cutoffs. The model-training test checks both persisted timestamps.
+- Methodology caveat: the final approval holdout is used to decide whether the model is approved, so performance reported on that same slice is conditional on passing the gate rather than a pristine, independent estimate. A future walk-forward evaluation should reserve a later, never-gated slice for final performance reporting.
 - Static source/diff review only. Tests, Gradle, build, emulator/device and CI remain NOT RUN under the Phase 2 freeze.
 
 
@@ -383,3 +384,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Updated model feature preparation and historical market-context snapshots to restart EMA state at every non-contiguous candle boundary. Contiguous histories retain the same EMA recurrence; post-gap windows no longer inherit stale pre-gap values.
 - Added unit-test source `recursiveMarketContextIndicatorsResetAfterCandleHistoryGap`, comparing identical post-gap price histories preceded by different price regimes.
 - Static source/diff review only. Tests, Gradle, build, emulator/device and CI remain NOT RUN under the Phase 2 freeze.
+
+
+## M2 Model fit and approval time boundaries
+
+- Refined the temporal guard after tracing every label-consuming stage: optimizer rows, Platt calibration rows, validation residual calibration and the final approval holdout.
+- Backtest evaluation begins strictly after the latest label used by optimizer/calibration/validation. Live inference is only allowed at or after the latest label inspected by the approval holdout, preventing historical predictions from being presented as forward-looking when the model's approval decision already consumed later outcomes.
+- The holdout remains an approval gate; its reported backtest performance is conditional on passing that gate. This is explicitly recorded as a model-selection limitation, not described as an untouched independent test.
+- Static source/diff review only. All tests/build/runtime remain NOT RUN under the Phase 2 freeze.

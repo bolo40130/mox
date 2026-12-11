@@ -78,11 +78,16 @@ class MobileQuantModelTest {
     }
 
     @Test
-    fun predictionsAndBacktestsMustStartStrictlyAfterTrainingLabelWindow() {
-        assertFalse(MobileQuantModel.evaluationStartsAfterTrainingCutoff(10_000L, 9_999L))
-        assertFalse(MobileQuantModel.evaluationStartsAfterTrainingCutoff(10_000L, 10_000L))
-        assertTrue(MobileQuantModel.evaluationStartsAfterTrainingCutoff(10_000L, 10_001L))
-        assertFalse(MobileQuantModel.evaluationStartsAfterTrainingCutoff(0L, 10_001L))
+    fun predictionsAndBacktestsMustRespectFitAndApprovalTimeBoundaries() {
+        assertFalse(MobileQuantModel.evaluationStartsAfterModelFit(10_000L, 9_999L))
+        assertFalse(MobileQuantModel.evaluationStartsAfterModelFit(10_000L, 10_000L))
+        assertTrue(MobileQuantModel.evaluationStartsAfterModelFit(10_000L, 10_001L))
+        assertFalse(MobileQuantModel.evaluationStartsAfterModelFit(0L, 10_001L))
+
+        assertFalse(MobileQuantModel.predictionIsAfterApprovalEvaluation(9_999L, 10_000L))
+        assertTrue(MobileQuantModel.predictionIsAfterApprovalEvaluation(10_000L, 10_000L))
+        assertTrue(MobileQuantModel.predictionIsAfterApprovalEvaluation(10_001L, 10_000L))
+        assertFalse(MobileQuantModel.predictionIsAfterApprovalEvaluation(10_001L, 0L))
     }
 
     @Test
@@ -654,8 +659,10 @@ class MobileQuantModelTest {
         assertTrue(result.holdoutCalibrationError in 0.0..1.0)
         assertTrue(savedModel.getDouble("validationCalibrationError") in 0.0..1.0)
         assertTrue(savedModel.getDouble("holdoutCalibrationError") in 0.0..1.0)
-        assertEquals(13, savedModel.getInt("version"))
-        assertTrue(savedModel.getLong("trainingThroughCloseTime") > 0L)
+        assertEquals(14, savedModel.getInt("version"))
+        assertTrue(savedModel.getLong("modelFitThroughCloseTime") > 0L)
+        assertTrue(savedModel.getLong("holdoutEvaluatedThroughCloseTime") >=
+            savedModel.getLong("modelFitThroughCloseTime"))
         assertTrue(result.trainingUpRate in 0.0..1.0)
         assertTrue(result.calibrationUpRate in 0.0..1.0)
         assertTrue(result.validationUpRate in 0.0..1.0)
