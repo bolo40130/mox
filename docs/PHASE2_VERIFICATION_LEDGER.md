@@ -392,3 +392,6 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Backtest evaluation begins strictly after the latest label used by optimizer/calibration/validation. Live inference is only allowed at or after the latest label inspected by the approval holdout, preventing historical predictions from being presented as forward-looking when the model's approval decision already consumed later outcomes.
 - The holdout remains an approval gate; its reported backtest performance is conditional on passing that gate. This is explicitly recorded as a model-selection limitation, not described as an untouched independent test.
 - Follow-up static review confirmed both persisted cutoffs index the same sorted/deduplicated `ordered` candle list used to build sample indices; this avoids timestamp misassociation when the caller supplies unsorted input. Static source/diff review only. All tests/build/runtime remain NOT RUN under the Phase 2 freeze.
+
+
+- Follow-up input-boundary check applies the same funding-observation validation to live prediction as well as training and backtesting, so conflicting same-time funding rows cannot enter inference features through an alternate caller.

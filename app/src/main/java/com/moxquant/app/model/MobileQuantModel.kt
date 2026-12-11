@@ -1287,6 +1287,7 @@ object MobileQuantModel {
         val ordered = sorted.distinctBy { it.openTime }
         if (!validCandles(ordered) || !validCandles(otherAssetCandles) ||
             !hasRegularIntervals(otherAssetCandles)) return null
+        if (!hasValidFundingObservations(fundingRows)) return null
         val intervalMillis = inferIntervalMillis(ordered) ?: return null
         if (model.asset != asset || model.horizon != horizon || model.intervalMillis != intervalMillis) return null
         if (!hasPairedCandleAt(ordered.last().closeTime, otherAssetCandles, intervalMillis)) return null
