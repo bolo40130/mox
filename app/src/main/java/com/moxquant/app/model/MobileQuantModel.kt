@@ -1357,9 +1357,9 @@ object MobileQuantModel {
     internal fun mobileMarketContexts(candles: List<Candle>): List<MobileMarketContext> {
         if (candles.isEmpty()) return emptyList()
         val close = DoubleArray(candles.size) { candles[it].close }
-        val ema12 = ema(close, 12)
-        val ema26 = ema(close, 26)
-        val ema50 = ema(close, 50)
+        val ema12 = ema(candles, close, 12)
+        val ema26 = ema(candles, close, 26)
+        val ema50 = ema(candles, close, 50)
         val atr = DoubleArray(candles.size)
         for (i in 14 until candles.size) {
             var total = 0.0
@@ -1548,11 +1548,11 @@ object MobileQuantModel {
 
     private fun prepare(candles: List<Candle>, context: MobileContextFeatures): Indicators {
         val close = DoubleArray(candles.size) { candles[it].close }
-        val ema12 = ema(close, 12)
-        val ema26 = ema(close, 26)
-        val ema50 = ema(close, 50)
+        val ema12 = ema(candles, close, 12)
+        val ema26 = ema(candles, close, 26)
+        val ema50 = ema(candles, close, 50)
         val macd = DoubleArray(close.size) { ema12[it] - ema26[it] }
-        return Indicators(close, ema12, ema26, ema50, ema(macd, 9), context)
+        return Indicators(close, ema12, ema26, ema50, ema(candles, macd, 9), context)
     }
 
     private fun featureAt(candles: List<Candle>, i: Int, indicators: Indicators): DoubleArray? {
@@ -1638,12 +1638,27 @@ object MobileQuantModel {
         return featureVector.takeIf { values -> values.all { it.isFinite() } }
     }
 
-    private fun ema(values: DoubleArray, period: Int): DoubleArray {
+    /**
+     * Reset recursive indicators after a missing candle interval. A gap outside a
+     * selected sample's 50-bar window must not leave stale pre-gap EMA state in its
+     * otherwise-contiguous feature window.
+     */
+    private fun ema(candles: List<Candle>, values: DoubleArray, period: Int): DoubleArray {
         val output = DoubleArray(values.size)
         if (values.isEmpty()) return output
+        require(candles.size == values.size && period > 0)
+        val intervalMillis = inferIntervalMillis(candles)
         val alpha = 2.0 / (period + 1.0)
         output[0] = values[0]
-        for (i in 1 until values.size) output[i] = alpha * values[i] + (1.0 - alpha) * output[i - 1]
+        for (i in 1 until values.size) {
+            val contiguous = intervalMillis != null &&
+                candles[i].openTime - candles[i - 1].openTime == intervalMillis
+            output[i] = if (contiguous) {
+                alpha * values[i] + (1.0 - alpha) * output[i - 1]
+            } else {
+                values[i]
+            }
+        }
         return output
     }
 

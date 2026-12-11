@@ -36,6 +36,32 @@ class MobileQuantModelTest {
     }
 
     @Test
+    fun recursiveMarketContextIndicatorsResetAfterCandleHistoryGap() {
+        val interval = 300_000L
+        fun series(prefixPrice: Double): List<Candle> {
+            val prefix = (0 until 70).map { index ->
+                Candle(
+                    index * interval, prefixPrice, prefixPrice + 1.0, prefixPrice - 1.0,
+                    prefixPrice, 10.0, (index + 1) * interval - 1L
+                )
+            }
+            val suffix = (100 until 160).map { index ->
+                Candle(
+                    index * interval, 100.0, 101.0, 99.0, 100.0,
+                    10.0, (index + 1) * interval - 1L
+                )
+            }
+            return prefix + suffix
+        }
+
+        val ordinaryPrefix = MobileQuantModel.mobileMarketContexts(series(100.0)).last()
+        val extremePrefix = MobileQuantModel.mobileMarketContexts(series(1_000.0)).last()
+        assertEquals("RANGE", ordinaryPrefix.regime)
+        assertEquals("RANGE", extremePrefix.regime)
+        assertEquals(ordinaryPrefix.regime, extremePrefix.regime)
+    }
+
+    @Test
     fun trainingAndBacktestRejectConflictingFundingEventsButAllowExactDuplicates() {
         val valid = FundingObservation(10_000L, 0.0001, 50_000.0)
         assertTrue(MobileQuantModel.hasValidFundingObservations(emptyList()))

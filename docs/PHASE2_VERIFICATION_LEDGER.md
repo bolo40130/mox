@@ -375,3 +375,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Added one shared validation predicate used by both training and backtest. Exact duplicate rows from overlapping pages remain harmless; invalid/non-finite values and conflicting rate/mark pairs at the same event time now fail closed before model features or replay are calculated.
 - Added unit-test source `trainingAndBacktestRejectConflictingFundingEventsButAllowExactDuplicates` for exact duplicates, conflicting rates, invalid timestamps and non-finite Mark Price.
 - Static source/diff review only. Tests, Gradle, build, emulator/device and CI remain NOT RUN under the Phase 2 freeze.
+
+
+## M2 Reset recursive indicators across historical candle gaps
+
+- Static review found that sample admission correctly required each selected feature/label window to be contiguous, but the EMA12/26/50 and MACD signal arrays were calculated recursively across the entire history without resetting at gaps. A missing interval outside a selected row's 50-candle lookback could therefore carry stale pre-gap price state into an otherwise-valid post-gap feature or trend gate.
+- Updated model feature preparation and historical market-context snapshots to restart EMA state at every non-contiguous candle boundary. Contiguous histories retain the same EMA recurrence; post-gap windows no longer inherit stale pre-gap values.
+- Added unit-test source `recursiveMarketContextIndicatorsResetAfterCandleHistoryGap`, comparing identical post-gap price histories preceded by different price regimes.
+- Static source/diff review only. Tests, Gradle, build, emulator/device and CI remain NOT RUN under the Phase 2 freeze.
