@@ -59,6 +59,10 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                     replay.skippedReason, replay.hasMoreClosedFrames
                 )) Result.retry() else Result.success()
             }
+            // If automation was enabled while this one-time manual-position
+            // continuation was running, let the newly scheduled periodic worker
+            // take over rather than retrying this stale no-model request forever.
+            if (symbol == null && latestAccount.autoEnabled) return@withContext Result.success()
             if (latestAccount.autoSymbol != symbol) {
                 store.recordAutomationFailure("Automatic-trading symbol changed while the worker was running.", expectedAccountGeneration = accountGeneration)
                 return@withContext Result.retry()
@@ -91,7 +95,7 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 }
             }
             val now = System.currentTimeMillis()
-            val monitoredTickers = listOf("BTCUSDT", "ETHUSDT", symbol).distinct().mapNotNull { marketSymbol ->
+            val monitoredTickers = (listOf("BTCUSDT", "ETHUSDT") + listOfNotNull(symbol)).distinct().mapNotNull { marketSymbol ->
                 local.loadTicker(marketSymbol)?.takeIf { ticker ->
                     ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
                         now - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
@@ -130,11 +134,13 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             )
             throw cancelled
         } catch (failure: Exception) {
-            if (paper?.account()?.autoEnabled == true) {
-                paper.recordAutomationFailure(
-                    failure.message ?: failure.javaClass.simpleName,
-                    expectedAccountGeneration = workerGeneration
-                )
+            paper?.let { currentStore ->
+                if (currentStore.account()?.autoEnabled == true) {
+                    currentStore.recordAutomationFailure(
+                        failure.message ?: failure.javaClass.simpleName,
+                        expectedAccountGeneration = workerGeneration
+                    )
+                }
             }
             // Periodic automation must recover after transient network/data errors;
             // the ledger remains protected by transactional replay and generation checks.
