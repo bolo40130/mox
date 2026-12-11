@@ -267,6 +267,7 @@ private fun MoxApp() {
     }
     fun scheduleOfflineReplayContinuation() {
         val request = OneTimeWorkRequestBuilder<PaperTradingWorker>()
+            .setInputData(Data.Builder().putBoolean("replay_only", true).build())
             .setConstraints(
                 Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             )

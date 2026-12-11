@@ -31,8 +31,9 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 ?: return@withContext Result.success()
             val account = store.account() ?: return@withContext Result.success()
             workerGeneration = accountGeneration
+            val replayOnly = inputData.getBoolean("replay_only", false)
             val automationWasEnabled = account.autoEnabled
-            if (automationWasEnabled) {
+            if (automationWasEnabled && !replayOnly) {
                 store.recordAutomationStarted(expectedAccountGeneration = accountGeneration)
             }
             val symbol = if (automationWasEnabled) {
@@ -54,6 +55,14 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             // positions, but must never enter live AI trading or live mark settlement.
             val latestAccount = store.account()
                 ?: return@withContext Result.success()
+            // Foreground-triggered continuation work is replay-only even if the
+            // user enables automation while it is queued. The periodic worker owns
+            // live mark settlement, avoiding two independent jobs doing both.
+            if (replayOnly) {
+                return@withContext if (OfflineReplayPlanner.requiresOfflineReplayContinuation(
+                    replay.skippedReason, replay.hasMoreClosedFrames
+                )) Result.retry() else Result.success()
+            }
             if (!latestAccount.autoEnabled) {
                 return@withContext if (OfflineReplayPlanner.requiresOfflineReplayContinuation(
                     replay.skippedReason, replay.hasMoreClosedFrames
@@ -135,7 +144,9 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             throw cancelled
         } catch (failure: Exception) {
             paper?.let { currentStore ->
-                if (currentStore.account()?.autoEnabled == true) {
+                if (!inputData.getBoolean("replay_only", false) &&
+                    currentStore.account()?.autoEnabled == true
+                ) {
                     currentStore.recordAutomationFailure(
                         failure.message ?: failure.javaClass.simpleName,
                         expectedAccountGeneration = workerGeneration
