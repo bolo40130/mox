@@ -265,6 +265,18 @@ private fun MoxApp() {
             )
         }
     }
+    fun scheduleOfflineReplayContinuation() {
+        val request = OneTimeWorkRequestBuilder<PaperTradingWorker>()
+            .setConstraints(
+                Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "mox-offline-replay-continuation", ExistingWorkPolicy.KEEP, request
+        )
+    }
+
     suspend fun runOfflineReplayCatchUp() {
         replayCatchUpMutex.lock()
         try {
@@ -283,6 +295,7 @@ private fun MoxApp() {
             when {
                 result.skippedReason != null -> {
                     paperMessage = (if (isEnglish) "Offline settlement skipped: " else "离线结算暂未执行：") + result.skippedReason
+                    if (!account.autoEnabled) scheduleOfflineReplayContinuation()
                 }
                 result.hasMoreClosedFrames -> {
                     paperMessage = if (isEnglish) {
@@ -290,6 +303,9 @@ private fun MoxApp() {
                     } else {
                         "离线历史正在分批补算；完成全部历史 K 线前暂停实时结算。"
                     }
+                    // Manual positions still require historical risk/funding settlement
+                    // even when automatic AI trading is switched off.
+                    if (!account.autoEnabled) scheduleOfflineReplayContinuation()
                 }
                 result.framesProcessed > 0 -> {
                     val forced = if (result.forcedExitSymbols.isEmpty()) "" else

@@ -121,6 +121,11 @@ object OfflineReplayPlanner {
         return nextCursor
     }
 
+    fun requiresOfflineReplayContinuation(
+        skippedReason: String?,
+        hasMoreClosedFrames: Boolean
+    ): Boolean = skippedReason != null || hasMoreClosedFrames
+
     /** True when a bounded replay run has not yet reached the latest closed candle. */
     fun hasRemainingClosedFrames(
         processedThroughTime: Long,

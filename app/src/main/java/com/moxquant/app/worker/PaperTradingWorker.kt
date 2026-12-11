@@ -9,6 +9,7 @@ import com.moxquant.app.data.MarketRepository
 import com.moxquant.app.data.OfflineReplayCoordinator
 import com.moxquant.app.data.PaperTradingStore
 import com.moxquant.app.data.PAPER_MARK_PRICE_MAX_AGE_MILLIS
+import com.moxquant.app.data.OfflineReplayPlanner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,16 +31,18 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 ?: return@withContext Result.success()
             val account = store.account() ?: return@withContext Result.success()
             workerGeneration = accountGeneration
-            if (!account.autoEnabled) return@withContext Result.success()
-
-            store.recordAutomationStarted(expectedAccountGeneration = accountGeneration)
-            val symbol = account.autoSymbol?.takeIf { it.isNotBlank() }
-                ?: throw IllegalStateException("Automatic trading is enabled without a configured symbol.")
+            val automationWasEnabled = account.autoEnabled
+            if (automationWasEnabled) {
+                store.recordAutomationStarted(expectedAccountGeneration = accountGeneration)
+            }
+            val symbol = if (automationWasEnabled) {
+                account.autoSymbol?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Automatic trading is enabled without a configured symbol.")
+            } else null
             val local = LocalMarketStore(applicationContext)
-            val modelFile = File(
-                applicationContext.filesDir,
-                "models/" + symbol + "_1h_4.json"
-            )
+            val modelFile = symbol?.let {
+                File(applicationContext.filesDir, "models/" + it + "_1h_4.json")
+            }
             val marketApi = MarketApi()
             val repository = MarketRepository(marketApi, local)
             val replay = OfflineReplayCoordinator(repository, store, local).catchUp(
@@ -47,12 +50,14 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 horizon = 4,
                 expectedAccountGeneration = accountGeneration
             )
-            // The user may disable automation while historical replay is in flight.
-            // Re-read the persisted switch before any live settlement or retry decision.
+            // A disabled account still needs historical settlement for manual
+            // positions, but must never enter live AI trading or live mark settlement.
             val latestAccount = store.account()
-            if (latestAccount?.autoEnabled != true) {
-                store.recordAutomationStopped(expectedAccountGeneration = accountGeneration)
-                return@withContext Result.success()
+                ?: return@withContext Result.success()
+            if (!latestAccount.autoEnabled) {
+                return@withContext if (OfflineReplayPlanner.requiresOfflineReplayContinuation(
+                    replay.skippedReason, replay.hasMoreClosedFrames
+                )) Result.retry() else Result.success()
             }
             if (latestAccount.autoSymbol != symbol) {
                 store.recordAutomationFailure("Automatic-trading symbol changed while the worker was running.", expectedAccountGeneration = accountGeneration)
@@ -62,7 +67,9 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             // Do not settle a newer mark price on top of an unresolved historical
             // interval: that would move the ledger past its checkpoint and make a
             // later replay non-chronological or duplicate a risk exit.
-            if (replay.skippedReason != null || replay.hasMoreClosedFrames) {
+            if (OfflineReplayPlanner.requiresOfflineReplayContinuation(
+                replay.skippedReason, replay.hasMoreClosedFrames
+            )) {
                 val reason = replay.skippedReason
                     ?: "Historical replay is continuing in bounded batches; live settlement is paused until every closed candle is processed."
                 store.recordAutomationFailure(reason, expectedAccountGeneration = accountGeneration)
@@ -112,7 +119,9 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             }
             // The coordinator owns AI decisions for every fully closed 1h bar.
             // No second live forecast is run for a candle already represented by the replay watermark.
-            store.recordAutomationSucceeded(expectedAccountGeneration = accountGeneration)
+            if (latestAccount.autoEnabled) {
+                store.recordAutomationSucceeded(expectedAccountGeneration = accountGeneration)
+            }
             Result.success()
         } catch (cancelled: CancellationException) {
             paper?.recordAutomationInterrupted(
@@ -121,10 +130,12 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
             )
             throw cancelled
         } catch (failure: Exception) {
-            paper?.recordAutomationFailure(
-                failure.message ?: failure.javaClass.simpleName,
-                expectedAccountGeneration = workerGeneration
-            )
+            if (paper?.account()?.autoEnabled == true) {
+                paper.recordAutomationFailure(
+                    failure.message ?: failure.javaClass.simpleName,
+                    expectedAccountGeneration = workerGeneration
+                )
+            }
             // Periodic automation must recover after transient network/data errors;
             // the ledger remains protected by transactional replay and generation checks.
             Result.retry()

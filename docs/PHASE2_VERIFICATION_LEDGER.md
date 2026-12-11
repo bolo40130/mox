@@ -426,3 +426,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Added unit-test source for funding and OI pages covering valid windows, lower/upper-bound violations, reversed order and duplicate timestamps.
 - Static source/diff review only. All tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
 
+## M5/M6 Offline replay continuation when automatic trading is disabled
+
+- Static lifecycle review found that the periodic paper worker returned immediately when `autoEnabled=false`, while foreground startup/page entry only performed one bounded replay invocation. If manual positions remained open and the outage exceeded the 5,000-frame invocation cap, remaining history had no reliable automatic continuation path unless the user re-entered the page.
+- The paper worker now runs historical replay for disabled accounts too. In that mode it does not load an AI model, perform live mark settlement, or record automation-success/failure status; it retries only while history is blocked or more closed frames remain, and exits successfully once replay is complete.
+- Foreground replay now schedules unique, network-constrained one-time continuation work for disabled accounts when a batch remains or history is blocked. WorkManager's unique KEEP policy prevents duplicate continuation chains; each retry resumes from the committed replay checkpoint. The existing periodic worker remains responsible for automatic-enabled accounts.
+- Added a pure planner helper and unit-test source covering continuation decisions for remaining frames, blocked history, and completion.
+- Static source/diff review only. All tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
+

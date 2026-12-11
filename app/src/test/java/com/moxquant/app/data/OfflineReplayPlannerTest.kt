@@ -19,6 +19,13 @@ class OfflineReplayPlannerTest {
         )
 
     @Test
+    fun offlineReplayRetriesForRemainingFramesOrBlockedHistoryEvenWhenAutomationIsDisabled() {
+        assertTrue(OfflineReplayPlanner.requiresOfflineReplayContinuation(null, true))
+        assertTrue(OfflineReplayPlanner.requiresOfflineReplayContinuation("missing history", false))
+        assertFalse(OfflineReplayPlanner.requiresOfflineReplayContinuation(null, false))
+    }
+
+    @Test
     fun historicalPaginationMustAdvanceOrFailClosed() {
         assertEquals(101L, OfflineReplayPlanner.nextHistoryPageCursor(100L, 101L))
         assertThrows(IllegalArgumentException::class.java) {
