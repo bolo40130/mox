@@ -88,6 +88,11 @@ class MobileQuantModelTest {
         assertTrue(MobileQuantModel.predictionIsAfterApprovalEvaluation(10_000L, 10_000L))
         assertTrue(MobileQuantModel.predictionIsAfterApprovalEvaluation(10_001L, 10_000L))
         assertFalse(MobileQuantModel.predictionIsAfterApprovalEvaluation(10_001L, 0L))
+
+        assertFalse(MobileQuantModel.backtestStartsAfterModelApproval(10_000L, 12_000L, 11_999L))
+        assertTrue(MobileQuantModel.backtestStartsAfterModelApproval(10_000L, 12_000L, 12_000L))
+        assertTrue(MobileQuantModel.backtestStartsAfterModelApproval(10_000L, 12_000L, 12_001L))
+        assertFalse(MobileQuantModel.backtestStartsAfterModelApproval(10_000L, 12_000L, 10_001L))
     }
 
     @Test

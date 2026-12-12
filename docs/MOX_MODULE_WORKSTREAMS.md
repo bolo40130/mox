@@ -382,7 +382,7 @@ Required fields for future entries:
 ## 7. Immediate work queue
 
 1. M1: audit REST/WebSocket source freshness and market-cache coverage boundaries.
-2. M2: map model public contracts and backtest/forecast test gaps; preserve causal/no-lookahead behavior.
+2. M2: finish bounded model artifact/forecast/backtest lifecycle review and preserve causal/no-lookahead plus approval-holdout boundaries.
 3. M3: static closeout complete; keep its test inventory frozen unless Phase 3/4 exposes a concrete failure.
 4. M4: static accounting/migration review complete; freeze its test inventory and reopen only for concrete Phase 3/4 failures.
 5. M5: cross-check replay ordering, checkpoint atomicity, missing-history fail-closed and idempotency.
@@ -420,3 +420,8 @@ This is partial static-review progress, not M7 completion. UI tests, Gradle task
 The current detached candidate 3ae8266bb7da89a261e2cdabcaa1b72c1a2af410 is NOT READY for Phase 3. M1–M8 all have bounded implementation/review work remaining; the most advanced lanes are M4 (ledger invariants/migrations) and M7 (primary UI/data presentation), but neither has runtime evidence. M8 configuration is statically aligned around Gradle 8.9, AGP 8.7.3 and JDK 17; release signing remains undecided because no release signing configuration is declared.
 
 Do not infer Phase 3 authorization from this readiness note. The freeze remains active. Before transition, close the M1–M6 static audit items, finish M7's UI interaction/state/error/test mapping, prepare the changed-file → test-target matrix, choose the device-test APK/signing path, and record an immutable candidate tree. User approval/explicit phase transition is still required.
+
+
+## M2 approval-holdout boundary review (2026-12-12)
+
+The bounded model lifecycle review found and corrected one real mismatch: backtest admission now requires the first evaluation signal to be later than the model-fit cutoff and no earlier than the holdout approval-evaluation cutoff, matching the live prediction rule. The existing time-boundary test was extended in place; no additional test method was created. Static review only; tests remain NOT RUN. The broader M2 lane remains PARTIAL until the remaining model artifact/forecast/backtest lifecycle and changed-file → existing-test mapping are closed.

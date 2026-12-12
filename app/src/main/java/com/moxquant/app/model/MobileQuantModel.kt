@@ -192,6 +192,17 @@ object MobileQuantModel {
     ): Boolean = holdoutEvaluatedThroughCloseTime > 0L &&
         sourceCloseTime >= holdoutEvaluatedThroughCloseTime
 
+    /** Backtests must start after both model fitting and the holdout approval decision. */
+    internal fun backtestStartsAfterModelApproval(
+        modelFitThroughCloseTime: Long,
+        holdoutEvaluatedThroughCloseTime: Long,
+        evaluationSignalCloseTime: Long
+    ): Boolean = evaluationStartsAfterModelFit(
+        modelFitThroughCloseTime, evaluationSignalCloseTime
+    ) && predictionIsAfterApprovalEvaluation(
+        evaluationSignalCloseTime, holdoutEvaluatedThroughCloseTime
+    )
+
     /** Match live forecast approval to the stricter backtest entry contract. */
     internal fun approvalGateReasons(
         edgeApproved: Boolean,
@@ -1026,10 +1037,11 @@ object MobileQuantModel {
         val holdoutStart = (samples.size * .85).toInt().coerceAtLeast(calibrationEnd + horizon + 50)
         if (holdoutStart >= samples.size) return null
         val firstHoldoutSignalCloseTime = ordered[samples[holdoutStart].candleIndex].closeTime
-        if (!evaluationStartsAfterModelFit(
-                model.modelFitThroughCloseTime, firstHoldoutSignalCloseTime
-            )
-        ) return null
+        if (!backtestStartsAfterModelApproval(
+                model.modelFitThroughCloseTime,
+                model.holdoutEvaluatedThroughCloseTime,
+                firstHoldoutSignalCloseTime
+            )) return null
         val firstWindow = backtestExecutionWindow(
             samples[holdoutStart].candleIndex, horizon, ordered.size
         ) ?: return null
