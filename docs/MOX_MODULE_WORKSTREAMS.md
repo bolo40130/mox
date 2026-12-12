@@ -381,8 +381,8 @@ Required fields for future entries:
 
 ## 7. Immediate work queue
 
-1. M1: close the bounded REST/WebSocket freshness and cache-coverage review, including monotonic ticker persistence.
-2. M2: finish bounded model artifact/forecast/backtest lifecycle review and preserve causal/no-lookahead plus approval-holdout boundaries.
+1. M1: static closeout complete; keep the test inventory frozen unless Phase 3/4 exposes a concrete failure.
+2. M2: static closeout complete; keep the test inventory frozen unless Phase 3/4 exposes a concrete failure.
 3. M3: static closeout complete; keep its test inventory frozen unless Phase 3/4 exposes a concrete failure.
 4. M4: static accounting/migration review complete; freeze its test inventory and reopen only for concrete Phase 3/4 failures.
 5. M5: cross-check replay ordering, checkpoint atomicity, missing-history fail-closed and idempotency.
@@ -430,3 +430,14 @@ The bounded model lifecycle review found and corrected one real mismatch: backte
 ## M1 monotonic ticker-cache persistence review (2026-12-12)
 
 REST refresh and WebSocket persistence can complete out of order. The ticker cache now performs a Room-transactional timestamp comparison before replacing a stored snapshot, preventing an older exchange Mark Price timestamp from regressing cache freshness. The existing LocalMarketStore instrumentation class was extended with one regression case; no new test class was added. Static review only; tests remain NOT RUN. M1 remains PARTIAL pending the remaining bounded end-to-end cache/stream coverage review.
+
+
+## M1/M2 Phase 2 static closeout and frozen test map (2026-12-12)
+
+M1 static review covers REST/WS source timestamps, callback identity, pagination/range checks, synchronized trade/Mark Price history, cache validation and monotonic ticker persistence. M2 static review covers chronological model fitting/approval cutoffs, artifact validation, causal context joins, paired-market continuity, feature normalization, forecast/backtest timing and entry-price consistency. Both lanes are STATIC REVIEW COMPLETE — runtime pending; test inventories are frozen.
+
+Changed-file → test-target mapping:
+- M1 market API/repository/stream/cache files → MarketStreamClientTest, MarketCacheValidationTest, OfflineReplayPlannerTest, LocalMarketStoreInstrumentedTest.
+- M2 MobileContextBuilder.kt → MobileContextBuilderTest; MobileQuantModel.kt → MobileQuantModelTest; shared funding/news normalizers in OfflineReplayPlanner.kt → OfflineReplayPlannerTest.
+
+All mapped targets remain NOT RUN. Do not expand these inventories unless Phase 3/4 reveals a concrete regression or a newly confirmed high-risk gap.

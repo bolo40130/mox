@@ -222,8 +222,8 @@ Candidate inspected: `9a1c848eb915184ad042103e73571e7ce3c72c26`. This remains a 
 
 | Module | Current readiness | Evidence / remaining blocker |
 |---|---|---|
-| M1 Market data | PARTIAL | REST/WS timestamp and pagination guards, cache-boundary validation for trade/Mark Price candles, ticker, funding and OI, plus news cache/model validation and deduplication have source and regression coverage. Full end-to-end freshness, coverage and concurrent refresh review remains open. |
-| M2 Model | PARTIAL | Chronological split, model-fit/approval cutoffs, causal observation timing, EMA gap resets, funding/news duplicate normalization and feature-window fixes have source coverage. Full optimizer/artifact/forecast/backtest lifecycle and causal test-map review remain open. |
+| M1 Market data | STATIC REVIEW COMPLETE — runtime pending | REST/WS exchange timestamps, callback generation, pagination, trade/Mark Price synchronization, cache validation, funding/OI/news inputs and monotonic ticker persistence reviewed. Test inventory frozen; tests NOT RUN. |
+| M2 Model | STATIC REVIEW COMPLETE — runtime pending | Chronological optimizer/calibration/validation/holdout separation, artifact schema/finite-value validation, causal feature joins, paired-history gaps, forecast/backtest execution timing and approval-holdout cutoff reviewed. Test inventory frozen; tests NOT RUN. |
 | M3 Risk | STATIC REVIEW COMPLETE — runtime pending | Caller-to-ledger order sizing, fee/margin checks, leverage/exposure caps, liquidation and fee arithmetic reviewed. Test inventory frozen; tests NOT RUN. |
 | M4 Ledger | STATIC REVIEW COMPLETE — runtime pending | Cash/fee/funding reconciliation, position-cycle lifecycle, funding cursor/event chronology, forced exits, summary/snapshot calculations and v1–v12 migration chain reviewed. Test inventory frozen; tests NOT RUN. |
 | M5 Replay | PARTIAL | Atomic batch/checkpoint, funding cursor ordering and bounded replay continuation reviewed. Full live/replay transition and failure-injection matrix remains open. |
@@ -231,7 +231,7 @@ Candidate inspected: `9a1c848eb915184ad042103e73571e7ce3c72c26`. This remains a 
 | M7 UI | PARTIAL, advanced | Navigation and primary actions traced; account PnL labels, fresh per-position mark/uPnL and ledger-backed fill history added. Full page-state/error/loading/accessibility, process-restoration and UI-test map remain open; no runtime evidence. |
 | M8 Build/release | PARTIAL, static configuration | AGP 8.7.3 / Gradle wrapper 8.9 / Kotlin 2.0.21 / KSP 2.0.21-1.0.28 / JDK target 17 appear aligned by static inspection. compileSdk/targetSdk 35, minSdk 26. No explicit release signing config found; device-test APK path and release signing policy remain open. |
 
-Phase 3 is **NOT READY**. Remaining work is bounded but cross-module: finish M1/M2 end-to-end review, M5/M6 recovery matrix, M7 interaction/state/error/test mapping, M8 APK/signing preparation, and independent QA's changed-file → test-target map. All test sources remain NOT RUN; all Gradle/build/lint/CI/APK/emulator/device checks remain NOT RUN under the active freeze. Explicit phase transition is required before execution.
+Phase 3 is **NOT READY**. M1/M2 static review is now closed with frozen test inventories; their runtime evidence remains pending. Remaining work is bounded but cross-module: finish M5/M6 recovery matrix, M7 interaction/state/error/test mapping, M8 APK/signing preparation, and independent QA's changed-file → test-target map. All test sources remain NOT RUN; all Gradle/build/lint/CI/APK/emulator/device checks remain NOT RUN under the active freeze. Explicit phase transition is required before execution.
 
 ## M6 cancellation propagation fix
 
@@ -494,3 +494,16 @@ A bounded concurrency review found that REST refreshes and WebSocket updates bot
 ## M2 Trim validated news asset tags during feature selection (2026-12-12)
 
 The bounded feature-input review found a mismatch between validation and consumption: news normalization accepted harmless surrounding whitespace in comma-separated asset tags, but feature selection compared untrimmed tokens. A valid row tagged `BTC, ETH` was therefore omitted from ETH model context. Feature selection now trims each token before matching. The existing news deduplication/context test was extended and renamed to cover both deduplication and whitespace-tolerant asset selection; no new test method was added. Static source/diff review only; tests remain NOT RUN. M2 remains PARTIAL pending final artifact/backtest lifecycle and test-map closeout.
+
+
+## M1/M2 bounded static-review closeout and test map (2026-12-12)
+
+M1 static review is closed for Phase 2: REST Mark Price exchange-time freshness, WebSocket callback/socket identity and event-time monotonicity, stale-spread invalidation, history pagination and range validation, synchronized trade/Mark Price replay coverage, cache-boundary validation, and transactional monotonic ticker persistence were reviewed. The out-of-order REST/stream cache overwrite was corrected. No further M1 test additions are planned.
+
+M2 static review is closed for Phase 2: chronological optimizer/calibration/validation/holdout construction and purging, model-fit and approval-holdout timestamps, model v14 feature-schema and finite-array/scalar validation, fail-closed artifact loading, causal context joins, paired-market continuity/EMA resets, funding/news deduplication, news asset-tag trimming, forecast/backtest entry-price rebasing and trade-price/Mark Price separation, and backtest approval-holdout admission were reviewed. The backtest approval boundary and whitespace-tag selection defects were corrected. No further M2 test additions are planned.
+
+Changed-file → existing/new test-target map:
+- M1 `MarketApi.kt`, `MarketRepository.kt`, `MarketStreamClient.kt`, `LocalMarketStore.kt` → `MarketStreamClientTest`, `MarketCacheValidationTest`, `OfflineReplayPlannerTest`, and `LocalMarketStoreInstrumentedTest` (including `olderTickerSnapshotCannotOverwriteNewerExchangeMarkTimestamp`).
+- M2 `MobileContextBuilder.kt` → `MobileContextBuilderTest` (including the existing news-deduplication test extended for whitespace tags); `MobileQuantModel.kt` → `MobileQuantModelTest` (including the existing fit/approval-boundary test extended for backtests); shared funding/news normalization in `OfflineReplayPlanner.kt` → `OfflineReplayPlannerTest`.
+
+These are static-review conclusions only. All mapped tests remain NOT RUN; no PASS or runtime claim is made. M1/M2 test inventories are frozen and will reopen only for a concrete Phase 3/4 failure or a newly confirmed high-risk defect.
