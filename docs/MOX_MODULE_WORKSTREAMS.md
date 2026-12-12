@@ -466,7 +466,7 @@ The News page's asset filter now trims comma-separated BTC/ETH tags before match
 
 All six navigation destinations and primary page actions are wired to real state transitions, local persistence, network sync, model operations or paper-ledger actions. Settings and account persistence paths were traced; loading/error/empty and busy/duplicate-submit states are present. The News BTC/ETH filter now trims asset tags. MainActivity remains a single-owner file and will not be split during this integration pass.
 
-There is no dedicated Compose UI test harness in the current test dependencies. Domain callbacks reuse MobileQuantModelTest, OfflineReplayPlannerTest and PaperTradingStoreInstrumentedTest; navigation, screen state, translation, scrolling, accessibility and process restoration require manual Phase 3/4 device acceptance. M7 static review is complete, UI runtime pending, and test scope frozen.
+The Compose UI test JUnit4 dependency is present, but no Compose UI test source class currently exists. Domain callbacks reuse MobileQuantModelTest, OfflineReplayPlannerTest and PaperTradingStoreInstrumentedTest; navigation, screen state, translation, scrolling, accessibility and process restoration require manual Phase 3/4 device acceptance. M7 static review is complete, UI runtime pending, and test scope frozen.
 
 
 ## M8 static preparation and APK path (2026-12-12)
