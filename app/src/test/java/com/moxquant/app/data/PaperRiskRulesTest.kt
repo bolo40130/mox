@@ -588,9 +588,9 @@ class PaperRiskRulesTest {
         assertThrows(IllegalArgumentException::class.java) {
             PaperRiskRules.adjustPosition(
                 currentQuantity = 1.0, averageEntry = 100.0, currentLeverage = 200.0,
-                isolatedMargin = 0.5, accumulatedFunding = 0.0,
+                isolatedMargin = 0.1, accumulatedFunding = 0.0,
                 signedDelta = 1.0, executionPrice = 100.0, requestedLeverage = 200.0,
-                feesEnabled = true, openFeeRate = 0.005, closeFeeRate = 0.0
+                feesEnabled = true, openFeeRate = 0.006, closeFeeRate = 0.0
             )
         }
     }
