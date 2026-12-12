@@ -1,6 +1,6 @@
 # MOX Quant — Phase 2 Verification Ledger
 
-Date: 2026-12-10
+Date: 2026-12-12
 Baseline commit: be5cee267d9dabee767ab66fc780d2bf1eec88c1
 State: Phase 2 parallel development; runtime verification remains frozen.
 
@@ -216,41 +216,22 @@ The v11→v12 funding-cycle migration regression test was checked against the cu
 
 - M7 settings-page static review: clarified the hard-coded ROG Phone 7 / Snapdragon 8 Gen 2 entry as the target device rather than implying the app dynamically detected the handset. Language, history-range persistence and sync controls are wired to app state/preferences/repository actions; runtime persistence remains unverified.
 
-## Phase 2 near-end readiness snapshot — 2026-12-10
+## Phase 2 near-end readiness snapshot — 2026-12-12
 
-Candidate inspected: 3ae8266bb7da89a261e2cdabcaa1b72c1a2af410. This is a static readiness assessment only; it does not open Phase 3.
+Candidate inspected: `9a1c848eb915184ad042103e73571e7ce3c72c26`. This remains a detached static-review chain; it does not open Phase 3 or move any branch reference.
 
 | Module | Current readiness | Evidence / remaining blocker |
 |---|---|---|
-| M1 Market data | PARTIAL | WebSocket stale-callback race and cache-vs-live status fixes have regression source. REST/WS freshness propagation, cache coverage and concurrent refresh behavior still need complete source review. |
-| M2 Model | PARTIAL | Chronological split and feature-window fixes reviewed; optimizer, artifact compatibility, forecast and backtest lifecycle still need full audit. |
-| M3 Risk | PARTIAL | Finite-overflow guards and key risk paths reviewed; full caller-to-ledger formula and boundary matrix still open. |
+| M1 Market data | PARTIAL | REST/WS timestamp and pagination guards, cache-boundary validation for trade/Mark Price candles, ticker, funding and OI, plus news cache/model validation and deduplication have source and regression coverage. Full end-to-end freshness, coverage and concurrent refresh review remains open. |
+| M2 Model | PARTIAL | Chronological split, model-fit/approval cutoffs, causal observation timing, EMA gap resets, funding/news duplicate normalization and feature-window fixes have source coverage. Full optimizer/artifact/forecast/backtest lifecycle and causal test-map review remain open. |
+| M3 Risk | PARTIAL | Finite-overflow guards and key liquidation/fee paths reviewed; full caller-to-ledger formula and leverage/maintenance/funding/fee boundary matrix remain open. |
 | M4 Ledger | PARTIAL, advanced | Migration funding invariant, decision identity, funding cash overflow, summary validation and cycle reconciliation received focused review and test-source coverage. Full schema-version, transaction and event-path audit remains open. |
-| M5 Replay | PARTIAL | Atomic batch/checkpoint and several boundary fixes reviewed. Funding cursor semantics across live/replay transitions and complete failure-injection coverage remain open. |
-| M6 Lifecycle | PARTIAL | Startup catch-up and mutex serialization fixed in source. Process-death, WorkManager transition and interrupted-worker recovery still need complete review. |
-| M7 UI | PARTIAL, advanced | Navigation dispatch and primary actions traced; account PnL labels, fresh per-position mark/uPnL and ledger-backed fill history added. Full page-state/error/loading/accessibility and UI-test map remain open; no runtime evidence. |
-| M8 Build/release | PARTIAL, static configuration | AGP 8.7.3 / Gradle wrapper 8.9 / Kotlin 2.0.21 / KSP 2.0.21-1.0.28 / JDK target 17 appear version-aligned by static inspection. compileSdk/targetSdk 35, minSdk 26. INTERNET and ACCESS_NETWORK_STATE only. No explicit release signing config found; release signing/artifact policy must be decided before final release APK. |
+| M5 Replay | PARTIAL | Atomic batch/checkpoint, funding cursor ordering and bounded replay continuation reviewed. Full live/replay transition and failure-injection matrix remains open. |
+| M6 Lifecycle | PARTIAL | Startup catch-up, mutex serialization, replay-only continuation and worker cancellation paths reviewed. Process-death, WorkManager transition and interrupted-worker recovery matrix remains open. |
+| M7 UI | PARTIAL, advanced | Navigation and primary actions traced; account PnL labels, fresh per-position mark/uPnL and ledger-backed fill history added. Full page-state/error/loading/accessibility, process-restoration and UI-test map remain open; no runtime evidence. |
+| M8 Build/release | PARTIAL, static configuration | AGP 8.7.3 / Gradle wrapper 8.9 / Kotlin 2.0.21 / KSP 2.0.21-1.0.28 / JDK target 17 appear aligned by static inspection. compileSdk/targetSdk 35, minSdk 26. No explicit release signing config found; device-test APK path and release signing policy remain open. |
 
-### M8 static build preparation
-
-- Wrapper distribution is Gradle 8.9; AGP 8.7.3 expects the Gradle 8.9 line. JDK 17 is configured for Java and Kotlin compilation.
-- The app has a debug variant with .debug application ID suffix and a release variant with R8 minification enabled. No signingConfig is declared for release in the reviewed app Gradle file.
-- For first physical-device acceptance, a debug APK built by the standard Android debug signing flow is sufficient; a distributable release APK requires a deliberate signing-key plan. No signing secret or keystore should be committed to Git.
-- ProGuard currently keeps the full com.moxquant.app.data package. This is conservative but broad; inspect minified release behavior and narrow only if a verified safe change is justified.
-- Manifest has launcher activity exported as required and only INTERNET / ACCESS_NETWORK_STATE permissions; cleartext traffic and app backup are disabled.
-- Wrapper properties and Gradle scripts were inspected as text only. No wrapper execution, dependency resolution, Gradle task, build, lint or artifact inspection occurred.
-
-### Phase 3 near-end entry gate
-
-NOT READY — do not open Phase 3 yet.
-
-Reasons:
-1. M1–M6 each retain material source-audit items in data quality, model lifecycle, risk-to-ledger integration, schema/transaction coverage, replay cursor semantics and worker interruption handling.
-2. M7 still lacks a complete UI interaction/state/error matrix and runtime acceptance.
-3. M8 still needs a documented signing choice for the final release artifact and a complete changed-file → test-target map.
-4. Test sources exist for many high-risk paths, but their execution is intentionally NOT RUN; the integration candidate and its exact verification fingerprint have not been frozen.
-
-No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolution, lint, builds, emulator/device runs, CI/Actions remain NOT RUN and prohibited. No refs were moved, no push/merge performed.
+Phase 3 is **NOT READY**. Remaining work is bounded but cross-module: finish M1/M2 end-to-end review, M3 risk matrix, M4 transaction/schema audit, M5/M6 recovery matrix, M7 interaction/state/error/test mapping, M8 APK/signing preparation, and independent QA's changed-file → test-target map. All test sources remain NOT RUN; all Gradle/build/lint/CI/APK/emulator/device checks remain NOT RUN under the active freeze. Explicit phase transition is required before execution.
 
 ## M6 cancellation propagation fix
 
