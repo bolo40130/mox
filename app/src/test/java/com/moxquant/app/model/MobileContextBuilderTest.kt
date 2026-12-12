@@ -266,7 +266,7 @@ class MobileContextBuilderTest {
 
 
     @Test
-    fun duplicateNewsIdsDoNotReweightModelContextFeatures() {
+    fun newsIdsDeduplicateAndAssetTagsIgnoreSurroundingWhitespace() {
         val candles = listOf(
             Candle(1_000L, 100.0, 101.0, 99.0, 100.0, 10.0, 1_299L),
             Candle(2_000L, 100.0, 102.0, 99.0, 101.0, 12.0, 2_299L),
@@ -282,6 +282,12 @@ class MobileContextBuilderTest {
         )
         assertEquals(once.newsCount1h.last(), duplicated.newsCount1h.last(), 0.0)
         assertEquals(once.newsSentiment1h.last(), duplicated.newsSentiment1h.last(), 0.0)
+        val spacedAssetTags = news.map { it.copy(assets = "BTC, ETH") }
+        val ethContext = MobileContextBuilder.build(
+            candles, "ETH", emptyList(), emptyList(), spacedAssetTags
+        )
+        assertEquals(1.0, ethContext.newsCount1h.last(), 0.0)
+        assertEquals(0.8, ethContext.newsSentiment1h.last(), 0.0)
     }
 
 

@@ -65,8 +65,8 @@ object MobileContextBuilder {
         val oi = OfflineReplayPlanner.validateUniqueOpenInterestObservations(openInterestRows)
         var oiIndex = -1
         var oiLagIndex = -1
-        val news = OfflineReplayPlanner.normalizeNewsObservations(newsRows).filter {
-            it.assets.split(",").contains(asset)
+        val news = OfflineReplayPlanner.normalizeNewsObservations(newsRows).filter { row ->
+            row.assets.split(",").any { it.trim() == asset }
         }
         val newsPrefix = DoubleArray(news.size + 1)
         for (i in news.indices) newsPrefix[i + 1] = newsPrefix[i] + news[i].sentimentScore
