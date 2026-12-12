@@ -525,3 +525,8 @@ Changed-file → existing/new test-target map:
 - M6 `PaperTradingWorker.kt`, `MarketSyncWorker.kt`, `NewsSyncWorker.kt`, and `MainActivity.kt` → `OfflineReplayPlannerTest.offlineReplayContinuationDecisionRetriesUntilHistoryIsComplete` (extended for replay-only scheduling policy) and `PaperTradingStoreInstrumentedTest` worker-generation/status cases. There is no dedicated WorkManager worker test harness in the current test dependencies; end-to-end scheduler/cancellation behavior remains a Phase 3/4 runtime acceptance item, not a claimed automated PASS.
 
 All mapped tests remain NOT RUN. M5/M6 inventories are frozen and reopen only for concrete Phase 3/4 failures or a newly confirmed high-risk defect.
+
+
+## M7 News asset-filter whitespace correction (2026-12-12)
+
+Static UI review found the News page's BTC/ETH filter compared raw comma-separated asset tokens, while the cache/model validator permits surrounding whitespace. A valid `BTC, ETH` row could therefore be omitted from the ETH news list even though it was accepted by the cache and model context. NewsPage now trims tokens before matching, consistent with MobileContextBuilder. This is a focused UI correction; no new UI test class was added because the current project has no Compose UI test harness. Static review only; UI/runtime validation remains NOT RUN.

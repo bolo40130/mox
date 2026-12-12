@@ -1904,8 +1904,8 @@ private fun NewsPage(
     var translationError by remember { mutableStateOf<String?>(null) }
     var filter by remember { mutableStateOf("ALL") }
     var linkMessage by remember { mutableStateOf<String?>(null) }
-    val visible = items.filter {
-        filter == "ALL" || it.assets.split(",").contains(filter)
+    val visible = items.filter { item ->
+        filter == "ALL" || item.assets.split(",").any { it.trim() == filter }
     }
     Column(modifier.fillMaxSize().background(Bg).verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {

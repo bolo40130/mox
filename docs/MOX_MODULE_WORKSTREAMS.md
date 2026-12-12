@@ -387,7 +387,7 @@ Required fields for future entries:
 4. M4: static accounting/migration review complete; freeze its test inventory and reopen only for concrete Phase 3/4 failures.
 5. M5: static closeout complete; keep the test inventory frozen unless Phase 3/4 exposes a concrete failure.
 6. M6: static closeout complete; keep the test inventory frozen; verify WorkManager scheduling/cancellation during Phase 3/4 runtime acceptance.
-7. M7: split the large UI source conceptually into page/state ownership areas before any file extraction; ensure all controls have real callbacks and persisted effects.
+7. M7: complete the bounded page/state/error and interaction audit, then freeze UI scope and prepare Phase 3/4 manual acceptance; do not extract MainActivity during this integration pass.
 8. M8: prepare build and artifact inspection commands/checklist without executing them.
 9. QA: independently review each lane's full diff and maintain the verification ledger.
 
@@ -455,3 +455,8 @@ M5 and M6 are STATIC REVIEW COMPLETE — runtime pending. M5 covers synchronized
 M5 test targets: OfflineReplayPlannerTest; PaperTradingStoreInstrumentedTest transaction rollback, duplicate-batch and stale-generation cases. M6 test targets: the existing OfflineReplayPlannerTest continuation-policy case (extended in place) and PaperTradingStoreInstrumentedTest worker-generation/status cases. No dedicated WorkManager test harness is currently configured; scheduler/cancellation integration remains a Phase 3/4 runtime acceptance item.
 
 All mapped tests remain NOT RUN. Both module inventories are frozen; do not add more tests absent a concrete runtime failure or high-risk gap.
+
+
+## M7 News filter consistency correction (2026-12-12)
+
+The News page's asset filter now trims comma-separated BTC/ETH tags before matching, consistent with cache validation and model feature selection. The bounded static UI audit confirms six navigation destinations map to real page composables; primary page controls are wired to state changes, persisted preferences, repository sync, model train/predict/backtest, or paper-ledger actions. The large MainActivity remains a single-owner file; no extraction is planned before integration. UI state/error/loading and real-device interaction acceptance remain pending Phase 3/4.
