@@ -14,12 +14,137 @@ class MarketRepository(
         return history
     }
 
+    /**
+     * Downloads and persists historical mark-price OHLC for offline risk replay.
+     * This data is intentionally stored separately from trade-price candles.
+     */
+    /**
+     * Backfills the bounded pre-replay trade-candle context needed for deterministic
+     * historical inference. The final context candle may close after a non-aligned
+     * checkpoint, but must be fully closed before the first replay frame begins.
+     */
+    suspend fun syncReplayContextHistory(
+        symbol: String,
+        interval: String,
+        checkpointTime: Long,
+        lookbackBars: Int = 800
+    ): List<Candle> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(checkpointTime > 0L && lookbackBars in 60..5_000)
+        val intervalMillis = when (interval) {
+            "1h" -> 3_600_000L
+            else -> throw IllegalArgumentException("Unsupported replay context interval: $interval")
+        }
+        val startIndex = (checkpointTime / intervalMillis - lookbackBars - 1L).coerceAtLeast(0L)
+        val startTime = Math.multiplyExact(startIndex, intervalMillis)
+        val endExclusive = OfflineReplayPlanner.replayContextEndExclusive(
+            checkpointTime, intervalMillis
+        )
+        val expectedLastOpen = Math.subtractExact(endExclusive, intervalMillis)
+        val downloaded = api.fetchHistoricalCandlesBetween(
+            symbol, interval, startTime, endExclusive
+        )
+        val rows = OfflineReplayPlanner.validateContextHistory(
+            downloaded, startTime, expectedLastOpen, intervalMillis
+        )
+        // Cache only a complete, contiguous, duplicate-free context window.
+        local.saveCandles(symbol, interval, rows)
+        return rows
+    }
+
+    suspend fun syncMarkPriceHistory(
+        symbol: String,
+        interval: String,
+        startTimeMillis: Long,
+        endTimeMillis: Long = System.currentTimeMillis()
+    ): List<Candle> {
+        val history = api.fetchHistoricalMarkCandles(
+            symbol, interval, startTimeMillis, endTimeMillis
+        )
+        require(history.isNotEmpty()) { "The exchange returned no mark-price history for the requested interval." }
+        local.saveMarkPriceCandles(symbol, interval, history)
+        return history
+    }
+
+    suspend fun loadCachedMarkPriceHistory(
+        symbol: String,
+        interval: String,
+        startTimeMillis: Long,
+        endTimeMillis: Long
+    ): List<Candle> = local.loadMarkPriceCandles(
+        symbol, interval, startTimeMillis, endTimeMillis
+    )
+
+    /**
+     * Downloads both price domains for the exact replay interval. The pair is
+     * persisted only after synchronized gap/duplicate validation succeeds.
+     */
+    suspend fun syncReplayHistory(
+        symbol: String,
+        interval: String,
+        checkpointTime: Long,
+        endTimeMillis: Long
+    ): Pair<List<Candle>, List<Candle>> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        val intervalMillis = when (interval) {
+            "1m" -> 60_000L
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "1h" -> 3_600_000L
+            "4h" -> 14_400_000L
+            "1d" -> 86_400_000L
+            else -> throw IllegalArgumentException("Unsupported replay interval: $interval")
+        }
+        require(checkpointTime > 0L && endTimeMillis > checkpointTime)
+        val trade = api.fetchHistoricalCandlesBetween(
+            symbol, interval, checkpointTime, endTimeMillis
+        ).filter { isValidCandle(it, interval) }
+        val mark = api.fetchHistoricalMarkCandles(
+            symbol, interval, checkpointTime, endTimeMillis
+        )
+        OfflineReplayPlanner.planSynchronized(
+            checkpointTime, endTimeMillis, intervalMillis,
+            mapOf(symbol to trade), mapOf(symbol to mark)
+        )
+        // Both domains have passed synchronized validation. Persist them
+        // atomically so a crash cannot leave a mixed-generation cache pair.
+        local.saveReplayPricePair(symbol, interval, trade, mark)
+        return trade to mark
+    }
     suspend fun syncDerivatives(symbol: String, days: Int = 365): Pair<Int, Int> {
         val funding = api.fetchFundingHistory(symbol, days)
         val openInterest = api.fetchOpenInterestHistory(symbol, "5m", minOf(days, 30))
         local.saveFunding(symbol, funding)
         local.saveOpenInterest(symbol, "5m", openInterest)
         return funding.size to openInterest.size
+    }
+
+    /** Downloads funding events; persistence is deferred until synchronized coverage validates. */
+    suspend fun syncReplayFundingHistory(
+        symbol: String,
+        checkpointTime: Long,
+        endTimeMillis: Long
+    ): List<FundingObservation> {
+        // Include one maximum settlement interval before the replay watermark.
+        // The planner uses it to prove that the fetched funding timeline is continuous.
+        val historyStart = (checkpointTime - OfflineReplayPlanner.MAX_FUNDING_EVENT_GAP_MILLIS)
+            .coerceAtLeast(1L)
+        return api.fetchFundingHistoryBetween(symbol, historyStart, endTimeMillis)
+    }
+
+    /** Cached historical funding events used by the replay settlement layer. */
+    suspend fun loadFundingHistory(symbol: String): List<FundingObservation> =
+        local.loadFunding(symbol)
+    /** Backfills once, then refreshes only funding events newer than the local cache. */
+    suspend fun syncRecentFunding(symbol: String, initialLookbackDays: Int = 365): Int {
+        require(initialLookbackDays in 1..365)
+        val latestStored = local.latestFundingTime(symbol)
+        val startTime = latestStored ?: (
+            System.currentTimeMillis() - initialLookbackDays.toLong() * 86_400_000L
+        )
+        val funding = api.fetchFundingHistorySince(symbol, startTime)
+        local.saveFunding(symbol, funding)
+        return funding.size
     }
 
     suspend fun refresh(symbol: String, interval: String): Pair<MarketTicker, List<Candle>> {
@@ -31,15 +156,15 @@ class MarketRepository(
         return ticker to candles
     }
 
-    private fun validateCandles(rows: List<Candle>, interval: String): List<Candle> = rows.asSequence()
-        .filter { isValidCandle(it, interval) }
-        .distinctBy { it.openTime }
-        .sortedBy { it.openTime }
-        .toList()
+    private fun validateCandles(rows: List<Candle>, interval: String): List<Candle> =
+        OfflineReplayPlanner.validateUniqueCandles(
+            rows.filter { isValidCandle(it, interval) }
+        )
 
     companion object {
         fun isValidCandle(candle: Candle, interval: String): Boolean {
             val intervalMillis = when (interval) {
+                "1m" -> 60_000L
                 "5m" -> 300_000L
                 "15m" -> 900_000L
                 "1h" -> 3_600_000L

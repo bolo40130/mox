@@ -79,7 +79,14 @@ def simulate_directional_strategy(
     volatility_lookback: int = 48,
     max_exposure: float = 1.0,
 ) -> dict:
-    """Next-bar execution simulation with hysteresis and explicit trading costs."""
+    """Simulate close-derived signals filled at the next bar close.
+
+    The Android replay makes a decision from the preceding fully closed candle,
+    settles the current candle's carried-position risk and funding, then executes
+    the new signal at the current close. Therefore the current candle's
+    close-to-close return and funding belong to the position carried into it;
+    the new position first earns the following candle's return.
+    """
     if interval not in INTERVAL_MS:
         raise ValueError(f"Unsupported interval: {interval}")
     if not 0.5 < entry_threshold < 1:
@@ -90,6 +97,8 @@ def simulate_directional_strategy(
         raise ValueError("frame and probability_up must have equal length")
     if frame.empty:
         raise ValueError("Cannot backtest an empty frame.")
+    if "close" not in frame.columns:
+        raise ValueError("Backtest requires close prices for next-bar-close execution.")
     if not np.isfinite([fee_bps, slippage_bps]).all() or fee_bps < 0 or slippage_bps < 0:
         raise ValueError("Fees and slippage must be finite, non-negative basis points.")
     if not np.isfinite(max_exposure) or not 0 < max_exposure <= 1:
@@ -104,11 +113,13 @@ def simulate_directional_strategy(
     close = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=float)
     if not np.isfinite(close).all() or (close <= 0).any():
         raise ValueError("Close prices must be finite and positive.")
+
+    data = pd.DataFrame({"close": close}, index=frame.index)
     probabilities = probability_up.to_numpy(dtype=float)
     if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
         raise ValueError("Probabilities must be finite values between 0 and 1.")
 
-    data = pd.DataFrame({"close": close}, index=frame.index)
+    data = pd.DataFrame({"open": opens, "close": close}, index=frame.index)
     desired = np.zeros(len(data), dtype=float)
     state = 0.0
     for i, p_up in enumerate(probabilities):
@@ -129,34 +140,44 @@ def simulate_directional_strategy(
                 state = 0.0
         desired[i] = state
 
-    # Decisions from candle t are executed from candle t+1 onward.
-    base_position = pd.Series(desired, index=data.index).shift(1).fillna(0)
-    market_return = data.close.pct_change().fillna(0)
+    # A decision made with candle t's completed close is executed at
+    # candle t+1's close, matching Android replay ordering. The move during
+    # candle t+1 and any funding event inside it still belong to the old position.
+    post_close_position = pd.Series(desired, index=data.index).shift(1).fillna(0.0)
+    held_position = pd.Series(desired, index=data.index).shift(2).fillna(0.0)
+    close_return = data.close.pct_change().replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    strategy_gross = held_position * close_return
+
     bars_per_year = 365.25 * 24 * 60 * 60 * 1000 / INTERVAL_MS[interval]
     if target_annual_volatility is None:
         risk_scale = pd.Series(1.0, index=data.index)
     else:
-        # Volatility available at bar t uses returns only through bar t-1.
-        realized_volatility = market_return.rolling(
+        realized_volatility = close_return.rolling(
             volatility_lookback, min_periods=volatility_lookback
-        ).std(ddof=1).shift(1)
+        ).std(ddof=1)
         annualized_volatility = realized_volatility * np.sqrt(bars_per_year)
         risk_scale = (target_annual_volatility / annualized_volatility.replace(0, np.nan))
         risk_scale = risk_scale.replace([np.inf, -np.inf], np.nan).fillna(0.0)
         risk_scale = risk_scale.clip(lower=0.0, upper=max_exposure)
-    position = base_position * risk_scale
-    turnover = position.diff().abs().fillna(position.abs())
+        # Size each signal using information available at its source close,
+        # then shift that sized signal to its next-close execution timestamp.
+        sized_signal = pd.Series(desired, index=data.index) * risk_scale
+        post_close_position = sized_signal.shift(1).fillna(0.0)
+        held_position = sized_signal.shift(2).fillna(0.0)
+        strategy_gross = held_position * close_return
+
+    turnover = (post_close_position - held_position).abs()
+    # Flatten the position at the final close, charging its terminal exit cost.
+    turnover.iloc[-1] += abs(float(post_close_position.iloc[-1]))
     costs = turnover * ((fee_bps + slippage_bps) / 10_000)
-    funding = pd.Series(0.0, index=data.index)
-    if funding_rate is not None:
-        funding_values = pd.to_numeric(funding_rate, errors="coerce")
+    if funding_rate is None:
+        funding = pd.Series(0.0, index=data.index)
+    else:
+        funding_values = pd.to_numeric(funding_rate, errors="coerce").reindex(data.index)
         if not np.isfinite(funding_values.to_numpy(dtype=float)).all():
-            raise ValueError("Funding rates must be finite; clean missing or invalid observations first.")
-        funding = funding_values.reindex(data.index)
-        if funding.isna().any():
-            raise ValueError("Funding rates must align with the backtest index; missing rows are not assumed to be zero.")
-        funding = funding * position
-    strategy_return = position * market_return - costs - funding
+            raise ValueError("Funding rates must align with the backtest index and be finite; missing rows are not assumed to be zero.")
+        funding = funding_values * held_position
+    strategy_return = strategy_gross - costs - funding
     equity = (1 + strategy_return).cumprod()
     drawdown = equity / equity.cummax() - 1
     std = strategy_return.std(ddof=1)
@@ -171,9 +192,10 @@ def simulate_directional_strategy(
         "sharpe": float(strategy_return.mean() / std * annualizer) if std and np.isfinite(std) else 0.0,
         "profit_factor": float(gains / losses) if losses > 0 else None,
         "trades": int((turnover > 0).sum()),
-        "exposure": float((position != 0).mean()),
-        "average_abs_position": float(position.abs().mean()),
-        "max_abs_position": float(position.abs().max()),
+        "exposure": float((held_position != 0).mean()),
+        "average_abs_position": float(held_position.abs().mean()),
+        "max_abs_position": float(held_position.abs().max()),
         "risk_sizing_enabled": target_annual_volatility is not None,
+        "execution_model": "signal_at_previous_close_next_bar_close",
         "equity_curve": equity,
     }
