@@ -281,11 +281,70 @@ abstract class MoxDatabase : RoomDatabase() {
     }
 }
 
+/**
+ * Validates market observations at the persistence boundary as well as at the
+ * network boundary. This prevents alternate callers or future sync paths from
+ * poisoning the local cache with rows that downstream analytics would reject.
+ */
+internal object MarketCacheValidation {
+    fun candles(symbol: String, interval: String, rows: List<Candle>): List<Candle> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        val unique = OfflineReplayPlanner.validateUniqueCandles(rows)
+        require(unique.isNotEmpty() && unique.all { MarketRepository.isValidCandle(it, interval) }) {
+            "Refusing to cache empty or malformed trade-price candle history."
+        }
+        return unique
+    }
+
+    fun markPriceCandles(symbol: String, interval: String, rows: List<Candle>): List<Candle> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        val unique = OfflineReplayPlanner.validateUniqueCandles(rows)
+        require(unique.isNotEmpty() && unique.all { MarketRepository.isValidCandle(it, interval) }) {
+            "Refusing to cache empty or malformed Mark Price candle history."
+        }
+        return unique
+    }
+
+    fun funding(symbol: String, rows: List<FundingObservation>): List<FundingObservation> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        OfflineReplayPlanner.validateUniqueFundingEvents(rows)
+        return rows.sortedBy { it.fundingTime }
+    }
+
+    fun openInterest(
+        symbol: String,
+        period: String,
+        rows: List<OpenInterestObservation>
+    ): List<OpenInterestObservation> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(period in setOf("5m", "15m", "30m", "1h", "2h", "4h"))
+        return OfflineReplayPlanner.validateUniqueOpenInterestObservations(rows)
+    }
+
+    fun ticker(value: MarketTicker): MarketTicker {
+        require(value.symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(value.updatedAt > 0L)
+        require(value.lastPrice.isFinite() && value.lastPrice > 0.0)
+        require(value.markPrice.isFinite() && value.markPrice > 0.0)
+        require(value.indexPrice.isFinite() && value.indexPrice > 0.0)
+        require(value.highPrice.isFinite() && value.highPrice > 0.0)
+        require(value.lowPrice.isFinite() && value.lowPrice > 0.0)
+        require(value.highPrice >= value.lowPrice)
+        require(value.priceChangePercent.isFinite())
+        require(value.quoteVolume.isFinite() && value.quoteVolume >= 0.0)
+        require(value.fundingRate.isFinite())
+        require(value.openInterest.isFinite() && value.openInterest >= 0.0)
+        require(value.spreadBps == null || value.spreadBps.isFinite() && value.spreadBps >= 0.0)
+        return value
+    }
+}
+
 class LocalMarketStore(context: Context) {
     private val dao = MoxDatabase.get(context).marketDao()
 
     suspend fun saveMarkPriceCandles(symbol: String, interval: String, rows: List<Candle>) {
-        dao.putMarkCandles(rows.map {
+        val validated = MarketCacheValidation.markPriceCandles(symbol, interval, rows)
+        dao.putMarkCandles(validated.map {
             MarkPriceCandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.closeTime)
         })
     }
@@ -297,17 +356,17 @@ class LocalMarketStore(context: Context) {
         tradeRows: List<Candle>,
         markRows: List<Candle>
     ) {
-        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
         require(interval.isNotBlank())
-        require(tradeRows.isNotEmpty() && markRows.isNotEmpty())
-        require(tradeRows.map { it.openTime } == markRows.map { it.openTime }) {
+        val validatedTradeRows = MarketCacheValidation.candles(symbol, interval, tradeRows)
+        val validatedMarkRows = MarketCacheValidation.markPriceCandles(symbol, interval, markRows)
+        require(validatedTradeRows.map { it.openTime } == validatedMarkRows.map { it.openTime }) {
             "Replay trade and mark-price cache rows must have identical timestamps."
         }
         dao.putReplayPricePair(
-            tradeRows.map {
+            validatedTradeRows.map {
                 CandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
             },
-            markRows.map {
+            validatedMarkRows.map {
                 MarkPriceCandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.closeTime)
             }
         )
@@ -319,13 +378,14 @@ class LocalMarketStore(context: Context) {
         Candle(it.openTime, it.open, it.high, it.low, it.close, 0.0, it.closeTime)
     }
 
-    suspend fun saveTicker(value: MarketTicker) = dao.putTicker(
-        TickerEntity(
-            value.symbol, value.lastPrice, value.priceChangePercent, value.highPrice,
-            value.lowPrice, value.quoteVolume, value.markPrice, value.indexPrice,
-            value.fundingRate, value.openInterest, value.spreadBps, value.updatedAt
-        )
-    )
+    suspend fun saveTicker(value: MarketTicker) {
+        val validated = MarketCacheValidation.ticker(value)
+        dao.putTicker(TickerEntity(
+            validated.symbol, validated.lastPrice, validated.priceChangePercent, validated.highPrice,
+            validated.lowPrice, validated.quoteVolume, validated.markPrice, validated.indexPrice,
+            validated.fundingRate, validated.openInterest, validated.spreadBps, validated.updatedAt
+        ))
+    }
 
     suspend fun loadTicker(symbol: String): MarketTicker? = dao.ticker(symbol)?.let {
         MarketTicker(
@@ -336,7 +396,8 @@ class LocalMarketStore(context: Context) {
     }
 
     suspend fun saveCandles(symbol: String, interval: String, rows: List<Candle>) {
-        dao.putCandles(rows.map {
+        val validated = MarketCacheValidation.candles(symbol, interval, rows)
+        dao.putCandles(validated.map {
             CandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
         })
         dao.pruneCandles(System.currentTimeMillis() - 1100L * 24 * 60 * 60 * 1000)
@@ -364,7 +425,8 @@ class LocalMarketStore(context: Context) {
     }
 
     suspend fun saveFunding(symbol: String, rows: List<FundingObservation>) {
-        dao.putFunding(rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
+        val validated = MarketCacheValidation.funding(symbol, rows)
+        dao.putFunding(validated.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
         dao.pruneFunding(System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
     }
 
@@ -373,11 +435,8 @@ class LocalMarketStore(context: Context) {
      * policy before the offline ledger has consumed the requested interval.
      */
     suspend fun saveReplayFunding(symbol: String, rows: List<FundingObservation>) {
-        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
-        require(rows.all { it.fundingTime > 0L && it.fundingRate.isFinite() &&
-            it.markPrice.isFinite() && it.markPrice >= 0.0
-        }) { "Invalid replay funding history." }
-        dao.putFunding(rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
+        val validated = MarketCacheValidation.funding(symbol, rows)
+        dao.putFunding(validated.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
     }
 
     /**
@@ -388,13 +447,9 @@ class LocalMarketStore(context: Context) {
     suspend fun saveReplayFundingBatch(rowsBySymbol: Map<String, List<FundingObservation>>) {
         require(rowsBySymbol.isNotEmpty())
         val entities = rowsBySymbol.mapValues { (symbol, rows) ->
-            require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
-            require(rows.map { it.fundingTime }.distinct().size == rows.size)
-            require(rows.all {
-                it.fundingTime > 0L && it.fundingRate.isFinite() &&
-                    it.markPrice.isFinite() && it.markPrice >= 0.0
-            }) { "Invalid replay funding history for $symbol." }
-            rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) }
+            MarketCacheValidation.funding(symbol, rows).map {
+                FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice)
+            }
         }
         dao.putReplayFundingBatch(entities)
     }
@@ -407,7 +462,8 @@ class LocalMarketStore(context: Context) {
         dao.latestFundingTime(symbol)
 
     suspend fun saveOpenInterest(symbol: String, period: String, rows: List<OpenInterestObservation>) {
-        dao.putOpenInterest(rows.map {
+        val validated = MarketCacheValidation.openInterest(symbol, period, rows)
+        dao.putOpenInterest(validated.map {
             OpenInterestEntity(symbol, period, it.timestamp, it.openInterest, it.openInterestValue)
         })
         dao.pruneOpenInterest(System.currentTimeMillis() - 35L * 24 * 60 * 60 * 1000)

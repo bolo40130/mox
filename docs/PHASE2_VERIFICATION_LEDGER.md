@@ -436,3 +436,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 
 - Follow-up static review of the worker transition identified two edge cases and corrected them: a manual-position continuation must hand off cleanly if automatic trading is enabled while it is running, and the monitored ticker list must not include a nullable symbol when the worker began in manual-only mode. Failure status is now written only when automation remains enabled. These are source-level corrections, not runtime verification.
 - Final handoff hardening: the foreground-scheduled one-time request carries an explicit `replay_only` input flag. It never performs live mark settlement or automation-status writes, even if automation is enabled while the request is queued; the periodic automation worker remains the sole owner of live settlement. This prevents duplicate foreground/periodic jobs from both attempting live risk settlement.
+
+
+## M1 Persistence-boundary validation for market cache writes
+
+- Follow-up call-chain review confirmed the REST parsers and repository download paths validate their respective rows, but `LocalMarketStore` itself accepted raw rows from any caller. The ordinary cache write methods did not independently enforce candle shape/duplicate rules, funding uniqueness/ranges, OI validity, or ticker numeric/freshness invariants. This left the persistence boundary weaker than the downstream model/replay validators.
+- Added shared pure `MarketCacheValidation` guards and applied them to ordinary and replay trade/Mark Price candle writes, ticker snapshots, funding writes (including replay batch writes), and OI writes. Exact duplicate OI observations are normalized consistently; conflicting duplicates and malformed observations fail closed before Room writes. Replay trade/mark pairs are checked independently before their timestamp alignment check.
+- Added unit-test source `MarketCacheValidationTest` covering malformed OHLC, conflicting candle timestamps, invalid intervals, duplicate/invalid funding, OI overlap/conflict/period, and invalid ticker values.
+- Static source review and diff inspection only. The new tests and all other tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
