@@ -346,6 +346,34 @@ object OfflineReplayPlanner {
         return observations
     }
 
+    /**
+     * Normalize model-context funding observations. Exact duplicates from
+     * overlapping sources collapse to one event; conflicting same-time rows
+     * and invalid feature values fail closed. Replay ledger ingestion remains
+     * stricter and uses validateUniqueFundingEvents().
+     */
+    fun normalizeFundingObservations(
+        observations: List<FundingObservation>
+    ): List<FundingObservation> {
+        val ordered = observations.sortedBy { it.fundingTime }
+        val normalized = ArrayList<FundingObservation>(ordered.size)
+        ordered.forEach { event ->
+            require(event.fundingTime > 0L && event.fundingRate.isFinite() &&
+                event.markPrice.isFinite() && event.markPrice > 0.0 &&
+                (event.fundingRate * event.markPrice).isFinite()
+            ) { "Model funding context contains an invalid observation." }
+            val previous = normalized.lastOrNull()
+            if (previous != null && previous.fundingTime == event.fundingTime) {
+                require(previous == event) {
+                    "Conflicting model funding observations share the same timestamp."
+                }
+            } else {
+                normalized.add(event)
+            }
+        }
+        return normalized
+    }
+
     /** Reject duplicate or malformed exchange funding rows before cache persistence. */
     fun validateUniqueFundingEvents(observations: List<FundingObservation>) {
         require(observations.map { it.fundingTime }.distinct().size == observations.size) {

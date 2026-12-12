@@ -240,4 +240,29 @@ class MobileContextBuilderTest {
         )
     }
 
+    @Test
+    fun exactDuplicateFundingRowsDoNotReweightModelContextFeatures() {
+        val hour = 3_600_000L
+        val candles = listOf(
+            Candle(0L, 100.0, 101.0, 99.0, 100.0, 10.0, hour - 1L),
+            Candle(hour, 100.0, 102.0, 99.0, 101.0, 12.0, 2L * hour - 1L),
+            Candle(2L * hour, 101.0, 103.0, 100.0, 102.0, 14.0, 3L * hour - 1L)
+        )
+        val funding = listOf(
+            FundingObservation(30L * 60_000L, 0.001, 100.0),
+            FundingObservation(90L * 60_000L, 0.002, 101.0),
+            FundingObservation(150L * 60_000L, 0.003, 102.0)
+        )
+        val original = MobileContextBuilder.build(
+            candles, "BTC", funding, emptyList(), emptyList()
+        )
+        val withOverlapDuplicate = MobileContextBuilder.build(
+            candles, "BTC", funding + funding[0], emptyList(), emptyList()
+        )
+
+        assertEquals(original.fundingRate.last(), withOverlapDuplicate.fundingRate.last(), 0.0)
+        assertEquals(original.fundingZScore.last(), withOverlapDuplicate.fundingZScore.last(), 0.0)
+    }
+
+
 }

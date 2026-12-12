@@ -449,6 +449,14 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 ## M2 Cross-asset recursive EMA reset after historical gaps
 
 - Continued the recursive-indicator audit beyond the primary asset. The paired-asset 20-period EMA was calculated once across the entire sorted history, while feature admission checked only that the latest 21-candle window was contiguous. A gap before that window therefore left stale pre-gap EMA state inside an otherwise-valid post-gap feature.
-- Changed the paired-asset EMA to restart from the first close after every interval discontinuity, matching the gap-reset semantics already used by the primary model indicators. The latest-window continuity requirement remains unchanged.
+- Changed the paired-asset EMA to restart from the first close after every interval discontinuity, matching the gap-reset semantics already used by the primary model indicators. Current public train/backtest/predict entry points also require contiguous paired history, so this closes the lower-level context-builder boundary for direct/future callers rather than claiming an observed live prediction leak. The latest-window continuity requirement remains unchanged.
 - Added regression test source `crossAssetEmaRestartsAfterEarlierHistoryGap`, which holds the post-gap series constant while changing the pre-gap price regime and requires the final EMA-distance feature to remain identical.
 - Static source/diff review only. The new test and all other tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
+
+
+## M2 Deduplicate exact overlapping funding observations before feature construction
+
+- Static tracing found that model validation intentionally allowed exact same-timestamp funding duplicates from overlapping data sources, but `MobileContextBuilder` sorted and consumed the raw rows without collapsing them. The latest funding value was unchanged, but duplicates were counted repeatedly in the rolling funding Z-score mean/variance and therefore reweighted a model feature.
+- Added `OfflineReplayPlanner.normalizeFundingObservations()`: exact duplicate model-context rows collapse, conflicting same-time rows and invalid/non-finite feature inputs fail closed. Replay ledger ingestion retains its stricter duplicate rejection because duplicate settlement events are not harmless. Model funding validation and context construction now share the normalization rule.
+- Added unit-test sources `modelFundingNormalizationCollapsesExactOverlapAndRejectsConflicts` and `exactDuplicateFundingRowsDoNotReweightModelContextFeatures`.
+- Static source/diff review only. The new tests and all other tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.

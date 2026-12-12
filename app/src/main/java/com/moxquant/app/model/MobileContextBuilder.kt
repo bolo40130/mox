@@ -60,7 +60,7 @@ object MobileContextBuilder {
         val alignedOther = IntArray(n) { -1 }
         var otherIndex = -1
 
-        val funding = fundingRows.sortedBy { it.fundingTime }
+        val funding = OfflineReplayPlanner.normalizeFundingObservations(fundingRows)
         var fundingIndex = -1
         val oi = OfflineReplayPlanner.validateUniqueOpenInterestObservations(openInterestRows)
         var oiIndex = -1

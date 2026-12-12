@@ -212,17 +212,8 @@ object MobileQuantModel {
     }
 
     /** Reject ambiguous or unusable funding observations before they become model features. */
-    internal fun hasValidFundingObservations(rows: List<FundingObservation>): Boolean {
-        if (rows.any {
-                it.fundingTime <= 0L || !it.fundingRate.isFinite() ||
-                    !it.markPrice.isFinite() || it.markPrice <= 0.0 ||
-                    !(it.fundingRate * it.markPrice).isFinite()
-            }
-        ) return false
-        return rows.groupBy { it.fundingTime }.values.none { sameTime ->
-            sameTime.map { it.fundingRate to it.markPrice }.distinct().size > 1
-        }
-    }
+    internal fun hasValidFundingObservations(rows: List<FundingObservation>): Boolean =
+        runCatching { OfflineReplayPlanner.normalizeFundingObservations(rows) }.isSuccess
 
     internal fun fundingReturnCost(
         fundingQuoteAmountPerUnit: Double,

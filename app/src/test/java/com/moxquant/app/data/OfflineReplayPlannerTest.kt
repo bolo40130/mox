@@ -178,6 +178,25 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun modelFundingNormalizationCollapsesExactOverlapAndRejectsConflicts() {
+        val event = FundingObservation(100L, 0.001, 50_000.0)
+        assertEquals(
+            listOf(event),
+            OfflineReplayPlanner.normalizeFundingObservations(listOf(event, event))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.normalizeFundingObservations(
+                listOf(event, event.copy(fundingRate = 0.002))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.normalizeFundingObservations(
+                listOf(event.copy(markPrice = 0.0))
+            )
+        }
+    }
+
+    @Test
     fun fundingHistoryRejectsDuplicateTimestampsInsteadOfSilentlyKeepingOne() {
         assertThrows(IllegalArgumentException::class.java) {
             OfflineReplayPlanner.validateUniqueFundingEvents(listOf(
