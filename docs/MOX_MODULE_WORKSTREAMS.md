@@ -388,7 +388,7 @@ Required fields for future entries:
 5. M5: static closeout complete; keep the test inventory frozen unless Phase 3/4 exposes a concrete failure.
 6. M6: static closeout complete; keep the test inventory frozen; verify WorkManager scheduling/cancellation during Phase 3/4 runtime acceptance.
 7. M7: static UI closeout complete; keep the test scope frozen and perform the documented manual device acceptance in Phase 3/4; do not extract MainActivity during this integration pass.
-8. M8: prepare build and artifact inspection commands/checklist without executing them.
+8. M8: static build preparation complete; use the frozen Phase 3 execution checklist after explicit phase authorization; debug signing for first device APK, release signing remains separate.
 9. QA: independently review each lane's full diff and maintain the verification ledger.
 
 The next development cycle should take one bounded module at a time for source changes while QA and test-gap analysis proceed in parallel. Shared ledger/replay/schema files remain serialized to avoid conflicting accounting changes.
@@ -467,3 +467,8 @@ The News page's asset filter now trims comma-separated BTC/ETH tags before match
 All six navigation destinations and primary page actions are wired to real state transitions, local persistence, network sync, model operations or paper-ledger actions. Settings and account persistence paths were traced; loading/error/empty and busy/duplicate-submit states are present. The News BTC/ETH filter now trims asset tags. MainActivity remains a single-owner file and will not be split during this integration pass.
 
 There is no dedicated Compose UI test harness in the current test dependencies. Domain callbacks reuse MobileQuantModelTest, OfflineReplayPlannerTest and PaperTradingStoreInstrumentedTest; navigation, screen state, translation, scrolling, accessibility and process restoration require manual Phase 3/4 device acceptance. M7 static review is complete, UI runtime pending, and test scope frozen.
+
+
+## M8 static preparation and APK path (2026-12-12)
+
+Static configuration review is complete: Gradle 8.9, AGP 8.7.3, Kotlin/Compose 2.0.21, KSP 2.0.21-1.0.28 and JDK 17; minSdk 26, compile/target SDK 35; debug application ID suffix `.debug`; release minification enabled; no release signing config. The first installable phone-test artifact will be the standard debug-signed APK. Formal release signing remains a separate secure setup and no keystore/secret may be committed. See `docs/PHASE3_EXECUTION_CHECKLIST.md`. All execution remains blocked until Phase 3 is explicitly opened.

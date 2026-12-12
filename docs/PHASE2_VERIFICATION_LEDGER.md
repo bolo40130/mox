@@ -229,9 +229,9 @@ Candidate inspected: `9a1c848eb915184ad042103e73571e7ce3c72c26`. This remains a 
 | M5 Replay | STATIC REVIEW COMPLETE — runtime pending | Synchronized history coverage, funding-event chronology, bounded batches, atomic ledger/checkpoint commits, idempotency and account-generation guards reviewed. Existing rollback/retry tests mapped; inventory frozen; tests NOT RUN. |
 | M6 Lifecycle | STATIC REVIEW COMPLETE — runtime pending | Startup/page catch-up serialization, periodic vs replay-only ownership, network constraints, cancellation propagation, generation guards and disabled-account failure retries reviewed. Worker runtime remains pending; test inventory frozen. |
 | M7 UI | STATIC REVIEW COMPLETE — UI runtime pending | Six navigation destinations and primary callbacks, forms, busy guards, settings persistence, account/ledger refresh and loading/error/empty states reviewed. No Compose UI test harness is configured; manual device acceptance remains pending. |
-| M8 Build/release | PARTIAL, static configuration | AGP 8.7.3 / Gradle wrapper 8.9 / Kotlin 2.0.21 / KSP 2.0.21-1.0.28 / JDK target 17 appear aligned by static inspection. compileSdk/targetSdk 35, minSdk 26. No explicit release signing config found; device-test APK path and release signing policy remain open. |
+| M8 Build/release | STATIC PREPARATION COMPLETE — build pending | Gradle 8.9 / AGP 8.7.3 / Kotlin 2.0.21 / KSP 2.0.21-1.0.28 / JDK 17 statically aligned; debug APK path selected for device testing. Release signing config absent; release artifact remains blocked pending secure signing setup. No build/test executed. |
 
-Phase 3 is **NOT READY**. M1/M2 static review is now closed with frozen test inventories; their runtime evidence remains pending. Remaining work is bounded but cross-module: complete M8 APK/signing preparation and independent QA's final changed-file → test-target map. M5/M6 runtime/WorkManager and M7 UI/device acceptance evidence remains pending Phase 3/4. All test sources remain NOT RUN; all Gradle/build/lint/CI/APK/emulator/device checks remain NOT RUN under the active freeze. Explicit phase transition is required before execution.
+Phase 3 is **NOT READY**. M1/M2 static review is now closed with frozen test inventories; their runtime evidence remains pending. Phase 2 static preparation is complete across M1–M8. Phase 3 remains NOT READY until the user explicitly opens it and QA freezes the candidate tree. Runtime evidence for M1–M7, WorkManager/UI/device acceptance, final APK generation/inspection, and independent QA sign-off remain pending. Initial phone testing will use the standard debug-signed APK; a formal release APK requires a separate secure signing setup. All test sources remain NOT RUN; all Gradle/build/lint/CI/APK/emulator/device checks remain NOT RUN under the active freeze. Explicit phase transition is required before execution.
 
 ## M6 cancellation propagation fix
 
@@ -542,3 +542,12 @@ Changed-file → test-target map:
 - The already-added ledger-backed history, Mark Price freshness and account-summary domain behavior reuse the M4/M7 store and summary coverage; no additional M7 test cases are planned before runtime feedback.
 
 M7 source review is complete, but UI runtime/device acceptance remains NOT RUN. Freeze the M7 test scope; reopen only for a concrete Phase 3/4 failure or high-risk interaction defect.
+
+
+## M8 build and artifact preparation closeout (2026-12-12)
+
+Static configuration review confirms Gradle wrapper 8.9, AGP 8.7.3, Kotlin Android/Compose plugins 2.0.21, KSP 2.0.21-1.0.28 and Java/Kotlin target 17. App configuration is namespace/application ID `com.moxquant.app`, minSdk 26, compile/target SDK 35, versionCode 1 and versionName 0.1.0. Debug uses application ID suffix `.debug`; release minification is enabled. No explicit release signingConfig is declared. Manifest declares only INTERNET and ACCESS_NETWORK_STATE, disables backup and cleartext traffic, and exports only the launcher activity. The current ProGuard rule keeps the complete data package; retain it until minified release behavior is actually verified.
+
+Initial real-device acceptance will use the standard Gradle debug signing configuration, producing `app/build/outputs/apk/debug/app-debug.apk` with package `com.moxquant.app.debug`. A formal release APK is not prepared and remains blocked until a secure signing-key workflow is configured outside Git.
+
+No Gradle wrapper, dependency resolution, tests, lint, build, APK inspection, emulator/device or CI task was executed. See `docs/PHASE3_EXECUTION_CHECKLIST.md` for the frozen execution sequence and artifact acceptance steps.
