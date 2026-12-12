@@ -385,8 +385,8 @@ Required fields for future entries:
 2. M2: static closeout complete; keep the test inventory frozen unless Phase 3/4 exposes a concrete failure.
 3. M3: static closeout complete; keep its test inventory frozen unless Phase 3/4 exposes a concrete failure.
 4. M4: static accounting/migration review complete; freeze its test inventory and reopen only for concrete Phase 3/4 failures.
-5. M5: cross-check replay ordering, checkpoint atomicity, missing-history fail-closed and idempotency.
-6. M6: close bounded worker retry/cancellation/generation review, including disabled-account retry after startup fetch failures.
+5. M5: static closeout complete; keep the test inventory frozen unless Phase 3/4 exposes a concrete failure.
+6. M6: static closeout complete; keep the test inventory frozen; verify WorkManager scheduling/cancellation during Phase 3/4 runtime acceptance.
 7. M7: split the large UI source conceptually into page/state ownership areas before any file extraction; ensure all controls have real callbacks and persisted effects.
 8. M8: prepare build and artifact inspection commands/checklist without executing them.
 9. QA: independently review each lane's full diff and maintain the verification ledger.
@@ -446,3 +446,12 @@ All mapped targets remain NOT RUN. Do not expand these inventories unless Phase 
 ## M6 disabled-account replay retry after startup failure (2026-12-12)
 
 The foreground catch-up path now schedules a network-constrained replay-only continuation when an ordinary fetch/replay exception occurs while automatic trading is disabled. Cancellation is rethrown and does not enqueue a retry. Automatic accounts remain owned by the periodic paper worker. The existing OfflineReplayPlanner continuation-policy test was extended in place; no new test method was created. Static review only; tests and WorkManager execution remain NOT RUN.
+
+
+## M5/M6 Phase 2 static closeout and frozen test map (2026-12-12)
+
+M5 and M6 are STATIC REVIEW COMPLETE — runtime pending. M5 covers synchronized history, funding coverage/order, bounded replay batches, transactional checkpoint advancement, rollback/idempotency and account-generation guards. M6 covers startup/page catch-up serialization, replay-only continuation vs periodic live settlement, cancellation, retry/backoff and disabled-account retry after startup exceptions.
+
+M5 test targets: OfflineReplayPlannerTest; PaperTradingStoreInstrumentedTest transaction rollback, duplicate-batch and stale-generation cases. M6 test targets: the existing OfflineReplayPlannerTest continuation-policy case (extended in place) and PaperTradingStoreInstrumentedTest worker-generation/status cases. No dedicated WorkManager test harness is currently configured; scheduler/cancellation integration remains a Phase 3/4 runtime acceptance item.
+
+All mapped tests remain NOT RUN. Both module inventories are frozen; do not add more tests absent a concrete runtime failure or high-risk gap.
