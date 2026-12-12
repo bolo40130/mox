@@ -387,7 +387,7 @@ Required fields for future entries:
 4. M4: static accounting/migration review complete; freeze its test inventory and reopen only for concrete Phase 3/4 failures.
 5. M5: static closeout complete; keep the test inventory frozen unless Phase 3/4 exposes a concrete failure.
 6. M6: static closeout complete; keep the test inventory frozen; verify WorkManager scheduling/cancellation during Phase 3/4 runtime acceptance.
-7. M7: complete the bounded page/state/error and interaction audit, then freeze UI scope and prepare Phase 3/4 manual acceptance; do not extract MainActivity during this integration pass.
+7. M7: static UI closeout complete; keep the test scope frozen and perform the documented manual device acceptance in Phase 3/4; do not extract MainActivity during this integration pass.
 8. M8: prepare build and artifact inspection commands/checklist without executing them.
 9. QA: independently review each lane's full diff and maintain the verification ledger.
 
@@ -460,3 +460,10 @@ All mapped tests remain NOT RUN. Both module inventories are frozen; do not add 
 ## M7 News filter consistency correction (2026-12-12)
 
 The News page's asset filter now trims comma-separated BTC/ETH tags before matching, consistent with cache validation and model feature selection. The bounded static UI audit confirms six navigation destinations map to real page composables; primary page controls are wired to state changes, persisted preferences, repository sync, model train/predict/backtest, or paper-ledger actions. The large MainActivity remains a single-owner file; no extraction is planned before integration. UI state/error/loading and real-device interaction acceptance remain pending Phase 3/4.
+
+
+## M7 Phase 2 static closeout and frozen UI acceptance map (2026-12-12)
+
+All six navigation destinations and primary page actions are wired to real state transitions, local persistence, network sync, model operations or paper-ledger actions. Settings and account persistence paths were traced; loading/error/empty and busy/duplicate-submit states are present. The News BTC/ETH filter now trims asset tags. MainActivity remains a single-owner file and will not be split during this integration pass.
+
+There is no dedicated Compose UI test harness in the current test dependencies. Domain callbacks reuse MobileQuantModelTest, OfflineReplayPlannerTest and PaperTradingStoreInstrumentedTest; navigation, screen state, translation, scrolling, accessibility and process restoration require manual Phase 3/4 device acceptance. M7 static review is complete, UI runtime pending, and test scope frozen.

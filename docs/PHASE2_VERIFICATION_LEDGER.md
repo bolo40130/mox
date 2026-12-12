@@ -228,10 +228,10 @@ Candidate inspected: `9a1c848eb915184ad042103e73571e7ce3c72c26`. This remains a 
 | M4 Ledger | STATIC REVIEW COMPLETE — runtime pending | Cash/fee/funding reconciliation, position-cycle lifecycle, funding cursor/event chronology, forced exits, summary/snapshot calculations and v1–v12 migration chain reviewed. Test inventory frozen; tests NOT RUN. |
 | M5 Replay | STATIC REVIEW COMPLETE — runtime pending | Synchronized history coverage, funding-event chronology, bounded batches, atomic ledger/checkpoint commits, idempotency and account-generation guards reviewed. Existing rollback/retry tests mapped; inventory frozen; tests NOT RUN. |
 | M6 Lifecycle | STATIC REVIEW COMPLETE — runtime pending | Startup/page catch-up serialization, periodic vs replay-only ownership, network constraints, cancellation propagation, generation guards and disabled-account failure retries reviewed. Worker runtime remains pending; test inventory frozen. |
-| M7 UI | PARTIAL, advanced | Navigation and primary actions traced; account PnL labels, fresh per-position mark/uPnL and ledger-backed fill history added. Full page-state/error/loading/accessibility, process-restoration and UI-test map remain open; no runtime evidence. |
+| M7 UI | STATIC REVIEW COMPLETE — UI runtime pending | Six navigation destinations and primary callbacks, forms, busy guards, settings persistence, account/ledger refresh and loading/error/empty states reviewed. No Compose UI test harness is configured; manual device acceptance remains pending. |
 | M8 Build/release | PARTIAL, static configuration | AGP 8.7.3 / Gradle wrapper 8.9 / Kotlin 2.0.21 / KSP 2.0.21-1.0.28 / JDK target 17 appear aligned by static inspection. compileSdk/targetSdk 35, minSdk 26. No explicit release signing config found; device-test APK path and release signing policy remain open. |
 
-Phase 3 is **NOT READY**. M1/M2 static review is now closed with frozen test inventories; their runtime evidence remains pending. Remaining work is bounded but cross-module: finish M7 interaction/state/error/test mapping, M8 APK/signing preparation, and independent QA's changed-file → test-target map. M5/M6 runtime and WorkManager recovery evidence remains pending Phase 3/4. All test sources remain NOT RUN; all Gradle/build/lint/CI/APK/emulator/device checks remain NOT RUN under the active freeze. Explicit phase transition is required before execution.
+Phase 3 is **NOT READY**. M1/M2 static review is now closed with frozen test inventories; their runtime evidence remains pending. Remaining work is bounded but cross-module: complete M8 APK/signing preparation and independent QA's final changed-file → test-target map. M5/M6 runtime/WorkManager and M7 UI/device acceptance evidence remains pending Phase 3/4. All test sources remain NOT RUN; all Gradle/build/lint/CI/APK/emulator/device checks remain NOT RUN under the active freeze. Explicit phase transition is required before execution.
 
 ## M6 cancellation propagation fix
 
@@ -530,3 +530,15 @@ All mapped tests remain NOT RUN. M5/M6 inventories are frozen and reopen only fo
 ## M7 News asset-filter whitespace correction (2026-12-12)
 
 Static UI review found the News page's BTC/ETH filter compared raw comma-separated asset tokens, while the cache/model validator permits surrounding whitespace. A valid `BTC, ETH` row could therefore be omitted from the ETH news list even though it was accepted by the cache and model context. NewsPage now trims tokens before matching, consistent with MobileContextBuilder. This is a focused UI correction; no new UI test class was added because the current project has no Compose UI test harness. Static review only; UI/runtime validation remains NOT RUN.
+
+
+## M7 bounded UI static-review closeout and manual acceptance map (2026-12-12)
+
+Static review is closed for Phase 2. All six bottom-navigation destinations map to concrete page composables. Primary controls were traced to actual state changes or operations: market symbol/interval/refresh; RSS refresh, safe article links and local translation; model horizon, local training and forecast recording; chronological backtest and history filters; paper-account creation/reset, cash adjustment, risk-setting save, auto-trading toggle, manual AI decision and refresh; language/history-range preferences and historical/derivatives sync. Busy flags disable duplicate submissions on long-running actions. Language/history range preferences persist locally; account, positions, fills, decisions, risk settings and cash adjustments reload from the local ledger. Loading/error/empty states are present across the main data workflows. The News asset filter was corrected to trim tags consistently.
+
+Changed-file → test-target map:
+- `MainActivity.kt` UI callbacks that invoke domain behavior → existing `MobileQuantModelTest`, `OfflineReplayPlannerTest`, and `PaperTradingStoreInstrumentedTest` for their respective model/replay/ledger contracts.
+- Navigation, Compose state, scrolling, accessibility, translation callbacks and process-restoration have no dedicated Compose UI test target in the current dependency setup. These are explicit Phase 3/4 manual acceptance items on the target ROG Phone 7, not automated PASS claims.
+- The already-added ledger-backed history, Mark Price freshness and account-summary domain behavior reuse the M4/M7 store and summary coverage; no additional M7 test cases are planned before runtime feedback.
+
+M7 source review is complete, but UI runtime/device acceptance remains NOT RUN. Freeze the M7 test scope; reopen only for a concrete Phase 3/4 failure or high-risk interaction defect.
