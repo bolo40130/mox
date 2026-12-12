@@ -383,7 +383,7 @@ Required fields for future entries:
 
 1. M1: audit REST/WebSocket source freshness and market-cache coverage boundaries.
 2. M2: map model public contracts and backtest/forecast test gaps; preserve causal/no-lookahead behavior.
-3. M3: complete one bounded caller-to-ledger consistency spot-check, map critical invariants to the existing PaperRiskRulesTest suite, then freeze M3 test scope.
+3. M3: static closeout complete; keep its test inventory frozen unless Phase 3/4 exposes a concrete failure.
 4. M4: audit all cash/position-cycle accounting paths and DB migration invariants; serialize source changes.
 5. M5: cross-check replay ordering, checkpoint atomicity, missing-history fail-closed and idempotency.
 6. M6: map worker retry/cancellation/generation behavior to ledger and replay contracts.
