@@ -47,8 +47,21 @@ jobs:
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
 
-      - name: Run Android unit tests and build APK
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - name: Run Android unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Build debug APK
+        if: always()
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Upload unit test reports for diagnosis
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mox-quant-unit-test-reports
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Commit generated Gradle wrapper
         if: github.event_name != 'pull_request'
