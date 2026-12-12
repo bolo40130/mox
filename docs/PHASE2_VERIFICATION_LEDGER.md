@@ -529,7 +529,7 @@ All mapped tests remain NOT RUN. M5/M6 inventories are frozen and reopen only fo
 
 ## M7 News asset-filter whitespace correction (2026-12-12)
 
-Static UI review found the News page's BTC/ETH filter compared raw comma-separated asset tokens, while the cache/model validator permits surrounding whitespace. A valid `BTC, ETH` row could therefore be omitted from the ETH news list even though it was accepted by the cache and model context. NewsPage now trims tokens before matching, consistent with MobileContextBuilder. This is a focused UI correction; no new UI test class was added because the current project has no Compose UI test harness. Static review only; UI/runtime validation remains NOT RUN.
+Static UI review found the News page's BTC/ETH filter compared raw comma-separated asset tokens, while the cache/model validator permits surrounding whitespace. A valid `BTC, ETH` row could therefore be omitted from the ETH news list even though it was accepted by the cache and model context. NewsPage now trims tokens before matching, consistent with MobileContextBuilder. This is a focused UI correction; the Compose UI test JUnit4 dependency exists, but no Compose UI test source class currently covers this filter. Static review only; UI/runtime validation remains NOT RUN.
 
 
 ## M7 bounded UI static-review closeout and manual acceptance map (2026-12-12)
@@ -538,7 +538,7 @@ Static review is closed for Phase 2. All six bottom-navigation destinations map 
 
 Changed-file → test-target map:
 - `MainActivity.kt` UI callbacks that invoke domain behavior → existing `MobileQuantModelTest`, `OfflineReplayPlannerTest`, and `PaperTradingStoreInstrumentedTest` for their respective model/replay/ledger contracts.
-- Navigation, Compose state, scrolling, accessibility, translation callbacks and process-restoration have no dedicated Compose UI test target in the current dependency setup. These are explicit Phase 3/4 manual acceptance items on the target ROG Phone 7, not automated PASS claims.
+- Navigation, Compose state, scrolling, accessibility, translation callbacks and process-restoration have no dedicated Compose UI test source class yet, although the Compose UI test JUnit4 dependency is already present. These are explicit Phase 3/4 manual acceptance items on the target ROG Phone 7, not automated PASS claims.
 - The already-added ledger-backed history, Mark Price freshness and account-summary domain behavior reuse the M4/M7 store and summary coverage; no additional M7 test cases are planned before runtime feedback.
 
 M7 source review is complete, but UI runtime/device acceptance remains NOT RUN. Freeze the M7 test scope; reopen only for a concrete Phase 3/4 failure or high-risk interaction defect.
