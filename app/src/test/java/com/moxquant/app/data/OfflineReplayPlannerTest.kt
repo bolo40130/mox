@@ -23,6 +23,10 @@ class OfflineReplayPlannerTest {
         assertTrue(OfflineReplayPlanner.requiresOfflineReplayContinuation(null, true))
         assertTrue(OfflineReplayPlanner.requiresOfflineReplayContinuation("missing history", false))
         assertFalse(OfflineReplayPlanner.requiresOfflineReplayContinuation(null, false))
+
+        assertTrue(OfflineReplayPlanner.shouldScheduleReplayOnlyContinuation(false, true))
+        assertFalse(OfflineReplayPlanner.shouldScheduleReplayOnlyContinuation(true, true))
+        assertFalse(OfflineReplayPlanner.shouldScheduleReplayOnlyContinuation(false, false))
     }
 
     @Test

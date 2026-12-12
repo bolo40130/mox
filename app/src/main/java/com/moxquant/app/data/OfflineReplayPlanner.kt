@@ -126,6 +126,12 @@ object OfflineReplayPlanner {
         hasMoreClosedFrames: Boolean
     ): Boolean = skippedReason != null || hasMoreClosedFrames
 
+    /** Disabled accounts need a replay-only WorkManager retry when catch-up is incomplete or fails. */
+    fun shouldScheduleReplayOnlyContinuation(
+        autoTradingEnabled: Boolean,
+        replayIncomplete: Boolean
+    ): Boolean = !autoTradingEnabled && replayIncomplete
+
     /** True when a bounded replay run has not yet reached the latest closed candle. */
     fun hasRemainingClosedFrames(
         processedThroughTime: Long,

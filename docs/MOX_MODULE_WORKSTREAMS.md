@@ -386,7 +386,7 @@ Required fields for future entries:
 3. M3: static closeout complete; keep its test inventory frozen unless Phase 3/4 exposes a concrete failure.
 4. M4: static accounting/migration review complete; freeze its test inventory and reopen only for concrete Phase 3/4 failures.
 5. M5: cross-check replay ordering, checkpoint atomicity, missing-history fail-closed and idempotency.
-6. M6: map worker retry/cancellation/generation behavior to ledger and replay contracts.
+6. M6: close bounded worker retry/cancellation/generation review, including disabled-account retry after startup fetch failures.
 7. M7: split the large UI source conceptually into page/state ownership areas before any file extraction; ensure all controls have real callbacks and persisted effects.
 8. M8: prepare build and artifact inspection commands/checklist without executing them.
 9. QA: independently review each lane's full diff and maintain the verification ledger.
@@ -441,3 +441,8 @@ Changed-file → test-target mapping:
 - M2 MobileContextBuilder.kt → MobileContextBuilderTest; MobileQuantModel.kt → MobileQuantModelTest; shared funding/news normalizers in OfflineReplayPlanner.kt → OfflineReplayPlannerTest.
 
 All mapped targets remain NOT RUN. Do not expand these inventories unless Phase 3/4 reveals a concrete regression or a newly confirmed high-risk gap.
+
+
+## M6 disabled-account replay retry after startup failure (2026-12-12)
+
+The foreground catch-up path now schedules a network-constrained replay-only continuation when an ordinary fetch/replay exception occurs while automatic trading is disabled. Cancellation is rethrown and does not enqueue a retry. Automatic accounts remain owned by the periodic paper worker. The existing OfflineReplayPlanner continuation-policy test was extended in place; no new test method was created. Static review only; tests and WorkManager execution remain NOT RUN.

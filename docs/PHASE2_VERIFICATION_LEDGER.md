@@ -507,3 +507,8 @@ Changed-file → existing/new test-target map:
 - M2 `MobileContextBuilder.kt` → `MobileContextBuilderTest` (including the existing news-deduplication test extended for whitespace tags); `MobileQuantModel.kt` → `MobileQuantModelTest` (including the existing fit/approval-boundary test extended for backtests); shared funding/news normalization in `OfflineReplayPlanner.kt` → `OfflineReplayPlannerTest`.
 
 These are static-review conclusions only. All mapped tests remain NOT RUN; no PASS or runtime claim is made. M1/M2 test inventories are frozen and will reopen only for a concrete Phase 3/4 failure or a newly confirmed high-risk defect.
+
+
+## M6 Retry disabled-account offline replay after startup exceptions (2026-12-12)
+
+A bounded lifecycle review found that startup/page catch-up scheduled replay-only WorkManager continuation when it returned a blocked or bounded-backlog result, but not when history/network retrieval threw before producing a result. Automatic accounts are covered by the periodic paper worker; disabled accounts with manual open positions have no periodic paper worker, so after an offline launch failure they could remain behind until the user manually revisited the page. The UI catch-up path now schedules the same network-constrained replay-only continuation after an ordinary exception when automation is disabled, rethrows coroutine cancellation without scheduling, and retains periodic-worker ownership for enabled accounts. Extended the existing `offlineReplayContinuationDecisionRetriesUntilHistoryIsComplete` test with the scheduling policy; no new test method was added. Static review only; tests and WorkManager runtime remain NOT RUN.

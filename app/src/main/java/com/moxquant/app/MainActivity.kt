@@ -54,6 +54,7 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -280,10 +281,12 @@ private fun MoxApp() {
 
     suspend fun runOfflineReplayCatchUp() {
         replayCatchUpMutex.lock()
+        var autoTradingEnabledForRetry: Boolean? = null
         try {
             val hasAccount = withContext(Dispatchers.IO) { paperStore.account() != null }
             if (!hasAccount) return
             val account = withContext(Dispatchers.IO) { paperStore.account() } ?: return
+            autoTradingEnabledForRetry = account.autoEnabled
             val replayModelFile = account.autoSymbol?.let { autoSymbol ->
                 File(context.filesDir, "models/" + autoSymbol + "_1h_4.json")
             }
@@ -293,10 +296,20 @@ private fun MoxApp() {
                     riskConfig = paperStore.settings().toPaperRiskConfig()
                 )
             }
+            val replayIncomplete = OfflineReplayPlanner.requiresOfflineReplayContinuation(
+                result.skippedReason, result.hasMoreClosedFrames
+            )
+            if (OfflineReplayPlanner.shouldScheduleReplayOnlyContinuation(
+                    account.autoEnabled, replayIncomplete
+                )
+            ) {
+                // Disabled automation has no periodic paper worker; retain a
+                // network-constrained retry path for manual-position settlement.
+                scheduleOfflineReplayContinuation()
+            }
             when {
                 result.skippedReason != null -> {
                     paperMessage = (if (isEnglish) "Offline settlement skipped: " else "离线结算暂未执行：") + result.skippedReason
-                    if (!account.autoEnabled) scheduleOfflineReplayContinuation()
                 }
                 result.hasMoreClosedFrames -> {
                     paperMessage = if (isEnglish) {
@@ -304,9 +317,6 @@ private fun MoxApp() {
                     } else {
                         "离线历史正在分批补算；完成全部历史 K 线前暂停实时结算。"
                     }
-                    // Manual positions still require historical risk/funding settlement
-                    // even when automatic AI trading is switched off.
-                    if (!account.autoEnabled) scheduleOfflineReplayContinuation()
                 }
                 result.framesProcessed > 0 -> {
                     val forced = if (result.forcedExitSymbols.isEmpty()) "" else
@@ -315,6 +325,19 @@ private fun MoxApp() {
                         (if (isEnglish) " candles" else " 根 K 线") + forced
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // If manual positions exist and startup replay failed before returning
+            // a result, keep a retry queued for when connectivity is restored.
+            if (autoTradingEnabledForRetry == false &&
+                OfflineReplayPlanner.shouldScheduleReplayOnlyContinuation(
+                    autoTradingEnabled = false, replayIncomplete = true
+                )
+            ) {
+                scheduleOfflineReplayContinuation()
+            }
+            throw failure
         } finally {
             replayCatchUpMutex.unlock()
         }
