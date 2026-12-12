@@ -4,6 +4,7 @@ import com.moxquant.app.data.Candle
 import com.moxquant.app.data.FundingObservation
 import com.moxquant.app.data.NewsHeadline
 import com.moxquant.app.data.OpenInterestObservation
+import com.moxquant.app.data.OfflineReplayPlanner
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -14,6 +15,7 @@ data class MobileContextFeatures(
     val markBasis: DoubleArray,
     val openInterestChange1h: DoubleArray,
     val openInterestZScore: DoubleArray,
+    val openInterestAvailable: BooleanArray,
     val newsSentiment1h: DoubleArray,
     val newsCount1h: DoubleArray,
     val newsSentiment24h: DoubleArray,
@@ -40,6 +42,7 @@ object MobileContextBuilder {
         val basis = DoubleArray(n)
         val oiChange = DoubleArray(n)
         val oiZ = DoubleArray(n)
+        val oiAvailable = BooleanArray(n)
         val newsSentiment1h = DoubleArray(n)
         val newsCount1h = DoubleArray(n)
         val newsSentiment24h = DoubleArray(n)
@@ -51,20 +54,20 @@ object MobileContextBuilder {
         val crossCorrelation20 = DoubleArray(n)
         val other = otherAssetCandles.sortedBy { it.openTime }
         val otherClose = DoubleArray(other.size) { other[it].close }
-        val otherEma20 = ema(otherClose, 20)
         val otherIntervalMillis = inferIntervalMillis(other)
+        val otherEma20 = ema(other, 20, otherIntervalMillis)
         val targetIntervalMillis = inferIntervalMillis(candles)
         val alignedOther = IntArray(n) { -1 }
         var otherIndex = -1
 
-        val funding = fundingRows.sortedBy { it.fundingTime }
+        val funding = OfflineReplayPlanner.normalizeFundingObservations(fundingRows)
         var fundingIndex = -1
-        val oi = openInterestRows.sortedBy { it.timestamp }
+        val oi = OfflineReplayPlanner.validateUniqueOpenInterestObservations(openInterestRows)
         var oiIndex = -1
         var oiLagIndex = -1
-        val news = newsRows.filter {
-            it.publishedAt > 0 && it.assets.split(",").contains(asset)
-        }.sortedBy { it.publishedAt }
+        val news = OfflineReplayPlanner.normalizeNewsObservations(newsRows).filter { row ->
+            row.assets.split(",").any { it.trim() == asset }
+        }
         val newsPrefix = DoubleArray(news.size + 1)
         for (i in news.indices) newsPrefix[i + 1] = newsPrefix[i] + news[i].sentimentScore
         var newsRight = 0
@@ -81,11 +84,13 @@ object MobileContextBuilder {
             return true
         }
 
+        // Features are evaluated after the primary candle closes. All external
+        // observations and paired-market bars must be available by this instant.
         candles.forEachIndexed { index, candle ->
-            val time = candle.openTime
+            val time = candle.closeTime
             while (otherIndex + 1 < other.size && other[otherIndex + 1].closeTime <= time) otherIndex++
-            val alignedIndex = if (otherIndex >= 0 && otherIntervalMillis != null &&
-                time - other[otherIndex].closeTime <= otherIntervalMillis) otherIndex else -1
+            val alignedIndex = if (otherIndex >= 0 && otherIntervalMillis == targetIntervalMillis &&
+                other[otherIndex].closeTime == time) otherIndex else -1
             alignedOther[index] = alignedIndex
             if (alignedIndex >= 1 && otherWindowIsContiguous(alignedIndex, 2)) {
                 crossReturn1[index] = otherClose[alignedIndex] / otherClose[alignedIndex - 1] - 1.0
@@ -105,9 +110,12 @@ object MobileContextBuilder {
                 }
                 crossVolatility20[index] = sqrt(returnVariance / 20.0)
             }
-            if (index >= 19 && (index - 19..index).all { alignedOther[it] > 0 } &&
-                (index - 19 until index).all { alignedOther[it + 1] == alignedOther[it] + 1 } &&
-                (index - 19 until index).all {
+            // Twenty returns require twenty-one contiguous closes. Include the
+            // candle immediately before the first return; otherwise a gap at that
+            // boundary would be silently bridged by the return calculation below.
+            if (index >= 20 && (index - 20..index).all { alignedOther[it] > 0 } &&
+                (index - 20 until index).all { alignedOther[it + 1] == alignedOther[it] + 1 } &&
+                (index - 20 until index).all {
                     targetIntervalMillis != null &&
                         candles[it + 1].openTime - candles[it].openTime == targetIntervalMillis
                 }) {
@@ -160,24 +168,34 @@ object MobileContextBuilder {
             while (oiIndex + 1 < oi.size && oi[oiIndex + 1].timestamp <= time) oiIndex++
             if (oiIndex >= 0) {
                 val current = oi[oiIndex]
-                if (time - current.timestamp <= 2L * 60 * 60 * 1000) {
+                if (time - current.timestamp in 0L..(2L * 60 * 60 * 1000)) {
+                    oiAvailable[index] = true
                     while (oiLagIndex + 1 <= oiIndex && oiLagIndex + 1 < oi.size &&
                         oi[oiLagIndex + 1].timestamp <= time - 60L * 60 * 1000) oiLagIndex++
-                    if (oiLagIndex >= 0 && oi[oiLagIndex].openInterestValue > 0) {
-                        oiChange[index] = current.openInterestValue / oi[oiLagIndex].openInterestValue - 1.0
+                    if (oiLagIndex >= 0 && oi[oiLagIndex].openInterestValue > 0.0) {
+                        val lagAge = time - 60L * 60 * 1000 - oi[oiLagIndex].timestamp
+                        if (lagAge in 0L..(2L * 60 * 60 * 1000)) {
+                            oiChange[index] = current.openInterestValue / oi[oiLagIndex].openInterestValue - 1.0
+                        }
                     }
                     val from = max(0, oiIndex - 23)
-                    val count = oiIndex - from + 1
-                    var sum = 0.0
-                    for (j in from..oiIndex) sum += oi[j].openInterestValue
-                    val mean = sum / count
-                    var variance = 0.0
-                    for (j in from..oiIndex) {
-                        val delta = oi[j].openInterestValue - mean
-                        variance += delta * delta
+                    val oiWindowIsRecent = current.timestamp - oi[from].timestamp <= 24L * 60 * 60 * 1000 &&
+                        (from until oiIndex).all {
+                            oi[it + 1].timestamp - oi[it].timestamp <= 2L * 60 * 60 * 1000
+                        }
+                    if (oiWindowIsRecent) {
+                        val count = oiIndex - from + 1
+                        var sum = 0.0
+                        for (j in from..oiIndex) sum += oi[j].openInterestValue
+                        val mean = sum / count
+                        var variance = 0.0
+                        for (j in from..oiIndex) {
+                            val delta = oi[j].openInterestValue - mean
+                            variance += delta * delta
+                        }
+                        val std = sqrt(variance / count)
+                        if (std > 1e-9) oiZ[index] = (current.openInterestValue - mean) / std
                     }
-                    val std = sqrt(variance / count)
-                    if (std > 1e-9) oiZ[index] = (current.openInterestValue - mean) / std
                 }
             }
 
@@ -197,7 +215,7 @@ object MobileContextBuilder {
         }
 
         return MobileContextFeatures(
-            fundingRate, fundingZ, basis, oiChange, oiZ,
+            fundingRate, fundingZ, basis, oiChange, oiZ, oiAvailable,
             newsSentiment1h, newsCount1h, newsSentiment24h, newsCount24h,
             crossReturn1, crossReturn12, crossVolatility20, crossEma20Distance, crossCorrelation20
         )
@@ -213,12 +231,29 @@ object MobileContextBuilder {
         return frequencies.maxByOrNull { it.value }?.key
     }
 
-    private fun ema(values: DoubleArray, period: Int): DoubleArray {
-        val output = DoubleArray(values.size)
-        if (values.isEmpty()) return output
+    /**
+     * Recursive context indicators must restart at every missing-candle boundary.
+     * A later contiguous feature window must not inherit price state from before
+     * an earlier gap merely because the gap lies outside that feature window.
+     */
+    private fun ema(
+        candles: List<Candle>,
+        period: Int,
+        intervalMillis: Long?
+    ): DoubleArray {
+        val output = DoubleArray(candles.size)
+        if (candles.isEmpty()) return output
         val alpha = 2.0 / (period + 1.0)
-        output[0] = values[0]
-        for (i in 1 until values.size) output[i] = alpha * values[i] + (1.0 - alpha) * output[i - 1]
+        output[0] = candles[0].close
+        for (i in 1 until candles.size) {
+            val contiguous = intervalMillis != null &&
+                candles[i].openTime - candles[i - 1].openTime == intervalMillis
+            output[i] = if (contiguous) {
+                alpha * candles[i].close + (1.0 - alpha) * output[i - 1]
+            } else {
+                candles[i].close
+            }
+        }
         return output
     }
 }

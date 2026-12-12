@@ -1,6 +1,7 @@
 package com.moxquant.app.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -10,6 +11,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
@@ -23,6 +25,18 @@ data class CandleEntity(
     val low: Double,
     val close: Double,
     val volume: Double,
+    val closeTime: Long
+)
+
+@Entity(tableName = "mark_price_candles", primaryKeys = ["symbol", "interval", "openTime"])
+data class MarkPriceCandleEntity(
+    val symbol: String,
+    val interval: String,
+    val openTime: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
     val closeTime: Long
 )
 
@@ -54,7 +68,44 @@ interface MarketDao {
     suspend fun allCandles(symbol: String, interval: String): List<CandleEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putMarkCandles(rows: List<MarkPriceCandleEntity>)
+
+    /**
+     * Keep the two price domains for a replay symbol in one Room transaction.
+     * A process death must not leave a newly cached trade series paired with
+     * an older mark-price series (or vice versa).
+     */
+    @Transaction
+    suspend fun putReplayPricePair(
+        tradeRows: List<CandleEntity>,
+        markRows: List<MarkPriceCandleEntity>
+    ) {
+        require(tradeRows.isNotEmpty() && markRows.isNotEmpty())
+        require(tradeRows.map { it.openTime } == markRows.map { it.openTime }) {
+            "Replay trade and mark-price cache rows must have identical timestamps."
+        }
+        putCandles(tradeRows)
+        putMarkCandles(markRows)
+    }
+
+    @Query("SELECT * FROM mark_price_candles WHERE symbol = :symbol AND interval = :interval AND openTime >= :fromTime AND closeTime <= :toTime ORDER BY openTime ASC")
+    suspend fun markCandles(symbol: String, interval: String, fromTime: Long, toTime: Long): List<MarkPriceCandleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putTicker(ticker: TickerEntity)
+
+    /**
+     * REST refreshes and WebSocket persistence can finish out of order. Serialize
+     * the compare-and-write so an older exchange Mark Price timestamp cannot
+     * replace a newer cached snapshot.
+     */
+    @Transaction
+    suspend fun putTickerIfNotOlder(value: TickerEntity) {
+        val current = ticker(value.symbol)
+        if (current == null || value.updatedAt >= current.updatedAt) {
+            putTicker(value)
+        }
+    }
 
     @Query("SELECT * FROM ticker_snapshots WHERE symbol = :symbol LIMIT 1")
     suspend fun ticker(symbol: String): TickerEntity?
@@ -74,8 +125,22 @@ interface MarketDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putFunding(rows: List<FundingEntity>)
 
+    /** Writes the complete synchronized replay funding cache in one transaction. */
+    @Transaction
+    suspend fun putReplayFundingBatch(rowsBySymbol: Map<String, List<FundingEntity>>) {
+        require(rowsBySymbol.isNotEmpty())
+        rowsBySymbol.forEach { (symbol, rows) ->
+            require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+            require(rows.all { it.symbol == symbol })
+            if (rows.isNotEmpty()) putFunding(rows)
+        }
+    }
+
     @Query("SELECT * FROM funding_observations WHERE symbol = :symbol ORDER BY fundingTime ASC")
     suspend fun funding(symbol: String): List<FundingEntity>
+
+    @Query("SELECT MAX(fundingTime) FROM funding_observations WHERE symbol = :symbol")
+    suspend fun latestFundingTime(symbol: String): Long?
 
     @Query("DELETE FROM funding_observations WHERE fundingTime < :cutoff")
     suspend fun pruneFunding(cutoff: Long)
@@ -89,8 +154,8 @@ interface MarketDao {
     @Query("DELETE FROM open_interest_observations WHERE timestamp < :cutoff")
     suspend fun pruneOpenInterest(cutoff: Long)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putForecast(record: ForecastEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertForecastIfAbsent(record: ForecastEntity): Long
 
     @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval ORDER BY sourceOpenTime DESC LIMIT 200")
     suspend fun recentForecasts(symbol: String, interval: String): List<ForecastEntity>
@@ -99,7 +164,7 @@ interface MarketDao {
     suspend fun pendingForecasts(symbol: String, interval: String): List<ForecastEntity>
 
     @Query("UPDATE forecast_records SET actualReturn = :actualReturn, actualDirection = :actualDirection, evaluatedAt = :evaluatedAt WHERE id = :id AND evaluatedAt IS NULL")
-    suspend fun evaluateForecast(id: String, actualReturn: Double, actualDirection: Int, evaluatedAt: Long)
+    suspend fun evaluateForecast(id: String, actualReturn: Double, actualDirection: Int, evaluatedAt: Long): Int
 
     @Query("DELETE FROM forecast_records WHERE sourceOpenTime < :cutoff")
     suspend fun pruneForecasts(cutoff: Long)
@@ -113,7 +178,8 @@ data class NewsEntity(
     val url: String,
     val publishedAt: Long,
     val assets: String,
-    val sentimentScore: Double
+    val sentimentScore: Double,
+    @ColumnInfo(defaultValue = "''") val description: String = ""
 )
 
 @Entity(tableName = "funding_observations", primaryKeys = ["symbol", "fundingTime"])
@@ -149,10 +215,12 @@ data class ForecastEntity(
     val signal: String,
     val actualReturn: Double?,
     val actualDirection: Int?,
-    val evaluatedAt: Long?
+    val evaluatedAt: Long?,
+    val marketRegime: String? = null,
+    val riskLevel: String? = null
 )
 
-@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class], version = 4, exportSchema = false)
+@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class, MarkPriceCandleEntity::class], version = 7, exportSchema = false)
 abstract class MoxDatabase : RoomDatabase() {
     abstract fun marketDao(): MarketDao
 
@@ -194,6 +262,26 @@ abstract class MoxDatabase : RoomDatabase() {
                 )""")
             }
         }
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""CREATE TABLE IF NOT EXISTS mark_price_candles (
+                    symbol TEXT NOT NULL, interval TEXT NOT NULL, openTime INTEGER NOT NULL,
+                    open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
+                    closeTime INTEGER NOT NULL, PRIMARY KEY(symbol, interval, openTime)
+                )""")
+            }
+        }
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE forecast_records ADD COLUMN marketRegime TEXT")
+                database.execSQL("ALTER TABLE forecast_records ADD COLUMN riskLevel TEXT")
+            }
+        }
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE news_items ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+            }
+        }
         @Volatile private var INSTANCE: MoxDatabase? = null
 
         fun get(context: Context): MoxDatabase = INSTANCE ?: synchronized(this) {
@@ -201,21 +289,116 @@ abstract class MoxDatabase : RoomDatabase() {
                 context.applicationContext,
                 MoxDatabase::class.java,
                 "mox-market.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { INSTANCE = it }
         }
+    }
+}
+
+/**
+ * Validates market observations at the persistence boundary as well as at the
+ * network boundary. This prevents alternate callers or future sync paths from
+ * poisoning the local cache with rows that downstream analytics would reject.
+ */
+internal object MarketCacheValidation {
+    fun candles(symbol: String, interval: String, rows: List<Candle>): List<Candle> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        val unique = OfflineReplayPlanner.validateUniqueCandles(rows)
+        require(unique.isNotEmpty() && unique.all { MarketRepository.isValidCandle(it, interval) }) {
+            "Refusing to cache empty or malformed trade-price candle history."
+        }
+        return unique
+    }
+
+    fun markPriceCandles(symbol: String, interval: String, rows: List<Candle>): List<Candle> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        val unique = OfflineReplayPlanner.validateUniqueCandles(rows)
+        require(unique.isNotEmpty() && unique.all { MarketRepository.isValidCandle(it, interval) }) {
+            "Refusing to cache empty or malformed Mark Price candle history."
+        }
+        return unique
+    }
+
+    fun funding(symbol: String, rows: List<FundingObservation>): List<FundingObservation> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        OfflineReplayPlanner.validateUniqueFundingEvents(rows)
+        return rows.sortedBy { it.fundingTime }
+    }
+
+    fun openInterest(
+        symbol: String,
+        period: String,
+        rows: List<OpenInterestObservation>
+    ): List<OpenInterestObservation> {
+        require(symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(period in setOf("5m", "15m", "30m", "1h", "2h", "4h"))
+        return OfflineReplayPlanner.validateUniqueOpenInterestObservations(rows)
+    }
+
+    fun ticker(value: MarketTicker): MarketTicker {
+        require(value.symbol.matches(Regex("[A-Z0-9]{3,20}")))
+        require(value.updatedAt > 0L)
+        require(value.lastPrice.isFinite() && value.lastPrice > 0.0)
+        require(value.markPrice.isFinite() && value.markPrice > 0.0)
+        require(value.indexPrice.isFinite() && value.indexPrice > 0.0)
+        require(value.highPrice.isFinite() && value.highPrice > 0.0)
+        require(value.lowPrice.isFinite() && value.lowPrice > 0.0)
+        require(value.highPrice >= value.lowPrice)
+        require(value.priceChangePercent.isFinite())
+        require(value.quoteVolume.isFinite() && value.quoteVolume >= 0.0)
+        require(value.fundingRate.isFinite())
+        require(value.openInterest.isFinite() && value.openInterest >= 0.0)
+        require(value.spreadBps == null || value.spreadBps.isFinite() && value.spreadBps >= 0.0)
+        return value
     }
 }
 
 class LocalMarketStore(context: Context) {
     private val dao = MoxDatabase.get(context).marketDao()
 
-    suspend fun saveTicker(value: MarketTicker) = dao.putTicker(
-        TickerEntity(
-            value.symbol, value.lastPrice, value.priceChangePercent, value.highPrice,
-            value.lowPrice, value.quoteVolume, value.markPrice, value.indexPrice,
-            value.fundingRate, value.openInterest, value.spreadBps, value.updatedAt
+    suspend fun saveMarkPriceCandles(symbol: String, interval: String, rows: List<Candle>) {
+        val validated = MarketCacheValidation.markPriceCandles(symbol, interval, rows)
+        dao.putMarkCandles(validated.map {
+            MarkPriceCandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.closeTime)
+        })
+    }
+
+    /** Atomically persists the validated trade/mark pair used by offline replay. */
+    suspend fun saveReplayPricePair(
+        symbol: String,
+        interval: String,
+        tradeRows: List<Candle>,
+        markRows: List<Candle>
+    ) {
+        require(interval.isNotBlank())
+        val validatedTradeRows = MarketCacheValidation.candles(symbol, interval, tradeRows)
+        val validatedMarkRows = MarketCacheValidation.markPriceCandles(symbol, interval, markRows)
+        require(validatedTradeRows.map { it.openTime } == validatedMarkRows.map { it.openTime }) {
+            "Replay trade and mark-price cache rows must have identical timestamps."
+        }
+        dao.putReplayPricePair(
+            validatedTradeRows.map {
+                CandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
+            },
+            validatedMarkRows.map {
+                MarkPriceCandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.closeTime)
+            }
         )
-    )
+    }
+
+    suspend fun loadMarkPriceCandles(
+        symbol: String, interval: String, fromTime: Long, toTime: Long
+    ): List<Candle> = dao.markCandles(symbol, interval, fromTime, toTime).map {
+        Candle(it.openTime, it.open, it.high, it.low, it.close, 0.0, it.closeTime)
+    }
+
+    suspend fun saveTicker(value: MarketTicker) {
+        val validated = MarketCacheValidation.ticker(value)
+        dao.putTickerIfNotOlder(TickerEntity(
+            validated.symbol, validated.lastPrice, validated.priceChangePercent, validated.highPrice,
+            validated.lowPrice, validated.quoteVolume, validated.markPrice, validated.indexPrice,
+            validated.fundingRate, validated.openInterest, validated.spreadBps, validated.updatedAt
+        ))
+    }
 
     suspend fun loadTicker(symbol: String): MarketTicker? = dao.ticker(symbol)?.let {
         MarketTicker(
@@ -226,7 +409,8 @@ class LocalMarketStore(context: Context) {
     }
 
     suspend fun saveCandles(symbol: String, interval: String, rows: List<Candle>) {
-        dao.putCandles(rows.map {
+        val validated = MarketCacheValidation.candles(symbol, interval, rows)
+        dao.putCandles(validated.map {
             CandleEntity(symbol, interval, it.openTime, it.open, it.high, it.low, it.close, it.volume, it.closeTime)
         })
         dao.pruneCandles(System.currentTimeMillis() - 1100L * 24 * 60 * 60 * 1000)
@@ -243,27 +427,57 @@ class LocalMarketStore(context: Context) {
         }
 
     suspend fun saveNews(rows: List<NewsHeadline>) {
-        dao.putNews(rows.map {
-            NewsEntity(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
+        val validated = OfflineReplayPlanner.normalizeNewsObservations(rows)
+        dao.putNews(validated.map {
+            NewsEntity(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore, it.description)
         })
         dao.pruneNews(System.currentTimeMillis() - 180L * 24 * 60 * 60 * 1000)
     }
 
     suspend fun loadNews(): List<NewsHeadline> = dao.recentNews().map {
-        NewsHeadline(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore)
+        NewsHeadline(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore, it.description)
     }
 
     suspend fun saveFunding(symbol: String, rows: List<FundingObservation>) {
-        dao.putFunding(rows.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
+        val validated = MarketCacheValidation.funding(symbol, rows)
+        dao.putFunding(validated.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
         dao.pruneFunding(System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
+    }
+
+    /**
+     * Replay backfills must not be pruned by the rolling 400-day live-cache
+     * policy before the offline ledger has consumed the requested interval.
+     */
+    suspend fun saveReplayFunding(symbol: String, rows: List<FundingObservation>) {
+        val validated = MarketCacheValidation.funding(symbol, rows)
+        dao.putFunding(validated.map { FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice) })
+    }
+
+    /**
+     * Persists all symbols only after synchronized replay coverage validation.
+     * The transaction prevents a process death from leaving a mixed-symbol
+     * funding cache generation.
+     */
+    suspend fun saveReplayFundingBatch(rowsBySymbol: Map<String, List<FundingObservation>>) {
+        require(rowsBySymbol.isNotEmpty())
+        val entities = rowsBySymbol.mapValues { (symbol, rows) ->
+            MarketCacheValidation.funding(symbol, rows).map {
+                FundingEntity(symbol, it.fundingTime, it.fundingRate, it.markPrice)
+            }
+        }
+        dao.putReplayFundingBatch(entities)
     }
 
     suspend fun loadFunding(symbol: String): List<FundingObservation> = dao.funding(symbol).map {
         FundingObservation(it.fundingTime, it.fundingRate, it.markPrice)
     }
 
+    suspend fun latestFundingTime(symbol: String): Long? =
+        dao.latestFundingTime(symbol)
+
     suspend fun saveOpenInterest(symbol: String, period: String, rows: List<OpenInterestObservation>) {
-        dao.putOpenInterest(rows.map {
+        val validated = MarketCacheValidation.openInterest(symbol, period, rows)
+        dao.putOpenInterest(validated.map {
             OpenInterestEntity(symbol, period, it.timestamp, it.openInterest, it.openInterestValue)
         })
         dao.pruneOpenInterest(System.currentTimeMillis() - 35L * 24 * 60 * 60 * 1000)
@@ -274,24 +488,39 @@ class LocalMarketStore(context: Context) {
             OpenInterestObservation(it.timestamp, it.openInterest, it.openInterestValue)
         }
 
-    suspend fun saveForecast(record: ForecastRecord) {
-        dao.putForecast(ForecastEntity(
+    /** Inserts a forecast once; re-saving the same candle must never erase its evaluated outcome. */
+    suspend fun saveForecast(record: ForecastRecord): Boolean {
+        require(record.id.isNotBlank() && record.symbol.isNotBlank())
+        require(record.sourceOpenTime > 0L && record.sourcePrice.isFinite() && record.sourcePrice > 0.0)
+        require(record.probabilityUp.isFinite() && record.probabilityUp in 0.0..1.0)
+        require(record.expectedReturn.isFinite() && record.expectedPrice.isFinite() &&
+            record.lowerPrice.isFinite() && record.upperPrice.isFinite())
+        val inserted = dao.insertForecastIfAbsent(ForecastEntity(
             record.id, record.symbol, record.interval, record.horizon, record.sourceOpenTime,
             record.sourcePrice, record.probabilityUp, record.expectedReturn, record.expectedPrice,
             record.lowerPrice, record.upperPrice, record.signal, record.actualReturn,
-            record.actualDirection, record.evaluatedAt
-        ))
-        dao.pruneForecasts(System.currentTimeMillis() - 365L * 24 * 60 * 60 * 1000)
+            record.actualDirection, record.evaluatedAt, record.marketRegime, record.riskLevel
+        )) != -1L
+        if (inserted) {
+            dao.pruneForecasts(System.currentTimeMillis() - 365L * 24 * 60 * 60 * 1000)
+        }
+        return inserted
     }
 
     suspend fun loadForecasts(symbol: String, interval: String): List<ForecastRecord> =
         dao.recentForecasts(symbol, interval).map {
             ForecastRecord(it.id, it.symbol, it.interval, it.horizon, it.sourceOpenTime,
                 it.sourcePrice, it.probabilityUp, it.expectedReturn, it.expectedPrice,
-                it.lowerPrice, it.upperPrice, it.signal, it.actualReturn, it.actualDirection, it.evaluatedAt)
+                it.lowerPrice, it.upperPrice, it.signal, it.actualReturn, it.actualDirection, it.evaluatedAt,
+                it.marketRegime ?: "UNKNOWN", it.riskLevel ?: "UNKNOWN")
         }
 
-    suspend fun evaluatePendingForecasts(symbol: String, interval: String): Int {
+    suspend fun evaluatePendingForecasts(
+        symbol: String,
+        interval: String,
+        evaluationTimeMillis: Long = System.currentTimeMillis()
+    ): Int {
+        require(evaluationTimeMillis > 0L)
         val intervalMillis = when (interval) {
             "5m" -> 300_000L
             "15m" -> 900_000L
@@ -304,12 +533,22 @@ class LocalMarketStore(context: Context) {
         val pending = dao.pendingForecasts(symbol, interval)
         var evaluated = 0
         pending.forEach { record ->
+            if (record.horizon !in 1..288) return@forEach
             val targetTime = record.sourceOpenTime + intervalMillis * record.horizon
             val target = candles[targetTime] ?: return@forEach
-            if (record.sourcePrice <= 0) return@forEach
+            // Never grade a forecast against a still-forming candle. Require the
+            // exact expected close boundary, not just a matching open timestamp.
+            if (target.closeTime != targetTime + intervalMillis - 1L ||
+                target.closeTime >= evaluationTimeMillis ||
+                !target.close.isFinite() || target.close <= 0.0 ||
+                !record.sourcePrice.isFinite() || record.sourcePrice <= 0.0
+            ) return@forEach
             val actualReturn = target.close / record.sourcePrice - 1.0
-            dao.evaluateForecast(record.id, actualReturn, if (actualReturn > 0) 1 else 0, System.currentTimeMillis())
-            evaluated++
+            if (!actualReturn.isFinite()) return@forEach
+            val updated = dao.evaluateForecast(
+                record.id, actualReturn, if (actualReturn > 0) 1 else 0, evaluationTimeMillis
+            )
+            if (updated > 0) evaluated++
         }
         return evaluated
     }
