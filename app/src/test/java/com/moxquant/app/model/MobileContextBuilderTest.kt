@@ -286,7 +286,7 @@ class MobileContextBuilderTest {
         val ethContext = MobileContextBuilder.build(
             candles, "ETH", emptyList(), emptyList(), spacedAssetTags
         )
-        assertEquals(1.0, ethContext.newsCount1h.last(), 0.0)
+        assertEquals(ln(2.0), ethContext.newsCount1h.last(), 1e-9)
         assertEquals(0.8, ethContext.newsSentiment1h.last(), 0.0)
     }
 
