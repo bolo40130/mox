@@ -389,7 +389,7 @@ object OfflineReplayPlanner {
             require(row.sentimentScore.isFinite() && row.sentimentScore in -1.0..1.0)
             require(row.description.length <= 2_000)
             val assets = row.assets.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-            require(assets.isNotEmpty() && assets.all { it == "BTC" || it == "ETH" } &&
+            require(assets.all { it == "BTC" || it == "ETH" } &&
                 assets.distinct().size == assets.size
             ) { "News context contains unsupported or ambiguous asset tags." }
             val previous = byId.putIfAbsent(row.id, row)
