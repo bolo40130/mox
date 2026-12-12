@@ -205,4 +205,39 @@ class MobileContextBuilderTest {
         assertEquals(false, context.openInterestAvailable[2])
     }
 
+    @Test
+    fun crossAssetEmaRestartsAfterEarlierHistoryGap() {
+        val hour = 3_600_000L
+        fun series(preGapPrice: Double): List<Candle> = (0 until 24).map { index ->
+            val openTime = when {
+                index < 2 -> index * hour
+                else -> (index + 1L) * hour
+            }
+            val price = if (index < 2) preGapPrice + index else 100.0 + index * 0.25
+            Candle(
+                openTime = openTime,
+                open = price,
+                high = price + 1.0,
+                low = price - 1.0,
+                close = price + 0.5,
+                volume = 10.0,
+                closeTime = openTime + hour - 1L
+            )
+        }
+        val primary = series(200.0)
+        val lowPreGap = MobileContextBuilder.build(
+            primary, "BTC", emptyList(), emptyList(), emptyList(), series(20.0)
+        )
+        val highPreGap = MobileContextBuilder.build(
+            primary, "BTC", emptyList(), emptyList(), emptyList(), series(20_000.0)
+        )
+
+        assertTrue(lowPreGap.crossAssetEma20Distance.last().isFinite())
+        assertEquals(
+            lowPreGap.crossAssetEma20Distance.last(),
+            highPreGap.crossAssetEma20Distance.last(),
+            1e-12
+        )
+    }
+
 }

@@ -444,3 +444,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Added shared pure `MarketCacheValidation` guards and applied them to ordinary and replay trade/Mark Price candle writes, ticker snapshots, funding writes (including replay batch writes), and OI writes. Exact duplicate OI observations are normalized consistently; conflicting duplicates and malformed observations fail closed before Room writes. Replay trade/mark pairs are checked independently before their timestamp alignment check.
 - Added unit-test source `MarketCacheValidationTest` covering malformed OHLC, conflicting candle timestamps, invalid intervals, duplicate/invalid funding, OI overlap/conflict/period, and invalid ticker values.
 - Static source review and diff inspection only. The new tests and all other tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
+
+
+## M2 Cross-asset recursive EMA reset after historical gaps
+
+- Continued the recursive-indicator audit beyond the primary asset. The paired-asset 20-period EMA was calculated once across the entire sorted history, while feature admission checked only that the latest 21-candle window was contiguous. A gap before that window therefore left stale pre-gap EMA state inside an otherwise-valid post-gap feature.
+- Changed the paired-asset EMA to restart from the first close after every interval discontinuity, matching the gap-reset semantics already used by the primary model indicators. The latest-window continuity requirement remains unchanged.
+- Added regression test source `crossAssetEmaRestartsAfterEarlierHistoryGap`, which holds the post-gap series constant while changing the pre-gap price regime and requires the final EMA-distance feature to remain identical.
+- Static source/diff review only. The new test and all other tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.

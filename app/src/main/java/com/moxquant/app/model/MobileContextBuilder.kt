@@ -54,8 +54,8 @@ object MobileContextBuilder {
         val crossCorrelation20 = DoubleArray(n)
         val other = otherAssetCandles.sortedBy { it.openTime }
         val otherClose = DoubleArray(other.size) { other[it].close }
-        val otherEma20 = ema(otherClose, 20)
         val otherIntervalMillis = inferIntervalMillis(other)
+        val otherEma20 = ema(other, 20, otherIntervalMillis)
         val targetIntervalMillis = inferIntervalMillis(candles)
         val alignedOther = IntArray(n) { -1 }
         var otherIndex = -1
@@ -231,12 +231,29 @@ object MobileContextBuilder {
         return frequencies.maxByOrNull { it.value }?.key
     }
 
-    private fun ema(values: DoubleArray, period: Int): DoubleArray {
-        val output = DoubleArray(values.size)
-        if (values.isEmpty()) return output
+    /**
+     * Recursive context indicators must restart at every missing-candle boundary.
+     * A later contiguous feature window must not inherit price state from before
+     * an earlier gap merely because the gap lies outside that feature window.
+     */
+    private fun ema(
+        candles: List<Candle>,
+        period: Int,
+        intervalMillis: Long?
+    ): DoubleArray {
+        val output = DoubleArray(candles.size)
+        if (candles.isEmpty()) return output
         val alpha = 2.0 / (period + 1.0)
-        output[0] = values[0]
-        for (i in 1 until values.size) output[i] = alpha * values[i] + (1.0 - alpha) * output[i - 1]
+        output[0] = candles[0].close
+        for (i in 1 until candles.size) {
+            val contiguous = intervalMillis != null &&
+                candles[i].openTime - candles[i - 1].openTime == intervalMillis
+            output[i] = if (contiguous) {
+                alpha * candles[i].close + (1.0 - alpha) * output[i - 1]
+            } else {
+                candles[i].close
+            }
+        }
         return output
     }
 }
