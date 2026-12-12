@@ -576,6 +576,35 @@ class PaperRiskRulesTest {
         assertEquals(2.0, result.totalFee, 0.000001)
     }
 
+    @Test fun adjustmentRejectsOpeningFeeThatConsumesAllIsolatedMargin() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.adjustPosition(
+                currentQuantity = 0.0, averageEntry = 0.0, currentLeverage = 200.0,
+                isolatedMargin = 0.0, accumulatedFunding = 0.0,
+                signedDelta = 1.0, executionPrice = 100.0, requestedLeverage = 200.0,
+                feesEnabled = true, openFeeRate = 0.005, closeFeeRate = 0.0
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.adjustPosition(
+                currentQuantity = 1.0, averageEntry = 100.0, currentLeverage = 200.0,
+                isolatedMargin = 0.5, accumulatedFunding = 0.0,
+                signedDelta = 1.0, executionPrice = 100.0, requestedLeverage = 200.0,
+                feesEnabled = true, openFeeRate = 0.005, closeFeeRate = 0.0
+            )
+        }
+    }
+
+    @Test fun executionFeeCalculationRejectsFiniteInputsThatOverflow() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.feeForExecution(
+                openingNotional = Double.MAX_VALUE,
+                closingNotional = 0.0,
+                config = PaperRiskConfig(openFeeRate = 0.10)
+            )
+        }
+    }
+
     @Test fun adjustmentRejectsFiniteInputsThatOverflowLedgerArithmetic() {
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
             PaperRiskRules.adjustPosition(

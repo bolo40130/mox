@@ -266,6 +266,9 @@ object PaperRiskRules {
                 nextFunding.isFinite() && closeFee.isFinite() &&
                 openFee.isFinite() && realized.isFinite()
         ) { "Position adjustment overflowed; the virtual ledger was not changed." }
+        require(opening == 0.0 || (nextMarginBeforeFee > 0.0 && openFee < nextMarginBeforeFee)) {
+            "Opening fee consumes the entire isolated margin budget; the adjustment was rejected."
+        }
         return PaperPositionAdjustment(
             quantity = nextQuantity,
             averageEntry = nextEntry,
@@ -467,7 +470,12 @@ object PaperRiskRules {
         require(openingNotional.isFinite() && openingNotional >= 0.0)
         require(closingNotional.isFinite() && closingNotional >= 0.0)
         if (!config.feesEnabled) return 0.0 to 0.0
-        return openingNotional * config.openFeeRate to closingNotional * config.closeFeeRate
+        val openingFee = openingNotional * config.openFeeRate
+        val closingFee = closingNotional * config.closeFeeRate
+        require(openingFee.isFinite() && closingFee.isFinite()) {
+            "Execution fee calculation overflowed; the order was rejected."
+        }
+        return openingFee to closingFee
     }
 
     /**
