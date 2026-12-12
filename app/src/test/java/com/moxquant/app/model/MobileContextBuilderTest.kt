@@ -265,4 +265,24 @@ class MobileContextBuilderTest {
     }
 
 
+    @Test
+    fun duplicateNewsIdsDoNotReweightModelContextFeatures() {
+        val candles = listOf(
+            Candle(1_000L, 100.0, 101.0, 99.0, 100.0, 10.0, 1_299L),
+            Candle(2_000L, 100.0, 102.0, 99.0, 101.0, 12.0, 2_299L),
+            Candle(3_000L, 101.0, 103.0, 100.0, 102.0, 14.0, 3_299L)
+        )
+        val news = listOf(
+            NewsHeadline("same-id", "feed", "Bitcoin update", "https://example.com/a",
+                2_000L, "BTC", 0.8)
+        )
+        val once = MobileContextBuilder.build(candles, "BTC", emptyList(), emptyList(), news)
+        val duplicated = MobileContextBuilder.build(
+            candles, "BTC", emptyList(), emptyList(), news + news
+        )
+        assertEquals(once.newsCount1h.last(), duplicated.newsCount1h.last(), 0.0)
+        assertEquals(once.newsSentiment1h.last(), duplicated.newsSentiment1h.last(), 0.0)
+    }
+
+
 }

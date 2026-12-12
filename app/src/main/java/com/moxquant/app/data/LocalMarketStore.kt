@@ -414,7 +414,8 @@ class LocalMarketStore(context: Context) {
         }
 
     suspend fun saveNews(rows: List<NewsHeadline>) {
-        dao.putNews(rows.map {
+        val validated = OfflineReplayPlanner.normalizeNewsObservations(rows)
+        dao.putNews(validated.map {
             NewsEntity(it.id, it.sourceFeed, it.title, it.url, it.publishedAt, it.assets, it.sentimentScore, it.description)
         })
         dao.pruneNews(System.currentTimeMillis() - 180L * 24 * 60 * 60 * 1000)

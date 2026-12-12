@@ -374,6 +374,32 @@ object OfflineReplayPlanner {
         return normalized
     }
 
+    /**
+     * Normalize news observations before they enter the local cache or model
+     * features. Exact duplicate IDs from overlapping feed pages are harmless;
+     * conflicting content for one ID is ambiguous and must fail closed.
+     */
+    fun normalizeNewsObservations(observations: List<NewsHeadline>): List<NewsHeadline> {
+        val byId = LinkedHashMap<String, NewsHeadline>()
+        observations.forEach { row ->
+            require(row.id.isNotBlank() && row.id.length <= 128)
+            require(row.title.isNotBlank() && row.title.length <= 500)
+            require(row.url.isNotBlank() && isSafeNewsUrl(row.url))
+            require(row.publishedAt > 0L)
+            require(row.sentimentScore.isFinite() && row.sentimentScore in -1.0..1.0)
+            require(row.description.length <= 2_000)
+            val assets = row.assets.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            require(assets.isNotEmpty() && assets.all { it == "BTC" || it == "ETH" } &&
+                assets.distinct().size == assets.size
+            ) { "News context contains unsupported or ambiguous asset tags." }
+            val previous = byId.putIfAbsent(row.id, row)
+            require(previous == null || previous == row) {
+                "Conflicting news observations share the same identifier."
+            }
+        }
+        return byId.values.sortedBy { it.publishedAt }
+    }
+
     /** Reject duplicate or malformed exchange funding rows before cache persistence. */
     fun validateUniqueFundingEvents(observations: List<FundingObservation>) {
         require(observations.map { it.fundingTime }.distinct().size == observations.size) {

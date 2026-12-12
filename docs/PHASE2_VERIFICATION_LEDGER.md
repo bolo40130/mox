@@ -460,3 +460,11 @@ No Phase 3 transition has been made. All tests, Gradle tasks, dependency resolut
 - Added `OfflineReplayPlanner.normalizeFundingObservations()`: exact duplicate model-context rows collapse, conflicting same-time rows and invalid/non-finite feature inputs fail closed. Replay ledger ingestion retains its stricter duplicate rejection because duplicate settlement events are not harmless. Model funding validation and context construction now share the normalization rule.
 - Added unit-test sources `modelFundingNormalizationCollapsesExactOverlapAndRejectsConflicts` and `exactDuplicateFundingRowsDoNotReweightModelContextFeatures`.
 - Static source/diff review only. The new tests and all other tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.
+
+
+## M1/M2 Validate and deduplicate news observations at cache and feature boundaries
+
+- Static review found that RSS ingestion deduplicated IDs within one fetch result, but the Room write boundary and `MobileContextBuilder` accepted arbitrary news rows. Repeated IDs supplied by overlapping callers could inflate news-count features; non-finite/out-of-range sentiment, invalid publication timestamps, unsafe URLs or unsupported asset tags could also enter persisted/model context.
+- Added `OfflineReplayPlanner.normalizeNewsObservations()`: validates stable IDs, title/description bounds, HTTPS article URLs, positive publication time, finite sentiment in [-1, 1], and BTC/ETH asset tags; exact duplicate IDs collapse while conflicting same-ID rows fail closed. Applied it before Room writes and before model feature aggregation.
+- Added unit-test sources `modelNewsNormalizationCollapsesExactOverlapAndRejectsConflicts` and `duplicateNewsIdsDoNotReweightModelContextFeatures`.
+- Static source/diff review only. The new tests and all other tests, Gradle tasks, builds, emulator/device runs and CI remain NOT RUN under the Phase 2 freeze.

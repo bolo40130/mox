@@ -26,6 +26,33 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun modelNewsNormalizationCollapsesExactOverlapAndRejectsConflicts() {
+        val item = NewsHeadline(
+            "news-1", "feed", "Bitcoin market update", "https://example.com/article",
+            100L, "BTC", 0.5, "Brief description"
+        )
+        assertEquals(
+            listOf(item),
+            OfflineReplayPlanner.normalizeNewsObservations(listOf(item, item))
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.normalizeNewsObservations(
+                listOf(item, item.copy(sentimentScore = -0.5))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.normalizeNewsObservations(
+                listOf(item.copy(url = "http://example.com/article"))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.normalizeNewsObservations(
+                listOf(item.copy(sentimentScore = Double.NaN))
+            )
+        }
+    }
+
+    @Test
     fun historicalPaginationMustAdvanceOrFailClosed() {
         assertEquals(101L, OfflineReplayPlanner.nextHistoryPageCursor(100L, 101L))
         assertThrows(IllegalArgumentException::class.java) {
