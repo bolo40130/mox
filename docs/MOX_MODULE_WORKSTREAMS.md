@@ -381,7 +381,7 @@ Required fields for future entries:
 
 ## 7. Immediate work queue
 
-1. M1: audit REST/WebSocket source freshness and market-cache coverage boundaries.
+1. M1: close the bounded REST/WebSocket freshness and cache-coverage review, including monotonic ticker persistence.
 2. M2: finish bounded model artifact/forecast/backtest lifecycle review and preserve causal/no-lookahead plus approval-holdout boundaries.
 3. M3: static closeout complete; keep its test inventory frozen unless Phase 3/4 exposes a concrete failure.
 4. M4: static accounting/migration review complete; freeze its test inventory and reopen only for concrete Phase 3/4 failures.
@@ -425,3 +425,8 @@ Do not infer Phase 3 authorization from this readiness note. The freeze remains 
 ## M2 approval-holdout boundary review (2026-12-12)
 
 The bounded model lifecycle review found and corrected one real mismatch: backtest admission now requires the first evaluation signal to be later than the model-fit cutoff and no earlier than the holdout approval-evaluation cutoff, matching the live prediction rule. The existing time-boundary test was extended in place; no additional test method was created. Static review only; tests remain NOT RUN. The broader M2 lane remains PARTIAL until the remaining model artifact/forecast/backtest lifecycle and changed-file → existing-test mapping are closed.
+
+
+## M1 monotonic ticker-cache persistence review (2026-12-12)
+
+REST refresh and WebSocket persistence can complete out of order. The ticker cache now performs a Room-transactional timestamp comparison before replacing a stored snapshot, preventing an older exchange Mark Price timestamp from regressing cache freshness. The existing LocalMarketStore instrumentation class was extended with one regression case; no new test class was added. Static review only; tests remain NOT RUN. M1 remains PARTIAL pending the remaining bounded end-to-end cache/stream coverage review.

@@ -94,6 +94,19 @@ interface MarketDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putTicker(ticker: TickerEntity)
 
+    /**
+     * REST refreshes and WebSocket persistence can finish out of order. Serialize
+     * the compare-and-write so an older exchange Mark Price timestamp cannot
+     * replace a newer cached snapshot.
+     */
+    @Transaction
+    suspend fun putTickerIfNotOlder(value: TickerEntity) {
+        val current = ticker(value.symbol)
+        if (current == null || value.updatedAt >= current.updatedAt) {
+            putTicker(value)
+        }
+    }
+
     @Query("SELECT * FROM ticker_snapshots WHERE symbol = :symbol LIMIT 1")
     suspend fun ticker(symbol: String): TickerEntity?
 
@@ -380,7 +393,7 @@ class LocalMarketStore(context: Context) {
 
     suspend fun saveTicker(value: MarketTicker) {
         val validated = MarketCacheValidation.ticker(value)
-        dao.putTicker(TickerEntity(
+        dao.putTickerIfNotOlder(TickerEntity(
             validated.symbol, validated.lastPrice, validated.priceChangePercent, validated.highPrice,
             validated.lowPrice, validated.quoteVolume, validated.markPrice, validated.indexPrice,
             validated.fundingRate, validated.openInterest, validated.spreadBps, validated.updatedAt

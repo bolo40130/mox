@@ -22,6 +22,25 @@ class LocalMarketStoreInstrumentedTest {
     }
 
     @Test
+    fun olderTickerSnapshotCannotOverwriteNewerExchangeMarkTimestamp() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val local = LocalMarketStore(context)
+        val symbol = "TICKERMONOTONICTEST"
+        val newer = MarketTicker(
+            symbol, 101.0, 1.0, 105.0, 95.0, 1_000_000.0,
+            100.5, 100.4, 0.0001, 500.0, 2.0, 1_800_000_000_000L
+        )
+        val older = newer.copy(
+            lastPrice = 99.0, markPrice = 98.5, updatedAt = newer.updatedAt - 1_000L
+        )
+
+        local.saveTicker(newer)
+        local.saveTicker(older)
+
+        assertEquals(newer, local.loadTicker(symbol))
+    }
+
+    @Test
     fun replayPricePairPersistsMatchingTradeAndMarkRows() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val local = LocalMarketStore(context)
