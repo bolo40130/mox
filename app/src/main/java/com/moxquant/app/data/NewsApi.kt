@@ -23,7 +23,7 @@ data class NewsHeadline(
 )
 
 class NewsApi(
-    private val feedLoader: (String) -> List<NewsHeadline> = { feed -> parseFeed(feed) }
+    private val feedLoader: ((String) -> List<NewsHeadline>)? = null
 ) {
     private val feeds = listOf(
         "https://www.coindesk.com/arc/outboundfeeds/rss/",
@@ -38,7 +38,7 @@ class NewsApi(
         var successfulFeeds = 0
         feeds.forEach { feed ->
             try {
-                all.addAll(feedLoader(feed))
+                all.addAll(feedLoader?.invoke(feed) ?: parseFeed(feed))
                 successfulFeeds++
             } catch (error: Exception) {
                 failures.add(error)

@@ -879,6 +879,7 @@ private fun MoxApp() {
                     workInfo = paperWorkInfo,
                     automationRunStatus = paperAutomationStatus,
                     modelAvailable = paperModelApproved,
+                    replayReady = paperReplayReady,
                     networkConnected = networkConnected,
                     openPositionMarksFresh = paperOpenPositionMarksFresh,
                     onAutoToggle = { enabled ->
@@ -1195,6 +1196,7 @@ private fun PaperTradingPage(
     workInfo: WorkInfo?,
     automationRunStatus: PaperAutomationStatus?,
     modelAvailable: Boolean,
+    replayReady: Boolean,
     openPositionMarksFresh: Boolean,
     networkConnected: Boolean,
     onAutoToggle: (Boolean) -> Unit,
@@ -1366,7 +1368,7 @@ private fun PaperTradingPage(
                             val automationStatus = when {
                                 !account.autoEnabled -> if (isEnglish) "Automation is off." else "自动交易已关闭。"
                                 !modelAvailable -> if (isEnglish) "AI model is missing or has not passed validation and holdout approval; automatic decisions are paused." else "本地 AI 模型缺失或未通过验证集与样本外审批，自动决策已暂停。"
-                                !paperReplayReady -> if (isEnglish) "Historical replay is BLOCKED; automatic trading is paused until the data or ledger issue is resolved." else "历史回放处于阻塞状态，自动交易已暂停；需先处理行情或账本错误。"
+                                !replayReady -> if (isEnglish) "Historical replay is BLOCKED; automatic trading is paused until the data or ledger issue is resolved." else "历史回放处于阻塞状态，自动交易已暂停；需先处理行情或账本错误。"
                                 !networkConnected -> if (isEnglish) "No validated internet connection; background sync is waiting for network recovery." else "当前没有可用网络，后台同步正在等待网络恢复。"
                                 !openPositionMarksFresh -> if (isEnglish) "Open-position mark prices are stale or missing; risk settlement is paused until fresh data returns." else "持仓标记价格已过期或缺失，等待新行情后才会继续风险结算。"
                                 workInfo == null -> if (isEnglish) "Worker is not currently queued." else "自动任务当前未排入队列。"
@@ -1380,7 +1382,7 @@ private fun PaperTradingPage(
                                 else -> if (isEnglish) "Latest worker run completed." else "最近一次后台任务已完成。"
                             }
                             val automationNeedsAttention = account.autoEnabled && (
-                                !modelAvailable || !paperReplayReady || !openPositionMarksFresh ||
+                                !modelAvailable || !replayReady || !openPositionMarksFresh ||
                                     workInfo?.state == WorkInfo.State.FAILED
                             )
                             Text(automationStatus, color = if (automationNeedsAttention) Down else TextMuted, fontSize = 9.sp)

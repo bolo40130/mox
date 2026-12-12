@@ -104,24 +104,34 @@ class PaperTradingWorker(context: Context, params: WorkerParameters) : Coroutine
                 }
             }
             val now = System.currentTimeMillis()
-            val monitoredTickers = (listOf("BTCUSDT", "ETHUSDT") + listOfNotNull(symbol)).distinct().mapNotNull { marketSymbol ->
-                local.loadTicker(marketSymbol)?.takeIf { ticker ->
-                    ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
-                        now - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
-                }?.let { marketSymbol to ticker }
-            }.toMap()
-            val markPrices = monitoredTickers.mapValues { it.value.markPrice }
+            val monitoredTickers = LinkedHashMap<String, com.moxquant.app.data.MarketTicker>()
+            val monitoredSymbols = (listOf("BTCUSDT", "ETHUSDT") + listOfNotNull(symbol)).distinct()
+            for (marketSymbol in monitoredSymbols) {
+                val ticker = local.loadTicker(marketSymbol)
+                if (ticker != null && ticker.markPrice.isFinite() && ticker.markPrice > 0.0 &&
+                    now - ticker.updatedAt in 0L..PAPER_MARK_PRICE_MAX_AGE_MILLIS
+                ) {
+                    monitoredTickers[marketSymbol] = ticker
+                }
+            }
+            val markPrices = monitoredTickers.mapValues { entry -> entry.value.markPrice }
             val openPositionSymbols = store.positions().map { it.symbol }
-            if (openPositionSymbols.any { it !in markPrices }) {
+            if (openPositionSymbols.any { positionSymbol -> positionSymbol !in markPrices }) {
                 store.recordAutomationFailure("A fresh mark price is unavailable for one or more open positions.", expectedAccountGeneration = accountGeneration)
                 return@withContext Result.retry()
             }
             if (markPrices.isNotEmpty()) {
-                val fundingRowsBySymbol = monitoredTickers.keys.associateWith { local.loadFunding(it) }
-                val spreads = monitoredTickers.mapNotNull { (marketSymbol, ticker) ->
-                    ticker.spreadBps?.takeIf { it.isFinite() && it >= 0.0 }
-                        ?.coerceAtMost(19_999.0)?.let { marketSymbol to it }
-                }.toMap()
+                val fundingRowsBySymbol = LinkedHashMap<String, List<com.moxquant.app.data.FundingObservation>>()
+                for (marketSymbol in monitoredTickers.keys) {
+                    fundingRowsBySymbol[marketSymbol] = local.loadFunding(marketSymbol)
+                }
+                val spreads = LinkedHashMap<String, Double>()
+                for ((marketSymbol, ticker) in monitoredTickers) {
+                    val spread = ticker.spreadBps
+                    if (spread != null && spread.isFinite() && spread >= 0.0) {
+                        spreads[marketSymbol] = spread.coerceAtMost(19_999.0)
+                    }
+                }
                 store.settleMarketCycle(
                     markPrices = markPrices,
                     fundingRowsBySymbol = fundingRowsBySymbol,
