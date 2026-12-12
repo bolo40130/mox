@@ -576,6 +576,25 @@ class PaperRiskRulesTest {
         assertEquals(2.0, result.totalFee, 0.000001)
     }
 
+    @Test fun adjustmentRejectsNonPositiveEntryForAnOpenPosition() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.adjustPosition(
+                currentQuantity = 1.0, averageEntry = 0.0, currentLeverage = 10.0,
+                isolatedMargin = 10.0, accumulatedFunding = 0.0,
+                signedDelta = 1.0, executionPrice = 100.0, requestedLeverage = 10.0,
+                feesEnabled = false, openFeeRate = 0.0, closeFeeRate = 0.0
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PaperRiskRules.adjustPosition(
+                currentQuantity = -1.0, averageEntry = -100.0, currentLeverage = 10.0,
+                isolatedMargin = 10.0, accumulatedFunding = 0.0,
+                signedDelta = 1.0, executionPrice = 100.0, requestedLeverage = 10.0,
+                feesEnabled = false, openFeeRate = 0.0, closeFeeRate = 0.0
+            )
+        }
+    }
+
     @Test fun adjustmentRejectsOpeningFeeThatConsumesAllIsolatedMargin() {
         assertThrows(IllegalArgumentException::class.java) {
             PaperRiskRules.adjustPosition(

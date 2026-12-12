@@ -205,6 +205,9 @@ object PaperRiskRules {
         closeFeeRate: Double
     ): PaperPositionAdjustment {
         require(currentQuantity.isFinite() && averageEntry.isFinite())
+        require(currentQuantity == 0.0 || averageEntry > 0.0) {
+            "An open position must have a positive average entry price."
+        }
         require(currentLeverage.isFinite() && currentLeverage in 1.0..200.0)
         require(isolatedMargin.isFinite() && isolatedMargin >= 0.0)
         require(accumulatedFunding.isFinite())
