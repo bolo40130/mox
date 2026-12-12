@@ -306,6 +306,20 @@ The user-approved late-phase workflow is to overlap remaining development with c
 
 **Current state:** This policy does not itself lift the current Phase 2 freeze. Until the Phase 3 transition is explicitly recorded, no tests, Gradle tasks, Android builds, lint, CI, pushes, merges or branch-ref movement may run.
 
+## 4B. Bounded test policy — avoid test-count growth
+
+The test inventory above is an acceptance-coverage map, not a requirement to create a new test for every bullet, helper, branch or minor code edit.
+
+1. Reuse an existing test when it already exercises the same invariant or behavior; extend that test or its fixture rather than creating a duplicate.
+2. Prefer a compact scenario matrix in an existing test class over many near-identical test methods.
+3. Add a new test only for a confirmed defect, a high-risk invariant with no existing assertion, or a regression that cannot be represented clearly by the existing suite.
+4. Do not add tests solely for defensive branches, trivial getters/setters, comments, renames or equivalent input variants already covered by a representative boundary test.
+5. Each module gets one bounded coverage review. Once every critical invariant maps to an existing or newly added test, freeze that module's test inventory. Reopen it only for a new defect or a failure found during Phase 3/4 execution.
+6. Phase 3 validation is coverage-driven, not count-driven: run the smallest relevant existing test target first, then only the necessary regression suite. A failed test is rerun narrowly; unrelated passing areas are not rerun without an input-fingerprint change.
+7. Phase 4 still performs the required final suite/build checks, but does not authorize speculative test expansion.
+
+The QA deliverable is a changed-file → existing/new test-target map with explicit gaps and rationale, not a growing list of test names.
+
 ## 5. Phase gates and verification sequence
 
 ### Phase 2 — Parallel feature completion (current)
@@ -369,7 +383,7 @@ Required fields for future entries:
 
 1. M1: audit REST/WebSocket source freshness and market-cache coverage boundaries.
 2. M2: map model public contracts and backtest/forecast test gaps; preserve causal/no-lookahead behavior.
-3. M3: complete a boundary matrix for leverage, maintenance tiers, funding wallet and fee stress.
+3. M3: complete one bounded caller-to-ledger consistency spot-check, map critical invariants to the existing PaperRiskRulesTest suite, then freeze M3 test scope.
 4. M4: audit all cash/position-cycle accounting paths and DB migration invariants; serialize source changes.
 5. M5: cross-check replay ordering, checkpoint atomicity, missing-history fail-closed and idempotency.
 6. M6: map worker retry/cancellation/generation behavior to ledger and replay contracts.
