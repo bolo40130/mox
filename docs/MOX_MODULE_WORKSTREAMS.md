@@ -2,11 +2,11 @@
 
 Version: 1.0
 Baseline commit: 6741daa937e34c9179ad61a9aaed555bc1e288d9
-Status: planning baseline for Phase 2 work; no Gradle module extraction or runtime validation is implied.
+Status: Phase 3 candidate verification active; 1.0 scope is frozen under `docs/MOX_PROJECT_HANDBOOK.md` and `docs/MOX_V1_RELEASE_SCOPE.md`. No Gradle module extraction or runtime validation is implied.
 
 ## 1. Purpose and governing constraints
 
-This plan applies the shared development governance in `docs/DEVELOPMENT_GOVERNANCE.md` to the current Android-first MOX Quant implementation.
+This plan applies the shared development governance in `docs/DEVELOPMENT_GOVERNANCE.md` and the Mox-specific 1.0 rules in `docs/MOX_PROJECT_HANDBOOK.md` to the current Android-first implementation. The handbook and release-scope document take precedence for 1.0 priorities.
 
 Reuse the AI Italian project workflow pattern:
 - decompose the product into bounded functional modules;
@@ -17,11 +17,11 @@ Reuse the AI Italian project workflow pattern:
 - maintain one verification ledger and avoid rerunning unaffected checks;
 - integrate only at explicit phase gates.
 
-Mox-specific freeze overrides the generic workflow:
-- Until Phase 3/4 integration and acceptance, do not run unit tests, instrumentation tests, Gradle tasks, Android builds, CI or GitHub Actions.
-- Do not push, merge, create/update branch refs, or trigger workflows.
-- Detached commits are permitted for source/document changes, but are not merged changes or durable branch backups.
-- Test source and build configuration may be prepared and statically reviewed. Mark execution as NOT RUN.
+Current 1.0 convergence rules:
+- Only P0 release blockers may enter active development. P1/P2 work is deferred; see `docs/MOX_V1_RELEASE_SCOPE.md`.
+- Phase 3 has been explicitly opened. Candidate tests/builds are permitted only on immutable candidate trees and must be reported separately.
+- The current diagnostics run and its results are recorded in `docs/PHASE3_EXECUTION_CHECKLIST.md`; do not treat a successful APK packaging task as a passing unit suite or a device acceptance.
+- Existing module contracts remain authoritative for data integrity, risk, ledger and replay. Do not broaden test inventories absent a confirmed defect or uncovered critical invariant.
 - The app remains a local virtual-trading simulator. No exchange account, API trading key, order-placement endpoint or real-money execution is permitted.
 
 The current working baseline is a detached commit chain ending at `6741daa937e34c9179ad61a9aaed555bc1e288d9`. The active feature and main branch refs must remain unchanged during this frozen window.

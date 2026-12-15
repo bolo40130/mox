@@ -76,11 +76,15 @@ After Phase 3 failures are resolved, freeze a new immutable candidate and rerun 
 
 A release build is a separate gate: first configure secure signing outside Git, then run `./gradlew assembleRelease`, verify the release certificate and inspect the minified APK. Do not describe the debug APK as a signed production release.
 
-## Current status
+## Current status (updated 2026-12-15)
 
 - Phase 2 static review/preparation: complete.
-- Phase 3 authorization: NOT OPEN.
-- Unit/instrumentation tests: NOT RUN.
-- Gradle/build/lint/CI: NOT RUN.
-- APK generated/inspected: NO.
-- Emulator/device acceptance: NOT RUN.
+- Phase 3 authorization: OPEN.
+- Fix1 candidate `0e98eefeaf316d7617721a825491107991051188`: the earlier combined CI run failed in unit tests; do not use it as a release candidate.
+- Diagnostics candidate `02640d6884abc1307d81ccda63ca2ae60330dfc8`: workflow run [49024733157](https://github.com/bolo40130/mox/actions/runs/49024733157) completed with job conclusion FAILURE.
+- Unit tests: FAIL; the workflow uploaded JUnit reports as artifact `mox-quant-unit-test-reports` (artifact ID `16638955573`). Diagnose these existing failures before changing code or expectations.
+- Debug APK task: PASS in the diagnostics run. APK artifact upload: SKIPPED because the job failed at the unit-test step. No downloadable APK is claimed from this run.
+- Instrumentation tests: NOT RUN.
+- APK signature/package/checksum inspection: NOT RUN.
+- Emulator / ROG Phone 7 acceptance: NOT RUN.
+- Next action: inspect the retained JUnit report, classify each failure as implementation defect or invalid test assumption, then make one bounded fix pass. Do not expand test scope speculatively.
