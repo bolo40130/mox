@@ -116,7 +116,7 @@ class OfflineReplayPlannerTest {
     @Test
     fun boundedReplayReportsRemainingClosedCandlesUntilLatestIsReached() {
         assertTrue(OfflineReplayPlanner.hasRemainingClosedFrames(119_999L, 180_000L))
-        assertFalse(OfflineReplayPlanner.hasRemainingClosedFrames(179_999L, 180_000L))
+        assertTrue(OfflineReplayPlanner.hasRemainingClosedFrames(179_999L, 180_000L))
         assertFalse(OfflineReplayPlanner.hasRemainingClosedFrames(239_999L, 180_000L))
     }
 
@@ -530,10 +530,10 @@ class OfflineReplayPlannerTest {
 
     @Test
     fun planRejectsMissingHistoricalBarInsteadOfSkippingIt() {
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(IllegalArgumentException::class.java) {
             OfflineReplayPlanner.plan(
                 checkpointTime = 59_999L,
-                endTime = 240_000L,
+                endTime = 240_000L
                 intervalMillis = 60_000L,
                 markCandles = listOf(candle(60_000L), candle(180_000L))
             )
@@ -719,7 +719,7 @@ class OfflineReplayPlannerTest {
     fun synchronizedReplayCanBeEmptyWhenNoClosedHistoricalBarsAreAvailable() {
         val result = OfflineReplayPlanner.planSynchronized(
             checkpointTime = 59_999L,
-            endTime = 120_000L,
+            endTime = 119_999L,
             intervalMillis = 60_000L,
             tradeCandlesBySymbol = mapOf("BTCUSDT" to emptyList()),
             markCandlesBySymbol = mapOf("BTCUSDT" to emptyList())

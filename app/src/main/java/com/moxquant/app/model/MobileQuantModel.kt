@@ -559,6 +559,9 @@ object MobileQuantModel {
         }
         val ordered = sorted.distinctBy { it.openTime }
         require(validCandles(ordered)) { "Primary history contains invalid OHLCV candles" }
+        require(hasRegularIntervals(ordered)) {
+            "Primary history contains gaps; training requires contiguous candles"
+        }
         require(validCandles(otherAssetCandles) && hasRegularIntervals(otherAssetCandles)) {
             "Paired-market history must contain valid, contiguous OHLCV candles"
         }

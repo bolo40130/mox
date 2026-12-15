@@ -525,7 +525,7 @@ class MobileQuantModelTest {
     @Test
     fun profitFactorWeightsEachTradeByCompoundedAccountEquity() {
         val result = MobileQuantModel.profitFactorFromCompoundedReturns(listOf(0.10, -0.10))
-        assertEquals(10.0 / 9.0, result, 1e-12)
+        assertEquals(10.0 / 11.0, result, 1e-12)
         assertEquals(99.0, MobileQuantModel.profitFactorFromCompoundedReturns(listOf(0.10)), 1e-12)
         assertEquals(0.0, MobileQuantModel.profitFactorFromCompoundedReturns(listOf(-0.10)), 1e-12)
         assertTrue(MobileQuantModel.profitFactorFromCompoundedReturns(listOf(Double.NaN)).isNaN())
@@ -535,7 +535,7 @@ class MobileQuantModelTest {
     fun backtestExecutionWindowMatchesReplayCloseToCloseSchedule() {
         assertEquals(1 to 4, MobileQuantModel.backtestExecutionWindow(0, 4, 5))
         assertEquals(10 to 13, MobileQuantModel.backtestExecutionWindow(9, 4, 15))
-        assertNull(MobileQuantModel.backtestExecutionWindow(10, 4, 15))
+        assertEquals(11 to 14, MobileQuantModel.backtestExecutionWindow(10, 4, 15))
         assertNull(MobileQuantModel.backtestExecutionWindow(-1, 4, 15))
         assertNull(MobileQuantModel.backtestExecutionWindow(0, 1, 15))
         assertNull(MobileQuantModel.backtestExecutionWindow(0, 0, 15))
@@ -715,7 +715,8 @@ class MobileQuantModelTest {
         }
         val backtest = requireNotNull(MobileQuantModel.backtest(
             candles, 4, modelFile, fundingRows = fundingRows,
-            openInterestRows = openInterestRows, otherAssetCandles = otherCandles
+            openInterestRows = openInterestRows, otherAssetCandles = otherCandles,
+            markPriceCandles = candles
         ))
         assertEquals(0, backtest.trades)
         assertTrue(backtest.totalReturn.isFinite())

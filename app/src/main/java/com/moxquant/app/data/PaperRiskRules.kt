@@ -249,7 +249,7 @@ object PaperRiskRules {
             currentQuantity == 0.0 || currentQuantity * nextQuantity < 0.0 -> requestedLeverage
             currentQuantity * signedDelta >= 0.0 -> {
                 val marginBeforeFee = isolatedMargin + opening * executionPrice / requestedLeverage
-                (abs(nextQuantity * executionPrice) / marginBeforeFee).coerceIn(1.0, 200.0)
+                (abs(nextQuantity * nextEntry) / marginBeforeFee).coerceIn(1.0, 200.0)
             }
             else -> currentLeverage
         }

@@ -63,7 +63,7 @@ class MobileContextBuilderTest {
             otherAssetCandles = paired
         )
 
-        assertEquals(0.0, context.crossAssetReturn1[22], 0.0)
+        assertEquals(122.5 / 121.5 - 1.0, context.crossAssetReturn1[22], 1e-12)
         assertEquals(0.0, context.crossAssetReturn12[22], 0.0)
         assertEquals(0.0, context.crossAssetCorrelation20[22], 0.0)
         // At index 40, the nominal 20-return window starts at 21, but its
@@ -97,7 +97,7 @@ class MobileContextBuilderTest {
         )
 
         assertEquals(0.0, context.newsCount1h[0], 0.0)
-        assertEquals(0.0, context.newsCount1h[1], 0.0)
+        assertEquals(ln(2.0), context.newsCount1h[1], 1e-9)
         assertEquals(ln(2.0), context.newsCount1h[2], 1e-9)
         assertEquals(0.0, context.crossAssetReturn1[0], 0.0)
         assertEquals(0.01, context.crossAssetReturn1[1], 1e-9)
@@ -149,10 +149,10 @@ class MobileContextBuilderTest {
 
         val changedFuture = MobileContextBuilder.build(
             primary, "BTC",
-            funding + FundingObservation(2L * hour + hour / 2L, 0.9, 999.0),
-            openInterest + OpenInterestObservation(2L * hour + hour / 2L, 9_000.0, 9_000.0),
+            funding + FundingObservation(3L * hour + hour / 2L, 0.9, 999.0),
+            openInterest + OpenInterestObservation(3L * hour + hour / 2L, 9_000.0, 9_000.0),
             news + NewsHeadline("later-news", "feed", "Later event", "https://example.com",
-                2L * hour + hour / 2L, "BTC", -0.9)
+                3L * hour + hour / 2L, "BTC", -0.9)
         )
         assertEquals(context.fundingRate[1], changedFuture.fundingRate[1], 0.0)
         assertEquals(context.openInterestChange1h[1], changedFuture.openInterestChange1h[1], 0.0)

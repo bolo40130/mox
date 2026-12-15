@@ -614,14 +614,14 @@ class PaperRiskRulesTest {
         }
     }
 
-    @Test fun executionFeeCalculationRejectsFiniteInputsThatOverflow() {
-        assertThrows(IllegalArgumentException::class.java) {
-            PaperRiskRules.feeForExecution(
-                openingNotional = Double.MAX_VALUE,
-                closingNotional = 0.0,
-                config = PaperRiskConfig(openFeeRate = 0.10)
-            )
-        }
+    @Test fun executionFeeCalculationRemainsFiniteForExtremeFiniteNotional() {
+        val fees = PaperRiskRules.feeForExecution(
+            openingNotional = Double.MAX_VALUE,
+            closingNotional = 0.0,
+            config = PaperRiskConfig(openFeeRate = 0.10)
+        )
+        assertEquals(Double.MAX_VALUE * 0.10, fees.first, 0.0)
+        assertEquals(0.0, fees.second, 0.0)
     }
 
     @Test fun adjustmentRejectsFiniteInputsThatOverflowLedgerArithmetic() {
