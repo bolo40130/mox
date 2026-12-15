@@ -892,4 +892,27 @@ class OfflineReplayPlannerTest {
         assertEquals(listOf(60_000L), result.candles.map { it.openTime })
     }
 
+    @Test
+    fun shortOpenInterestPageDoesNotMeanHistoryIsComplete() {
+        // Binance omits intervals with no trades, so a sparse page can contain
+        // fewer than 500 observations while later observations still exist.
+        assertEquals(
+            false,
+            OfflineReplayPlanner.isOpenInterestHistoryComplete(
+                pageSize = 120, nextCursor = 10_000L, endTime = 20_000L
+            )
+        )
+        assertEquals(
+            true,
+            OfflineReplayPlanner.isOpenInterestHistoryComplete(
+                pageSize = 0, nextCursor = 10_000L, endTime = 20_000L
+            )
+        )
+        assertEquals(
+            true,
+            OfflineReplayPlanner.isOpenInterestHistoryComplete(
+                pageSize = 120, nextCursor = 20_000L, endTime = 20_000L
+            )
+        )
+    }
 }

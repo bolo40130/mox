@@ -291,4 +291,26 @@ class MobileContextBuilderTest {
     }
 
 
+    @Test
+    fun fundingRateRemainsUsableWhenHistoricalMarkPriceIsUnavailable() {
+        val candle = Candle(
+            openTime = 0L,
+            open = 100.0,
+            high = 102.0,
+            low = 99.0,
+            close = 101.0,
+            volume = 10.0,
+            closeTime = 3_599_999L
+        )
+        val context = MobileContextBuilder.build(
+            candles = listOf(candle),
+            asset = "BTC",
+            fundingRows = listOf(FundingObservation(1_000L, 0.0004, 0.0)),
+            openInterestRows = emptyList(),
+            newsRows = emptyList()
+        )
+        assertEquals(0.0004, context.fundingRate.single(), 0.0)
+        assertEquals(0.0, context.markBasis.single(), 0.0)
+        assertEquals(false, context.openInterestAvailable.single())
+    }
 }

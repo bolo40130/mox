@@ -1,5 +1,16 @@
 package com.moxquant.app.data
 
+import kotlinx.coroutines.CancellationException
+
+data class DerivativesSyncResult(
+    val fundingCount: Int?,
+    val openInterestCount: Int?,
+    val fundingError: String?,
+    val openInterestError: String?
+) {
+    val hasAnyFailure: Boolean get() = fundingError != null || openInterestError != null
+}
+
 class MarketRepository(
     private val api: MarketApi,
     private val local: LocalMarketStore
@@ -111,12 +122,38 @@ class MarketRepository(
         local.saveReplayPricePair(symbol, interval, trade, mark)
         return trade to mark
     }
-    suspend fun syncDerivatives(symbol: String, days: Int = 365): Pair<Int, Int> {
-        val funding = api.fetchFundingHistory(symbol, days)
-        val openInterest = api.fetchOpenInterestHistory(symbol, "5m", minOf(days, 30))
-        local.saveFunding(symbol, funding)
-        local.saveOpenInterest(symbol, "5m", openInterest)
-        return funding.size to openInterest.size
+    /**
+     * Funding and open-interest feeds are independent sources. Persist each
+     * successful feed even when the other endpoint is unavailable, and report
+     * partial success explicitly instead of discarding the whole sync result.
+     */
+    suspend fun syncDerivatives(symbol: String, days: Int = 365): DerivativesSyncResult {
+        var fundingCount: Int? = null
+        var fundingError: String? = null
+        try {
+            val funding = api.fetchFundingHistory(symbol, days)
+            local.saveFunding(symbol, funding)
+            fundingCount = funding.size
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            fundingError = failure.message ?: failure.javaClass.simpleName
+        }
+
+        var openInterestCount: Int? = null
+        var openInterestError: String? = null
+        try {
+            val openInterest = api.fetchOpenInterestHistory(symbol, "5m", minOf(days, 30))
+            local.saveOpenInterest(symbol, "5m", openInterest)
+            openInterestCount = openInterest.size
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            openInterestError = failure.message ?: failure.javaClass.simpleName
+        }
+        return DerivativesSyncResult(
+            fundingCount, openInterestCount, fundingError, openInterestError
+        )
     }
 
     /** Downloads funding events; persistence is deferred until synchronized coverage validates. */

@@ -1142,8 +1142,21 @@ private fun MoxApp() {
                             isDerivativesSyncing = true
                             derivativesSyncMessage = if (isEnglish) "Downloading up to 365 days of funding and 30 days of open-interest history..." else "正在下载最多 365 天资金费率和 30 天持仓量历史..."
                             try {
-                                val counts = repository.syncDerivatives(symbol, 365)
-                                derivativesSyncMessage = if (isEnglish) "Saved funding observations: " + counts.first + " · open-interest observations: " + counts.second else "已保存资金费率 " + counts.first + " 条 · 持仓量 " + counts.second + " 条"
+                                val result = repository.syncDerivatives(symbol, 365)
+                                val fundingStatus = result.fundingCount?.let {
+                                    if (isEnglish) "funding: $it saved" else "资金费率：已保存 $it 条"
+                                } ?: (if (isEnglish) "funding failed: " else "资金费率失败：") +
+                                    (result.fundingError ?: if (isEnglish) "unknown error" else "未知错误")
+                                val oiStatus = result.openInterestCount?.let {
+                                    if (isEnglish) "open interest: $it saved" else "持仓量：已保存 $it 条"
+                                } ?: (if (isEnglish) "open interest failed: " else "持仓量失败：") +
+                                    (result.openInterestError ?: if (isEnglish) "unknown error" else "未知错误")
+                                derivativesSyncMessage = fundingStatus + " · " + oiStatus +
+                                    if (result.hasAnyFailure) {
+                                        if (isEnglish) " · partial sync; successful data was retained" else " · 部分同步成功，已成功的数据已保留"
+                                    } else {
+                                        if (isEnglish) " · sync complete" else " · 同步完成"
+                                    }
                             } catch (e: Exception) {
                                 derivativesSyncMessage = (if (isEnglish) "Derivatives sync failed: " else "衍生品数据同步失败：") + (e.message ?: if (isEnglish) "network error" else "网络错误")
                             } finally {
@@ -2091,6 +2104,11 @@ private fun ForecastPage(
                 Text(pairedCandleCount.toString() + (if (isEnglish) " " else " 根 ") + otherSymbol + (if (isEnglish) " paired candles cached" else " 配对K线已缓存"), color = TextMuted, fontSize = 11.sp)
                 Text(if (isEnglish) "Sync both BTC and ETH for this timeframe. This horizon needs about " + minimumTrainingCandles + " contiguous candles per market for independent evaluation windows." else "请同步 BTC 和 ETH 的当前周期数据。此预测跨度为保留独立校准、验证和样本外窗口，每个市场约需 " + minimumTrainingCandles + " 根连续K线。",
                     color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+                Text(
+                    if (isEnglish) "Funding and open-interest history enrich the model but are not hard prerequisites for training. Missing open interest keeps directional signals gated until fresh data is available."
+                    else "资金费率和持仓量历史用于增强模型，不是训练的硬性前置条件。缺少最新持仓量时，模型仍可训练，但方向性信号会保持安全门关闭。",
+                    color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
+                )
             }
         }
         Spacer(Modifier.height(10.dp))

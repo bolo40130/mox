@@ -201,7 +201,8 @@ class MarketApi {
         while (cursor < endTime) {
             val array = JSONArray(get(
                 "/futures/data/openInterestHist?symbol=" + symbol +
-                    "&period=" + period + "&startTime=" + cursor + "&limit=500"
+                    "&period=" + period + "&startTime=" + cursor +
+                    "&endTime=" + endTime + "&limit=500"
             ))
             if (array.length() == 0) break
             val page = (0 until array.length()).map { i ->
@@ -218,7 +219,10 @@ class MarketApi {
             val next = Math.addExact(page.last().timestamp, 1L)
             cursor = OfflineReplayPlanner.nextHistoryPageCursor(cursor, next)
             pages++
-            if (array.length() < 500) break
+            // Binance omits periods with no trades. A short page therefore does
+            // not prove that the requested time range is complete; keep paging
+            // until the cursor reaches endTime or the endpoint returns no rows.
+            if (OfflineReplayPlanner.isOpenInterestHistoryComplete(array.length(), cursor, endTime)) break
             kotlinx.coroutines.delay(150)
             if (pages > 100) throw IllegalStateException("Open-interest pagination safety limit reached")
         }
