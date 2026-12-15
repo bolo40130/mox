@@ -1,6 +1,6 @@
 # Phase 3/4 execution checklist — Mox Quant
 
-This file is a preparation artifact only. The Phase 2 freeze remains active until the user explicitly opens Phase 3. Do not run any command below before that transition.
+This checklist governs the already-open Phase 3 candidate verification and Phase 4 final artifact process. Phase 3 was explicitly authorized on 2026-12-12. Candidate runs must use immutable trees; do not edit a tree while its CI verification is running.
 
 ## Selected APK path
 
@@ -12,7 +12,7 @@ This file is a preparation artifact only. The Phase 2 freeze remains active unti
 
 ## Phase 3 — candidate verification
 
-After explicit authorization and candidate-tree freeze:
+For each authorized candidate, after its commit/tree is frozen:
 
 1. Record immutable candidate commit and tree SHA; record JDK, Android SDK/build-tools and device/emulator identity.
 2. Run the smallest relevant unit-test target for the changed module first. Expand only if it fails or a changed input fingerprint invalidates a prior result.
