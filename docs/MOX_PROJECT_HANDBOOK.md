@@ -183,6 +183,7 @@ Do not report progress by commit count, test count, code volume or speculative c
 As of 2026-12-15:
 - Product scope: this handbook and `MOX_V1_RELEASE_SCOPE.md` define the 1.0 convergence target.
 - Development state: Phase 3 candidate verification is active; a diagnostics workflow is being used to preserve unit-test reports and run APK packaging independently.
-- The diagnostics workflow result is not assumed to be successful until its completed job and artifacts are inspected.
+- Diagnostics workflow run [49024733157](https://github.com/bolo40130/mox/actions/runs/49024733157) completed with unit-test failure; the debug APK task passed, JUnit reports were uploaded, and APK artifact upload was skipped. No downloadable APK is claimed from that run.
+- Instrumentation, APK signature/package/checksum inspection and ROG Phone 7 acceptance remain NOT RUN.
 - No 1.0 release or ROG Phone 7 acceptance is claimed by this document.
 - Draft PRs remain unmerged unless the user separately approves integration.
