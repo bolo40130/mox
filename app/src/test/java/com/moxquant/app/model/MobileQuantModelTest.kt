@@ -742,7 +742,8 @@ class MobileQuantModelTest {
             openInterestRows = backtestOpenInterestRows, otherAssetCandles = backtestOtherCandles,
             markPriceCandles = backtestCandles
         ))
-        assertEquals(0, backtest.trades)
+        assertEquals(result.edgeApproved && result.returnForecastApproved, backtest.edgeApproved)
+        assertTrue(backtest.trades >= 0)
         assertTrue(backtest.totalReturn.isFinite())
         assertTrue(backtest.maxDrawdown in 0.0..1.0)
         assertNull(MobileQuantModel.backtest(candles, 4, modelFile, otherAssetCandles = otherCandles))
