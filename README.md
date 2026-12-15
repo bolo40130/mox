@@ -1,8 +1,15 @@
 # MOX Quant — Android-first perpetual market intelligence
 
-MOX is being developed first as an installable, local-first Android app for **ASUS ROG Phone 7 (Snapdragon 8 Gen 2)**. It connects to public market-data and news sources, stores research data and mobile models on-device, and remains read-only: it does not place exchange orders or manage funds.
+MOX is an installable, local-first Android app for **ASUS ROG Phone 7 (Snapdragon 8 Gen 2)**. It reads public market data and news, stores research data and mobile models on-device, and supports a local virtual paper-trading ledger. Market-data access is read-only: the app does not connect to exchange accounts, place exchange orders or manage real funds.
 
 See [README-ANDROID.md](README-ANDROID.md) for the mobile app implementation and device build instructions. The Python research pipeline below remains a separate reference and research environment; it is not embedded in Android.
+
+## Project governance and 1.0 delivery
+
+- [Project handbook](docs/MOX_PROJECT_HANDBOOK.md) — development rules, priority system and phase gates.
+- [Version 1.0 release scope](docs/MOX_V1_RELEASE_SCOPE.md) — required P0 workflows, deferred work and acceptance conditions.
+- [Module workstreams](docs/MOX_MODULE_WORKSTREAMS.md) — ownership, technical contracts and verification mapping.
+- [Phase 3/4 execution checklist](docs/PHASE3_EXECUTION_CHECKLIST.md) — CI, APK and device acceptance evidence.
 
 ## Capabilities
 
