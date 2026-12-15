@@ -710,13 +710,37 @@ class MobileQuantModelTest {
             candles, 4, modelFile, otherAssetCandles = otherCandles.dropLast(1)
         ))
 
-        val fundingRows = (0..candles.lastIndex step 96).map { index ->
-            FundingObservation(index * 300_000L + 1L, 0.0001, candles[index].close)
+        // Backtest only on candles strictly after the model's final approval holdout.
+        // Reusing the training/holdout window must fail closed rather than evaluate on
+        // observations already consumed by model approval.
+        val backtestCandles = candles + (5_000 until 6_500).map { index ->
+            val previous = 100.0 + (index - 1) * 0.001 +
+                sin((index - 1) / 17.0) * 1.8 + random.nextDouble(-0.08, 0.08)
+            val close = 100.0 + index * 0.001 + sin(index / 17.0) * 1.8 +
+                random.nextDouble(-0.08, 0.08)
+            Candle(
+                openTime = index * 300_000L,
+                open = previous,
+                high = maxOf(previous, close) + random.nextDouble(0.01, 0.15),
+                low = minOf(previous, close) - random.nextDouble(0.01, 0.15),
+                close = close,
+                volume = random.nextDouble(10.0, 100.0),
+                closeTime = (index + 1) * 300_000L - 1L
+            )
+        }
+        val backtestOtherCandles = backtestCandles.map { it.copy(
+            open = it.open * .5, high = it.high * .5, low = it.low * .5, close = it.close * .5
+        ) }
+        val backtestOpenInterestRows = backtestCandles.mapIndexed { index, candle ->
+            OpenInterestObservation(candle.closeTime, 50_000.0 + index, 5_000_000.0 + index * 100.0)
+        }
+        val fundingRows = (0..backtestCandles.lastIndex step 96).map { index ->
+            FundingObservation(index * 300_000L + 1L, 0.0001, backtestCandles[index].close)
         }
         val backtest = requireNotNull(MobileQuantModel.backtest(
-            candles, 4, modelFile, fundingRows = fundingRows,
-            openInterestRows = openInterestRows, otherAssetCandles = otherCandles,
-            markPriceCandles = candles
+            backtestCandles, 4, modelFile, fundingRows = fundingRows,
+            openInterestRows = backtestOpenInterestRows, otherAssetCandles = backtestOtherCandles,
+            markPriceCandles = backtestCandles
         ))
         assertEquals(0, backtest.trades)
         assertTrue(backtest.totalReturn.isFinite())
@@ -730,7 +754,9 @@ class MobileQuantModelTest {
         modelFile.writeText(holdoutRejected.toString(), Charsets.UTF_8)
         assertFalse(MobileQuantModel.isTradingApproved(modelFile, "BTC", "5m", 4))
         val gatedBacktest = requireNotNull(MobileQuantModel.backtest(
-            candles, 4, modelFile, fundingRows = fundingRows, otherAssetCandles = otherCandles
+            backtestCandles, 4, modelFile, fundingRows = fundingRows,
+            openInterestRows = backtestOpenInterestRows, otherAssetCandles = backtestOtherCandles,
+            markPriceCandles = backtestCandles
         ))
         assertEquals(0, gatedBacktest.trades)
         assertFalse(gatedBacktest.edgeApproved)
@@ -784,7 +810,7 @@ class MobileQuantModelTest {
 
     @Test
     fun trainingRejectsPrimaryCandleGapsInsteadOfCompressingSamples() {
-        val candles = (0 until 800).map { index ->
+        val candles = (0 until 5_000).map { index ->
             val price = 100.0 + index * 0.001 + sin(index / 13.0) * 2.0
             Candle(
                 openTime = index * 300_000L,
