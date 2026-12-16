@@ -217,7 +217,8 @@ class OfflineReplayPlannerTest {
         )
         assertThrows(IllegalArgumentException::class.java) {
             OfflineReplayPlanner.normalizeFundingObservations(
-                listOf(event, event.copy(fundingRate = 0.002))            )
+                listOf(event, event.copy(fundingRate = 0.002))
+            )
         }
         val missingHistoricalMark = event.copy(markPrice = 0.0)
         assertEquals(
@@ -436,7 +437,8 @@ class OfflineReplayPlannerTest {
             OfflineReplayPlanner.liquidationTriggerPrice(
                 long, longBar.copy(low = 95.0, high = 105.0)
             )
-        )    }
+        )
+    }
 
     @Test
     fun combinedPositionRiskUsesMarkPriceForLongAndShortStopLoss() {
@@ -655,7 +657,8 @@ class OfflineReplayPlannerTest {
             checkpoint, interval
         )
 
-        assertEquals(firstReplayOpen, contextEndExclusive)        assertEquals(firstReplayOpen - interval, contextEndExclusive - interval)
+        assertEquals(firstReplayOpen, contextEndExclusive)
+        assertEquals(firstReplayOpen - interval, contextEndExclusive - interval)
         assertEquals(
             firstReplayOpen - 1L,
             (contextEndExclusive - interval) + interval - 1L
@@ -875,3 +878,41 @@ class OfflineReplayPlannerTest {
             markCandles = listOf(candle(60_000L), candle(120_000L))
         )
         assertEquals(listOf(60_000L), result.candles.map { it.openTime })
+        assertEquals(119_999L, result.throughCloseTime)
+    }
+
+    @Test
+    fun planReturnsLastBarWhenEndTimeIsExactlyItsCloseBoundary() {
+        val result = OfflineReplayPlanner.plan(
+            checkpointTime = 59_999L,
+            endTime = 120_000L,
+            intervalMillis = 60_000L,
+            markCandles = listOf(candle(60_000L))
+        )
+        assertEquals(listOf(60_000L), result.candles.map { it.openTime })
+    }
+
+    @Test
+    fun shortOpenInterestPageDoesNotMeanHistoryIsComplete() {
+        // Binance omits intervals with no trades, so a sparse page can contain
+        // fewer than 500 observations while later observations still exist.
+        assertEquals(
+            false,
+            OfflineReplayPlanner.isOpenInterestHistoryComplete(
+                pageSize = 120, nextCursor = 10_000L, endTime = 20_000L
+            )
+        )
+        assertEquals(
+            true,
+            OfflineReplayPlanner.isOpenInterestHistoryComplete(
+                pageSize = 0, nextCursor = 10_000L, endTime = 20_000L
+            )
+        )
+        assertEquals(
+            true,
+            OfflineReplayPlanner.isOpenInterestHistoryComplete(
+                pageSize = 120, nextCursor = 20_000L, endTime = 20_000L
+            )
+        )
+    }
+}
