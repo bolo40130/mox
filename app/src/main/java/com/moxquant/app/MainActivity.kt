@@ -417,10 +417,22 @@ private fun MoxApp() {
                     latestAge in 0L..(intervalMillis * 2L)
                 val prediction = if (!candleFresh) null else withContext(Dispatchers.Default) {
                     runCatching {
+                        // Optional context feeds are isolated consistently with one-tap training.
+                        // A malformed cached feed must not make an otherwise valid model vanish.
+                        val safeFunding = runCatching {
+                            OfflineReplayPlanner.normalizeFundingObservations(localStore.loadFunding(symbol))
+                        }.getOrElse { emptyList() }
+                        val safeOpenInterest = runCatching {
+                            OfflineReplayPlanner.validateUniqueOpenInterestObservations(
+                                localStore.loadOpenInterest(symbol, "1h")
+                            )
+                        }.getOrElse { emptyList() }
+                        val safeNews = runCatching {
+                            OfflineReplayPlanner.normalizeNewsObservations(localStore.loadNews())
+                        }.getOrElse { emptyList() }
                         MobileQuantModel.predict(
                             closedHistory, horizon, modelFile, asset,
-                            localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "1h"),
-                            localStore.loadNews(), pairedClosedHistory
+                            safeFunding, safeOpenInterest, safeNews, pairedClosedHistory
                         )
                     }.getOrNull()
                 }
