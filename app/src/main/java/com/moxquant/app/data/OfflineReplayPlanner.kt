@@ -365,7 +365,7 @@ object OfflineReplayPlanner {
         val normalized = ArrayList<FundingObservation>(ordered.size)
         ordered.forEach { event ->
             require(event.fundingTime > 0L && event.fundingRate.isFinite() &&
-                event.markPrice.isFinite() && event.markPrice > 0.0 &&
+                event.markPrice.isFinite() && event.markPrice >= 0.0 &&
                 (event.fundingRate * event.markPrice).isFinite()
             ) { "Model funding context contains an invalid observation." }
             val previous = normalized.lastOrNull()

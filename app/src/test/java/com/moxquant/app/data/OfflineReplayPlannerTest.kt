@@ -220,9 +220,16 @@ class OfflineReplayPlannerTest {
                 listOf(event, event.copy(fundingRate = 0.002))
             )
         }
+        // Binance may omit the historical mark price on a funding event.
+        // Keep the funding-rate feature, but do not derive a mark basis from zero.
+        val missingMarkPrice = event.copy(markPrice = 0.0)
+        assertEquals(
+            listOf(missingMarkPrice),
+            OfflineReplayPlanner.normalizeFundingObservations(listOf(missingMarkPrice))
+        )
         assertThrows(IllegalArgumentException::class.java) {
             OfflineReplayPlanner.normalizeFundingObservations(
-                listOf(event.copy(markPrice = 0.0))
+                listOf(event.copy(markPrice = -1.0))
             )
         }
     }

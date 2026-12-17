@@ -652,6 +652,7 @@ private fun MoxApp() {
                 2 -> ForecastPage(
                     symbol = symbol, interval = interval, horizon = horizon, forecast = mobileForecast, isEnglish = isEnglish,
                     isTraining = isTraining, isRecordingForecast = isRecordingForecast, trainingMessage = trainingMessage,
+                    modelSaved = modelFile.isFile,
                     onHorizon = { horizon = it },
                     onRecord = {
                         val prediction = mobileForecast
@@ -783,19 +784,17 @@ private fun MoxApp() {
                                 val preparationWarning = listOfNotNull(
                                     fundingWarning, oiWarning, cachedFundingWarning, cachedOiWarning, cachedNewsWarning
                                 ).joinToString(" ")
-                                val message = if (isEnglish) {
-                                    "Training on " + history.size + " candles · funding " + funding.size +
-                                        " · OI " + openInterest.size + " · headlines " + archivedNews.size +
-                                        " · cross-asset candles " + otherHistory.size + ". Keep the app open. " +
-                                        preparationWarning
-                                } else {
-                                    "训练数据：" + history.size + " 根K线 · 资金费率 " + funding.size +
-                                        " 条 · 持仓量 " + openInterest.size + " 条 · 新闻 " + archivedNews.size +
-                                        " 条 · 跨资产K线 " + otherHistory.size + " 根。训练期间请保持应用开启。" +
-                                        preparationWarning
+                                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                    trainingMessage = (if (isEnglish) {
+                                        "Data ready: " + history.size + " primary candles, " + otherHistory.size +
+                                            " paired candles, " + funding.size + " funding events and " +
+                                            openInterest.size + " open-interest records. Training on this phone..."
+                                    } else {
+                                        "数据准备完成：" + history.size + " 根主行情K线、" + otherHistory.size +
+                                            " 根配对K线、" + funding.size + " 条资金费率、" + openInterest.size +
+                                            " 条持仓量。正在本机训练..."
+                                    }) + (if (preparationWarning.isBlank()) "" else " " + preparationWarning)
                                 }
-                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) trainingMessage = message
-                                trainingMessage = if (isEnglish) "Continuous candle history is ready. Training the on-device model..." else "K线连续性检查通过，正在本机训练模型..."
                                 val result = withContext(Dispatchers.Default) {
                                     MobileQuantModel.train(history, trainHorizon, trainModelFile, asset, funding, openInterest, archivedNews, otherHistory)
                                 }
@@ -806,13 +805,21 @@ private fun MoxApp() {
                                     mobileForecast = prediction
                                     val approved = result.edgeApproved && result.returnForecastApproved
                                     trainingMessage = if (isEnglish) {
-                                        "Training completed and saved on this phone. Out-of-sample accuracy: " +
+                                        (if (prediction == null) {
+                                            "Model training completed and saved, but a new forecast is waiting for a later completed candle and data checks. "
+                                        } else {
+                                            "Training completed and saved on this phone. "
+                                        }) + "Out-of-sample accuracy: " +
                                             String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
                                             " (simple baseline " + String.format(Locale.US, "%.1f%%", result.majorityBaseline * 100) + "). " +
                                             (if (approved) "The model passed its signal checks; this is not a profit guarantee." else "The model did not pass its signal checks, so it will remain NO EDGE rather than force a directional call.") +
                                             (if (preparationWarning.isBlank()) "" else " " + preparationWarning)
                                     } else {
-                                        "训练完成并已保存在本机。样本外准确率 " +
+                                        (if (prediction == null) {
+                                            "模型训练完成并已保存，但需要等待后续新收盘K线通过时间隔离和数据检查后，才能生成新预测。"
+                                        } else {
+                                            "训练完成并已保存在本机。"
+                                        }) + "样本外准确率 " +
                                             String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
                                             "，简单基线 " + String.format(Locale.US, "%.1f%%", result.majorityBaseline * 100) + "。 " +
                                             (if (approved) "模型通过了内部信号检验，但不代表保证盈利。" else "模型尚未通过信号检验，因此会保持 NO EDGE/观望，不会强行给出方向。") +
@@ -2135,6 +2142,7 @@ private fun ForecastPage(
     isTraining: Boolean,
     isRecordingForecast: Boolean = false,
     trainingMessage: String?,
+    modelSaved: Boolean = false,
     onHorizon: (Int) -> Unit,
     onRecord: () -> Unit,
     onTrain: () -> Unit,
@@ -2341,8 +2349,16 @@ private fun ForecastPage(
             }
         } else {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
-                Text(if (isEnglish) "No model is available for this market yet. Tap PREPARE DATA + TRAIN above to fetch matching BTC and ETH candle history and train locally. Each market needs at least " + minimumTrainingCandles + " contiguous candles; funding and hourly open interest are optional training features." else "尚无对应的本地模型。点击上方「一键准备数据并训练」即可自动补齐 BTC/ETH 同周期历史K线并在本机训练。每个市场至少需要 " + minimumTrainingCandles + " 根连续K线；资金费率和小时级持仓量是增强特征，不是训练前置条件。",
-                    Modifier.padding(14.dp), color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp)
+                Text(
+                    if (modelSaved) {
+                        if (isEnglish) "The model is saved on this phone. A new forecast will appear after a newer completed candle passes the model's time-isolation and market-data checks. If this remains for a long time, refresh the market and check the data warnings above."
+                        else "模型已经保存在本机。由于模型采用严格的时间隔离，需要等到更新的已收盘K线通过行情检查后，才会显示新预测。如果长时间没有出现，请刷新行情并检查上方的数据提示。"
+                    } else {
+                        if (isEnglish) "No local model is available yet. Tap PREPARE DATA + TRAIN. The app will check both BTC and ETH histories and prepare at least " + minimumTrainingCandles + " continuous candles; funding and hourly open interest are optional training features."
+                        else "尚无本地模型。点击「一键准备数据并训练」，程序会检查并准备 BTC/ETH 两组至少 " + minimumTrainingCandles + " 根连续K线；资金费率和小时级持仓量是增强数据，不是训练前置条件。"
+                    },
+                    Modifier.padding(14.dp), color = TextMuted, fontSize = 11.sp, lineHeight = 17.sp
+                )
             }
         }
         Spacer(Modifier.height(12.dp))
