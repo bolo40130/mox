@@ -145,7 +145,7 @@ class MarketRepository(
         try {
             val openInterest = api.fetchOpenInterestHistory(symbol, "1h", minOf(days, 30))
             require(openInterest.isNotEmpty()) {
-                "Binance returned no 5-minute open-interest observations for $symbol in the recent window."
+                "Binance returned no hourly open-interest observations for $symbol in the recent window."
             }
             local.saveOpenInterest(symbol, "5m", openInterest)
             openInterestCount = openInterest.size
