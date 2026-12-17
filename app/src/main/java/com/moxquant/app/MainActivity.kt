@@ -708,9 +708,17 @@ private fun MoxApp() {
                                 val otherSymbol = if (trainSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
                                 var history = localStore.loadAllCandles(trainSymbol, trainInterval)
                                     .filter { it.closeTime < System.currentTimeMillis() }
+                                    .sortedBy { it.openTime }
                                 var otherHistory = localStore.loadAllCandles(otherSymbol, trainInterval)
                                     .filter { it.closeTime < System.currentTimeMillis() }
-                                if (history.size < minimumCandles || otherHistory.size < minimumCandles) {
+                                    .sortedBy { it.openTime }
+                                val historyNeedsRefresh = trainingHistoryNeedsRefresh(
+                                    history, minimumCandles, intervalMillis, System.currentTimeMillis()
+                                )
+                                val pairedHistoryNeedsRefresh = trainingHistoryNeedsRefresh(
+                                    otherHistory, minimumCandles, intervalMillis, System.currentTimeMillis()
+                                )
+                                if (historyNeedsRefresh || pairedHistoryNeedsRefresh) {
                                     trainingMessage = if (isEnglish) {
                                         "Preparing both BTC and ETH histories (about $requiredHistoryDays days)..."
                                     } else {
@@ -721,14 +729,18 @@ private fun MoxApp() {
                                     val refreshedAt = System.currentTimeMillis()
                                     history = localStore.loadAllCandles(trainSymbol, trainInterval)
                                         .filter { it.closeTime < refreshedAt }
+                                        .sortedBy { it.openTime }
                                     otherHistory = localStore.loadAllCandles(otherSymbol, trainInterval)
                                         .filter { it.closeTime < refreshedAt }
+                                        .sortedBy { it.openTime }
                                 }
-                                require(history.size >= minimumCandles) {
-                                    "$trainSymbol 历史K线只有 ${history.size}/$minimumCandles 根；自动同步后仍不足。"
+                                require(history.size >= minimumCandles &&
+                                    hasContiguousTrainingHistory(history, intervalMillis)) {
+                                    "$trainSymbol 历史K线不足或存在时间断档：${history.size}/$minimumCandles 根。已尝试重新同步；请检查网络后重试。"
                                 }
-                                require(otherHistory.size >= minimumCandles) {
-                                    "$otherSymbol 配对历史K线只有 ${otherHistory.size}/$minimumCandles 根；自动同步后仍不足。"
+                                require(otherHistory.size >= minimumCandles &&
+                                    hasContiguousTrainingHistory(otherHistory, intervalMillis)) {
+                                    "$otherSymbol 配对历史K线不足或存在时间断档：${otherHistory.size}/$minimumCandles 根。已尝试重新同步；请检查网络后重试。"
                                 }
                                 trainingMessage = if (isEnglish) {
                                     "Syncing funding and recent open interest (optional training features)..."
@@ -737,9 +749,29 @@ private fun MoxApp() {
                                 }
                                 val derivativesResult = repository.syncDerivatives(trainSymbol, 365)
                                 val asset = if (trainSymbol.startsWith("BTC")) "BTC" else "ETH"
-                                val funding = localStore.loadFunding(trainSymbol)
-                                val openInterest = localStore.loadOpenInterest(trainSymbol, "1h")
-                                val archivedNews = localStore.loadNews()
+                                val rawFunding = localStore.loadFunding(trainSymbol)
+                                val fundingValid = MobileQuantModel.hasValidFundingObservations(rawFunding)
+                                val funding = if (fundingValid) rawFunding else emptyList()
+                                val rawOpenInterest = localStore.loadOpenInterest(trainSymbol, "1h")
+                                val openInterest = runCatching {
+                                    OfflineReplayPlanner.validateUniqueOpenInterestObservations(rawOpenInterest)
+                                }.getOrElse { emptyList() }
+                                val rawNews = localStore.loadNews()
+                                val archivedNews = runCatching {
+                                    OfflineReplayPlanner.normalizeNewsObservations(rawNews)
+                                }.getOrElse { emptyList() }
+                                val cachedFundingWarning = if (!fundingValid && rawFunding.isNotEmpty()) {
+                                    if (isEnglish) "Cached funding data was inconsistent and has been ignored for this training run."
+                                    else "本地资金费率数据存在冲突，本次训练已暂时忽略这项可选数据。"
+                                } else null
+                                val cachedOiWarning = if (openInterest.isEmpty() && rawOpenInterest.isNotEmpty()) {
+                                    if (isEnglish) "Cached open-interest data was invalid and has been ignored."
+                                    else "本地持仓量数据格式或时间有冲突，本次训练已暂时忽略这项可选数据。"
+                                } else null
+                                val cachedNewsWarning = if (archivedNews.isEmpty() && rawNews.isNotEmpty()) {
+                                    if (isEnglish) "Cached news data was invalid and has been ignored."
+                                    else "本地新闻数据无法通过校验，本次训练已暂时忽略新闻特征。"
+                                } else null
                                 val oiWarning = derivativesResult.openInterestError?.let {
                                     if (isEnglish) "OI sync warning: $it. Directional signals stay gated until fresh OI is available."
                                     else "持仓量同步提示：$it。训练继续，但在获得最新持仓量前，方向性信号保持关闭。"
@@ -748,7 +780,9 @@ private fun MoxApp() {
                                     if (isEnglish) "Funding sync warning: $it."
                                     else "资金费率同步提示：$it。"
                                 }
-                                val preparationWarning = listOfNotNull(fundingWarning, oiWarning).joinToString(" ")
+                                val preparationWarning = listOfNotNull(
+                                    fundingWarning, oiWarning, cachedFundingWarning, cachedOiWarning, cachedNewsWarning
+                                ).joinToString(" ")
                                 val message = if (isEnglish) {
                                     "Training on " + history.size + " candles · funding " + funding.size +
                                         " · OI " + openInterest.size + " · headlines " + archivedNews.size +
@@ -761,6 +795,7 @@ private fun MoxApp() {
                                         preparationWarning
                                 }
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) trainingMessage = message
+                                trainingMessage = if (isEnglish) "Continuous candle history is ready. Training the on-device model..." else "K线连续性检查通过，正在本机训练模型..."
                                 val result = withContext(Dispatchers.Default) {
                                     MobileQuantModel.train(history, trainHorizon, trainModelFile, asset, funding, openInterest, archivedNews, otherHistory)
                                 }
@@ -769,34 +804,19 @@ private fun MoxApp() {
                                 }
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
                                     mobileForecast = prediction
+                                    val approved = result.edgeApproved && result.returnForecastApproved
                                     trainingMessage = if (isEnglish) {
-                                        "Model saved on this device · samples " + result.samples +
-                                            " · validation " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
-                                            " vs baseline " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
-                                            " · holdout " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
-                                            " · ECE val/holdout " + String.format(Locale.US, "%.3f/%.3f", result.validationCalibrationError, result.holdoutCalibrationError) + " · 95% Wilson CI validation " +
-                                            String.format(Locale.US, "%.1f–%.1f%%", result.validationAccuracyLower95 * 100, result.validationAccuracyUpper95 * 100) +
-                                            " · holdout " +
-                                            String.format(Locale.US, "%.1f–%.1f%%", result.holdoutAccuracyLower95 * 100, result.holdoutAccuracyUpper95 * 100) +
-                                            " · return MAE val/holdout " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnMae * 100, result.returnMae * 100) +
-                                            " vs zero baseline " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnBaseline * 100, result.holdoutReturnBaseline * 100) +
-                                            " · return gate " + (if (result.returnForecastApproved) "PASSED" else "FAILED") +
-                                            " · signal gate " + (if (result.edgeApproved) "PASSED" else "NO EDGE") +
-                                            (if (preparationWarning.isBlank()) "" else " · " + preparationWarning)
+                                        "Training completed and saved on this phone. Out-of-sample accuracy: " +
+                                            String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
+                                            " (simple baseline " + String.format(Locale.US, "%.1f%%", result.majorityBaseline * 100) + "). " +
+                                            (if (approved) "The model passed its signal checks; this is not a profit guarantee." else "The model did not pass its signal checks, so it will remain NO EDGE rather than force a directional call.") +
+                                            (if (preparationWarning.isBlank()) "" else " " + preparationWarning)
                                     } else {
-                                        "模型已保存在本机 · 样本 " + result.samples +
-                                            " · 验证集 " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
-                                            "（基线 " + String.format(Locale.US, "%.1f%%", result.validationBaseline * 100) +
-                                            "）· 样本外 " + String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
-                                            " · ECE验证/样本外 " + String.format(Locale.US, "%.3f/%.3f", result.validationCalibrationError, result.holdoutCalibrationError) + " · 95% Wilson区间 验证 " +
-                                            String.format(Locale.US, "%.1f–%.1f%%", result.validationAccuracyLower95 * 100, result.validationAccuracyUpper95 * 100) +
-                                            " · 样本外 " +
-                                            String.format(Locale.US, "%.1f–%.1f%%", result.holdoutAccuracyLower95 * 100, result.holdoutAccuracyUpper95 * 100) +
-                                            " · 收益MAE 验证/样本外 " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnMae * 100, result.returnMae * 100) +
-                                            " · 零收益基线 " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnBaseline * 100, result.holdoutReturnBaseline * 100) +
-                                            " · 收益模型门槛 " + (if (result.returnForecastApproved) "通过" else "未通过") +
-                                            " · 信号门槛 " + (if (result.edgeApproved) "通过" else "NO EDGE") +
-                                            (if (preparationWarning.isBlank()) "" else " · " + preparationWarning)
+                                        "训练完成并已保存在本机。样本外准确率 " +
+                                            String.format(Locale.US, "%.1f%%", result.holdoutAccuracy * 100) +
+                                            "，简单基线 " + String.format(Locale.US, "%.1f%%", result.majorityBaseline * 100) + "。 " +
+                                            (if (approved) "模型通过了内部信号检验，但不代表保证盈利。" else "模型尚未通过信号检验，因此会保持 NO EDGE/观望，不会强行给出方向。") +
+                                            (if (preparationWarning.isBlank()) "" else " " + preparationWarning)
                                     }
                                 }
                             } catch (e: Exception) {
@@ -1831,8 +1851,11 @@ private fun MarketPage(
                 val selected = interval == tf
                 Surface(onClick = { onInterval(tf) }, color = if (selected) Gold else Panel,
                     shape = RoundedCornerShape(6.dp)) {
-                    Text(tf, Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                        color = if (selected) Bg else TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(tf, color = if (selected) Bg else TextMain, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(readableInterval(tf, isEnglish), color = if (selected) Bg else TextMuted, fontSize = 8.sp)
+                    }
                 }
             }
         }
@@ -2138,6 +2161,9 @@ private fun ForecastPage(
         (minimumTrainingCandles.toLong() * intervalMillis + 86_400_000L - 1L) /
             86_400_000L
         ).toInt() + 2
+    var showTechnicalDetails by remember(symbol, interval, horizon) { mutableStateOf(false) }
+    val intervalReadable = readableInterval(interval, isEnglish)
+    val selectedForecastDuration = readableDuration(intervalMillis * horizon, isEnglish)
     LaunchedEffect(symbol, interval, isTraining) {
         candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0)
         pairedCandleCount = runCatching { store.loadAllCandles(otherSymbol, interval).size }.getOrDefault(0)
@@ -2150,17 +2176,35 @@ private fun ForecastPage(
         Spacer(Modifier.height(5.dp))
         Text(symbol + " · " + interval + (if (isEnglish) " · local training on this phone" else " · 在本机训练模型"), color = TextMuted, fontSize = 10.sp)
         Spacer(Modifier.height(14.dp))
-        Text(if (isEnglish) "Forecast horizon · candles" else "预测周期 · K线根数", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(7.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(if (isEnglish) "How far ahead should the model look?" else "预测要看多远？", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(
+            if (isEnglish) "Each candle = $intervalReadable. Choose how many candles ahead to estimate."
+            else "当前每根K线代表：$intervalReadable。下面选择预测往后看几根K线。",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(1, 4, 12, 24, 48).forEach { value ->
                 Surface(onClick = { onHorizon(value) }, color = if (horizon == value) Gold else Panel,
-                    shape = RoundedCornerShape(6.dp)) {
-                    Text(value.toString(), Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                        color = if (horizon == value) Bg else TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    shape = RoundedCornerShape(7.dp)) {
+                    Column(
+                        Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(if (isEnglish) "$value bars" else "$value 根", 
+                            color = if (horizon == value) Bg else TextMain, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(readableDuration(intervalMillis * value, isEnglish),
+                            color = if (horizon == value) Bg else TextMuted, fontSize = 9.sp)
+                    }
                 }
             }
         }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            if (isEnglish) "Selected: $horizon candles × $intervalReadable = about $selectedForecastDuration ahead."
+            else "当前选择：$horizon 根 × $intervalReadable = 约 $selectedForecastDuration 后。",
+            color = Gold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
+        )
         Spacer(Modifier.height(12.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
             Column(Modifier.padding(13.dp)) {
@@ -2168,7 +2212,7 @@ private fun ForecastPage(
                 Spacer(Modifier.height(5.dp))
                 Text(candleCount.toString() + (if (isEnglish) " " else " 根 ") + symbol + (if (isEnglish) " candles cached" else " 已缓存K线"), color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(pairedCandleCount.toString() + (if (isEnglish) " " else " 根 ") + otherSymbol + (if (isEnglish) " paired candles cached" else " 配对K线已缓存"), color = TextMuted, fontSize = 11.sp)
-                Text(if (isEnglish) "One tap prepares both BTC and ETH histories (about " + requiredHistoryDays + " days), refreshes optional derivatives data, then trains locally. " + minimumTrainingCandles + " contiguous candles are required per market." else "点击下方按钮即可自动补齐 BTC/ETH 两个市场约 " + requiredHistoryDays + " 天K线、尝试同步衍生品数据，然后在本机训练。每个市场需要至少 " + minimumTrainingCandles + " 根连续K线。",
+                Text(if (isEnglish) "The app checks both BTC and ETH histories, repairs missing or outdated candle data, then trains on this phone. At least " + minimumTrainingCandles + " continuous candles are needed for this forecast setting (about " + requiredHistoryDays + " days)." else "程序会检查 BTC 和 ETH 两组历史数据，自动补齐数量不足、时间断档或过期的K线，再在本机训练。当前设置至少需要 " + minimumTrainingCandles + " 根连续K线，约 " + requiredHistoryDays + " 天。",
                     color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
                 Text(
                     if (isEnglish) "Funding and open-interest history enrich the model but are not hard prerequisites for training. Missing open interest keeps directional signals gated until fresh data is available."
@@ -2197,11 +2241,26 @@ private fun ForecastPage(
             Spacer(Modifier.height(8.dp))
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
                 Column(Modifier.padding(14.dp)) {
-                    Text(forecast.signal.replace("_", " "), color = when (forecast.signal) {
-                        "BULLISH_BIAS" -> Up
-                        "BEARISH_BIAS" -> Down
-                        else -> Gold
-                    }, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        when (forecast.signal) {
+                            "BULLISH_BIAS" -> if (isEnglish) "Upward bias" else "偏向上涨"
+                            "BEARISH_BIAS" -> if (isEnglish) "Downward bias" else "偏向下跌"
+                            else -> if (isEnglish) "No reliable edge · wait" else "暂时没有可靠优势 · 观望"
+                        },
+                        color = when (forecast.signal) {
+                            "BULLISH_BIAS" -> Up
+                            "BEARISH_BIAS" -> Down
+                            else -> Gold
+                        }, fontSize = 17.sp, fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    val sourceTime = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                        .format(java.util.Date(forecast.sourceOpenTime))
+                    Text(
+                        if (isEnglish) "Timeline: last completed candle at $sourceTime → estimate about $selectedForecastDuration ahead ($horizon candles)."
+                        else "预测时间线：起点为 $sourceTime 的最近已收盘K线 → 向后 $horizon 根，约 $selectedForecastDuration。",
+                        color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
+                    )
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MetricCard(if (isEnglish) "MODEL P(UP)" else "模型上涨概率", String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100), Modifier.weight(1f))
@@ -2212,53 +2271,65 @@ private fun ForecastPage(
                         MetricCard(if (isEnglish) "EXPECTED PRICE" else "预期价格", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
                         MetricCard(if (isEnglish) "HOLDOUT ACCURACY" else "样本外准确率", String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100), Modifier.weight(1f))
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard(if (isEnglish) "ATR 14 RANGE" else "ATR 14 波幅", String.format(Locale.US, "%.3f%%", forecast.atrPercent), Modifier.weight(1f))
-                        MetricCard(if (isEnglish) "REALIZED VOL 20" else "20期已实现波动率", String.format(Locale.US, "%.3f%%", forecast.realizedVolatilityPercent), Modifier.weight(1f))
+                    TextButton(onClick = { showTechnicalDetails = !showTechnicalDetails }) {
+                        Text(
+                            if (showTechnicalDetails) {
+                                if (isEnglish) "Hide technical details" else "收起技术细节"
+                            } else {
+                                if (isEnglish) "Show technical details" else "展开技术细节（指标、模型检验）"
+                            },
+                            color = Gold, fontSize = 10.sp
+                        )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard(if (isEnglish) "MARKET REGIME" else "市场状态", forecast.marketRegime, Modifier.weight(1f))
-                        MetricCard(if (isEnglish) "RISK LEVEL" else "风险等级", forecast.riskLevel, Modifier.weight(1f))
+                    if (showTechnicalDetails) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MetricCard(if (isEnglish) "ATR 14 RANGE" else "ATR 14 波幅", String.format(Locale.US, "%.3f%%", forecast.atrPercent), Modifier.weight(1f))
+                            MetricCard(if (isEnglish) "REALIZED VOL 20" else "20期已实现波动率", String.format(Locale.US, "%.3f%%", forecast.realizedVolatilityPercent), Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MetricCard(if (isEnglish) "MARKET REGIME" else "市场状态", regimeLabel(forecast.marketRegime, isEnglish), Modifier.weight(1f))
+                            MetricCard(if (isEnglish) "RISK LEVEL" else "风险等级", forecast.riskLevel, Modifier.weight(1f))
+                        }
+                        Text((if (isEnglish) "ATR percentile " else "ATR 历史分位数 ") + String.format(Locale.US, "%.1f%%", forecast.atrPercentile) +
+                            (if (isEnglish) " · prior support " else " · 前期支撑 ") + (forecast.supportPrice?.let { "$" + formatPrice(it) } ?: "—") +
+                            (if (isEnglish) " · resistance " else " · 前期阻力 ") + (forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: "—"),
+                            color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+                        if (forecast.contextGateReasons.isNotEmpty()) {
+                            Text((if (isEnglish) "Signal suppressed: " else "信号已被风险过滤器抑制：") + forecast.contextGateReasons.joinToString(", "),
+                                color = Gold, fontSize = 9.sp, lineHeight = 14.sp)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(if (isEnglish) "ATR and realized volatility describe recent price movement; they are risk context, not a forecast of maximum loss." else "ATR 和已实现波动率描述近期价格波动，只用于风险背景参考，并不代表最大可能亏损。",
+                            color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text((if (isEnglish) "Empirical residual range: $" else "历史残差区间：$") + formatPrice(forecast.lowerPrice) + " – $" +
+                            formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
+                        Text((if (isEnglish) "Up-label rate train/cal/val/test " else "上涨样本占比 训练/校准/验证/样本外 ") +
+                            listOf(forecast.trainingUpRate, forecast.calibrationUpRate, forecast.validationUpRate, forecast.holdoutUpRate)
+                                .joinToString("/") { String.format(Locale.US, "%.1f%%", it * 100) },
+                            color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+                        Text((if (isEnglish) "Holdout minus train up-rate: " else "样本外相对训练集上涨占比变化：") +
+                            String.format(Locale.US, "%+.1f pp",
+                                (forecast.holdoutUpRate - forecast.trainingUpRate) * 100.0),
+                            color = TextMuted, fontSize = 9.sp)
+                        Text((if (isEnglish) "Validation " else "验证集准确率 ") + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
+                            (if (isEnglish) " vs baseline " else " · 基线 ") + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
+                            (if (isEnglish) " · Holdout acc " else " · 样本外准确率 ") + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
+                            " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
+                            (if (isEnglish) " · ECE val/holdout " else " · ECE验证/样本外 ") +
+                            String.format(Locale.US, "%.3f/%.3f", forecast.validationCalibrationError, forecast.holdoutCalibrationError) +
+                            (if (isEnglish) " · Return MAE val/holdout " else " · 收益MAE 验证/样本外 ") +
+                            String.format(Locale.US, "%.3f%%/%.3f%%", forecast.validationReturnMae * 100, forecast.returnMae * 100) +
+                            (if (isEnglish) " · zero baseline " else " · 零收益基线 ") +
+                            String.format(Locale.US, "%.3f%%/%.3f%%", forecast.validationReturnBaseline * 100, forecast.holdoutReturnBaseline * 100) +
+                            (if (isEnglish) " · return gate " else " · 收益模型门槛 ") +
+                            (if (forecast.returnForecastApproved) (if (isEnglish) "PASSED" else "通过") else (if (isEnglish) "FAILED" else "未通过")) +
+                            (if (isEnglish) " · independent n=" else " · 独立样本数 ") +
+                            forecast.validationIndependentSamples + "/" + forecast.holdoutIndependentSamples,
+                            color = TextMuted, fontSize = 9.sp)
                     }
-                    Text((if (isEnglish) "ATR percentile " else "ATR 历史分位数 ") + String.format(Locale.US, "%.1f%%", forecast.atrPercentile) +
-                        (if (isEnglish) " · prior support " else " · 前期支撑 ") + (forecast.supportPrice?.let { "$" + formatPrice(it) } ?: "—") +
-                        (if (isEnglish) " · resistance " else " · 前期阻力 ") + (forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: "—"),
-                        color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
-                    if (forecast.contextGateReasons.isNotEmpty()) {
-                        Text((if (isEnglish) "Signal suppressed: " else "信号已被风险过滤器抑制：") + forecast.contextGateReasons.joinToString(", "),
-                            color = Gold, fontSize = 9.sp, lineHeight = 14.sp)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(if (isEnglish) "ATR and realized volatility describe recent price movement; they are risk context, not a forecast of maximum loss." else "ATR 和已实现波动率描述近期价格波动，只用于风险背景参考，并不代表最大可能亏损。",
-                        color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Text((if (isEnglish) "Empirical residual range: $" else "历史残差区间：$") + formatPrice(forecast.lowerPrice) + " – $" +
-                        formatPrice(forecast.upperPrice), color = TextMuted, fontSize = 10.sp)
-                    Text((if (isEnglish) "Up-label rate train/cal/val/test " else "上涨样本占比 训练/校准/验证/样本外 ") +
-                        listOf(forecast.trainingUpRate, forecast.calibrationUpRate, forecast.validationUpRate, forecast.holdoutUpRate)
-                            .joinToString("/") { String.format(Locale.US, "%.1f%%", it * 100) },
-                        color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
-                    Text((if (isEnglish) "Holdout minus train up-rate: " else "样本外相对训练集上涨占比变化：") +
-                        String.format(Locale.US, "%+.1f pp",
-                            (forecast.holdoutUpRate - forecast.trainingUpRate) * 100.0),
-                        color = TextMuted, fontSize = 9.sp)
-                    Text((if (isEnglish) "Validation " else "验证集准确率 ") + String.format(Locale.US, "%.1f%%", forecast.validationAccuracy * 100) +
-                        (if (isEnglish) " vs baseline " else " · 基线 ") + String.format(Locale.US, "%.1f%%", forecast.validationBaseline * 100) +
-                        (if (isEnglish) " · Holdout acc " else " · 样本外准确率 ") + String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100) +
-                        " · Brier " + String.format(Locale.US, "%.4f", forecast.brierScore) +
-                        (if (isEnglish) " · ECE val/holdout " else " · ECE验证/样本外 ") +
-                        String.format(Locale.US, "%.3f/%.3f", forecast.validationCalibrationError, forecast.holdoutCalibrationError) +
-                        (if (isEnglish) " · Return MAE val/holdout " else " · 收益MAE 验证/样本外 ") +
-                        String.format(Locale.US, "%.3f%%/%.3f%%", forecast.validationReturnMae * 100, forecast.returnMae * 100) +
-                        (if (isEnglish) " · zero baseline " else " · 零收益基线 ") +
-                        String.format(Locale.US, "%.3f%%/%.3f%%", forecast.validationReturnBaseline * 100, forecast.holdoutReturnBaseline * 100) +
-                        (if (isEnglish) " · return gate " else " · 收益模型门槛 ") +
-                        (if (forecast.returnForecastApproved) (if (isEnglish) "PASSED" else "通过") else (if (isEnglish) "FAILED" else "未通过")) +
-                        (if (isEnglish) " · independent n=" else " · 独立样本数 ") +
-                        forecast.validationIndependentSamples + "/" + forecast.holdoutIndependentSamples,
-                        color = TextMuted, fontSize = 9.sp)
                 }
             }
             if (forecast != null) {
@@ -2278,6 +2349,55 @@ private fun ForecastPage(
         Text(if (isEnglish) "MODEL LIMITATIONS" else "模型限制", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Text(if (isEnglish) "This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice. A directional signal requires both the validation slice and untouched later holdout to beat their majority-direction and Brier baselines, with balanced accuracy above chance; otherwise the app keeps NO EDGE. A separate lightweight market-context filter also suppresses bias during extreme volatility, an opposing EMA trend or proximity to a prior swing barrier. These filters are descriptive risk controls, not evidence that a trade will succeed. Calibration is not a guarantee. This is not the same ensemble as the Python research pipeline and is not a trading instruction." else "首版手机模型采用轻量正则化逻辑回归/线性基线，在本机使用技术指标、衍生品、新闻和跨资产特征训练。方向概率通过独立时间切片进行校准。只有验证集和后续未参与训练的样本外数据均优于多数方向及 Brier 基线，且平衡准确率高于随机水平，才允许产生方向信号；否则显示 NO EDGE。另有市场环境过滤器，在极端波动、EMA 趋势冲突或接近前期摆动阻力/支撑时抑制信号。这些过滤器仅用于描述风险，不代表交易一定成功。概率校准不构成保证。本模型不同于 Python 研究流水线中的集成模型，也不是交易建议。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+    }
+}
+
+private fun hasContiguousTrainingHistory(
+    candles: List<Candle>,
+    intervalMillis: Long
+): Boolean {
+    if (intervalMillis <= 0L || candles.size < 2) return false
+    val ordered = candles.sortedBy { it.openTime }
+    return ordered.zipWithNext().all { (first, second) ->
+        second.openTime - first.openTime == intervalMillis
+    }
+}
+
+private fun trainingHistoryNeedsRefresh(
+    candles: List<Candle>,
+    minimumCandles: Int,
+    intervalMillis: Long,
+    now: Long
+): Boolean {
+    if (candles.size < minimumCandles ||
+        !hasContiguousTrainingHistory(candles, intervalMillis)
+    ) return true
+    val latestClose = candles.maxOfOrNull { it.closeTime } ?: return true
+    return now - latestClose > intervalMillis * 2L
+}
+
+private fun readableInterval(interval: String, isEnglish: Boolean): String = when (interval) {
+    "5m" -> if (isEnglish) "5 minutes" else "5分钟"
+    "15m" -> if (isEnglish) "15 minutes" else "15分钟"
+    "1h" -> if (isEnglish) "1 hour" else "1小时"
+    "4h" -> if (isEnglish) "4 hours" else "4小时"
+    "1d" -> if (isEnglish) "1 day" else "1天"
+    else -> interval
+}
+
+private fun readableDuration(durationMillis: Long, isEnglish: Boolean): String {
+    val minutes = durationMillis / 60_000L
+    return when {
+        minutes < 60L -> if (isEnglish) "$minutes min" else "$minutes分钟"
+        minutes % 1_440L == 0L -> {
+            val days = minutes / 1_440L
+            if (isEnglish) "$days day" + if (days == 1L) "" else "s" else "$days天"
+        }
+        minutes % 60L == 0L -> {
+            val hours = minutes / 60L
+            if (isEnglish) "$hours hour" + if (hours == 1L) "" else "s" else "$hours小时"
+        }
+        else -> if (isEnglish) "$minutes min" else "$minutes分钟"
     }
 }
 
