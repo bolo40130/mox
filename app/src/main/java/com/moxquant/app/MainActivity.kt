@@ -781,7 +781,8 @@ private fun MoxApp() {
                                             " · return MAE val/holdout " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnMae * 100, result.returnMae * 100) +
                                             " vs zero baseline " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnBaseline * 100, result.holdoutReturnBaseline * 100) +
                                             " · return gate " + (if (result.returnForecastApproved) "PASSED" else "FAILED") +
-                                            " · signal gate " + (if (result.edgeApproved) "PASSED" else "NO EDGE")
+                                            " · signal gate " + (if (result.edgeApproved) "PASSED" else "NO EDGE") +
+                                            (if (preparationWarning.isBlank()) "" else " · " + preparationWarning)
                                     } else {
                                         "模型已保存在本机 · 样本 " + result.samples +
                                             " · 验证集 " + String.format(Locale.US, "%.1f%%", result.validationAccuracy * 100) +
@@ -794,7 +795,8 @@ private fun MoxApp() {
                                             " · 收益MAE 验证/样本外 " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnMae * 100, result.returnMae * 100) +
                                             " · 零收益基线 " + String.format(Locale.US, "%.3f%%/%.3f%%", result.validationReturnBaseline * 100, result.holdoutReturnBaseline * 100) +
                                             " · 收益模型门槛 " + (if (result.returnForecastApproved) "通过" else "未通过") +
-                                            " · 信号门槛 " + (if (result.edgeApproved) "通过" else "NO EDGE")
+                                            " · 信号门槛 " + (if (result.edgeApproved) "通过" else "NO EDGE") +
+                                            (if (preparationWarning.isBlank()) "" else " · " + preparationWarning)
                                     }
                                 }
                             } catch (e: Exception) {
