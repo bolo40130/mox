@@ -618,7 +618,7 @@ object MobileQuantModel {
         val holdoutRows = nonOverlappingRows(holdoutCandidates, horizon)
         require(trainRows.size >= 250 && calibrationRows.size >= minimumIndependentRows &&
             validationRows.size >= minimumIndependentRows && holdoutRows.size >= minimumIndependentRows) {
-            "Insufficient fresh open-interest coverage: need at least 250 training rows and 100 independent calibration, validation and holdout rows"
+            "Insufficient independent samples after chronological splitting; sync a longer contiguous candle history"
         }
 
         val means = DoubleArray(featureNames.size)
