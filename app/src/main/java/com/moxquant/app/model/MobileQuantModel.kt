@@ -598,27 +598,30 @@ object MobileQuantModel {
         // correct when buildSamples() thins long histories to bound on-device memory.
         val calibrationBoundary = samples[calibrationEnd].candleIndex
         val validationBoundary = samples[holdoutStart].candleIndex
-        // Keep every valid chronological sample. Binance's historical OI feed only
-        // covers a recent window, so requiring OI across old training/calibration
-        // slices would silently discard most of the history. MobileContextBuilder
-        // encodes unavailable OI as zero-valued features plus an availability flag.
-        // Live directional predictions still require fresh OI in predict().
+        // Keep chronological slice boundaries based on the complete candle timeline,
+        // then admit only decision rows whose OI was available at that candle close.
+        // This avoids evaluating a model on conditions in which live trading is gated.
         val trainRows = samples.subList(0, trainEnd).filter {
-            it.candleIndex + horizon < samples[trainEnd].candleIndex
+            it.candleIndex + horizon < samples[trainEnd].candleIndex &&
+                context.openInterestAvailable[it.candleIndex]
         }
         val calibrationCandidates = samples.subList(trainEnd, calibrationEnd).filter {
-            it.candleIndex + horizon < calibrationBoundary
+            it.candleIndex + horizon < calibrationBoundary &&
+                context.openInterestAvailable[it.candleIndex]
         }
         val validationCandidates = samples.subList(calibrationEnd, holdoutStart).filter {
-            it.candleIndex + horizon < validationBoundary
+            it.candleIndex + horizon < validationBoundary &&
+                context.openInterestAvailable[it.candleIndex]
         }
-        val holdoutCandidates = samples.subList(holdoutStart, samples.size)
+        val holdoutCandidates = samples.subList(holdoutStart, samples.size).filter {
+            context.openInterestAvailable[it.candleIndex]
+        }
         val calibrationRows = nonOverlappingRows(calibrationCandidates, horizon)
         val validationRows = nonOverlappingRows(validationCandidates, horizon)
         val holdoutRows = nonOverlappingRows(holdoutCandidates, horizon)
         require(trainRows.size >= 250 && calibrationRows.size >= minimumIndependentRows &&
             validationRows.size >= minimumIndependentRows && holdoutRows.size >= minimumIndependentRows) {
-            "Insufficient independent samples after chronological splitting; sync a longer contiguous candle history"
+            "Insufficient fresh open-interest coverage: need at least 250 training rows and 100 independent calibration, validation and holdout rows"
         }
 
         val means = DoubleArray(featureNames.size)

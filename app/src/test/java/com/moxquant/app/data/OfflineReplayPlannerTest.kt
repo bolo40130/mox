@@ -220,11 +220,11 @@ class OfflineReplayPlannerTest {
                 listOf(event, event.copy(fundingRate = 0.002))
             )
         }
-        val missingHistoricalMark = event.copy(markPrice = 0.0)
-        assertEquals(
-            listOf(missingHistoricalMark),
-            OfflineReplayPlanner.normalizeFundingObservations(listOf(missingHistoricalMark))
-        )
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.normalizeFundingObservations(
+                listOf(event.copy(markPrice = 0.0))
+            )
+        }
     }
 
     @Test
@@ -892,46 +892,4 @@ class OfflineReplayPlannerTest {
         assertEquals(listOf(60_000L), result.candles.map { it.openTime })
     }
 
-    @Test
-    fun openInterestPaginationAdvancesByOneWholeObservationPeriod() {
-        assertEquals(
-            900_000L,
-            OfflineReplayPlanner.nextOpenInterestHistoryCursor(
-                currentCursor = 600_000L,
-                lastTimestamp = 600_000L,
-                periodMillis = 300_000L
-            )
-        )
-        assertThrows(IllegalArgumentException::class.java) {
-            OfflineReplayPlanner.nextOpenInterestHistoryCursor(
-                currentCursor = 900_000L,
-                lastTimestamp = 600_000L,
-                periodMillis = 300_000L
-            )
-        }
-    }
-
-    @Test
-    fun shortOpenInterestPageDoesNotMeanHistoryIsComplete() {
-        // Binance omits intervals with no trades, so a sparse page can contain
-        // fewer than 500 observations while later observations still exist.
-        assertEquals(
-            false,
-            OfflineReplayPlanner.isOpenInterestHistoryComplete(
-                pageSize = 120, nextCursor = 10_000L, endTime = 20_000L
-            )
-        )
-        assertEquals(
-            true,
-            OfflineReplayPlanner.isOpenInterestHistoryComplete(
-                pageSize = 0, nextCursor = 10_000L, endTime = 20_000L
-            )
-        )
-        assertEquals(
-            true,
-            OfflineReplayPlanner.isOpenInterestHistoryComplete(
-                pageSize = 120, nextCursor = 20_000L, endTime = 20_000L
-            )
-        )
-    }
 }

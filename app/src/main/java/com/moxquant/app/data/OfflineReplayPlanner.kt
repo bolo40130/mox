@@ -113,29 +113,6 @@ object OfflineReplayPlanner {
         return candles.last().closeTime
     }
 
-    /**
-     * Binance omits open-interest intervals with no trades. A page smaller
-     * than the requested limit is not necessarily the final page.
-     */
-    fun isOpenInterestHistoryComplete(
-        pageSize: Int,
-        nextCursor: Long,
-        endTime: Long
-    ): Boolean {
-        require(pageSize >= 0 && nextCursor > 0L && endTime > 0L)
-        return pageSize == 0 || nextCursor >= endTime
-    }
-
-    /** Advance OI pagination by a whole observation period, not one millisecond. */
-    fun nextOpenInterestHistoryCursor(
-        currentCursor: Long,
-        lastTimestamp: Long,
-        periodMillis: Long
-    ): Long {
-        require(currentCursor > 0L && lastTimestamp >= currentCursor && periodMillis > 0L)
-        return nextHistoryPageCursor(currentCursor, Math.addExact(lastTimestamp, periodMillis))
-    }
-
     /** Reject a paginated history response that cannot move the request cursor forward. */
     fun nextHistoryPageCursor(currentCursor: Long, nextCursor: Long): Long {
         require(currentCursor > 0L && nextCursor > currentCursor) {
@@ -388,10 +365,7 @@ object OfflineReplayPlanner {
         val normalized = ArrayList<FundingObservation>(ordered.size)
         ordered.forEach { event ->
             require(event.fundingTime > 0L && event.fundingRate.isFinite() &&
-                // Historical funding responses can legitimately omit the
-                // settlement mark price (reported as zero). The funding rate
-                // remains a valid feature; mark-basis stays unavailable.
-                event.markPrice.isFinite() && event.markPrice >= 0.0 &&
+                event.markPrice.isFinite() && event.markPrice > 0.0 &&
                 (event.fundingRate * event.markPrice).isFinite()
             ) { "Model funding context contains an invalid observation." }
             val previous = normalized.lastOrNull()

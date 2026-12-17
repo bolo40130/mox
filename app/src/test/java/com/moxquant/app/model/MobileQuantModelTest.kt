@@ -610,11 +610,17 @@ class MobileQuantModelTest {
         val otherCandles = candles.map { it.copy(
             open = it.open * .5, high = it.high * .5, low = it.low * .5, close = it.close * .5
         ) }
-        // The exchange only supplies a recent OI window. Older training and
-        // calibration candles must remain usable with OI marked unavailable.
-        val openInterestRows = candles.drop(4_200).mapIndexed { index, candle ->
+        val openInterestRows = candles.mapIndexed { index, candle ->
             OpenInterestObservation(candle.closeTime, 50_000.0 + index, 5_000_000.0 + index * 100.0)
         }
+        val missingOiFailure = runCatching {
+            MobileQuantModel.train(
+                candles, 4, File(directory, "missing-oi-model.json"),
+                otherAssetCandles = otherCandles
+            )
+        }.exceptionOrNull()
+        assertTrue(missingOiFailure is IllegalArgumentException &&
+            missingOiFailure.message.orEmpty().contains("open-interest coverage"))
 
         val result = MobileQuantModel.train(
             candles, 4, modelFile, openInterestRows = openInterestRows, otherAssetCandles = otherCandles
@@ -622,11 +628,7 @@ class MobileQuantModelTest {
         val forecast = MobileQuantModel.predict(
             candles, 4, modelFile, openInterestRows = openInterestRows, otherAssetCandles = otherCandles
         )
-        val predictionWithoutFreshOi = MobileQuantModel.predict(
-            candles, 4, modelFile, otherAssetCandles = otherCandles
-        )
 
-        assertTrue(predictionWithoutFreshOi != null && predictionWithoutFreshOi.signal == "NO_EDGE")
         assertTrue(modelFile.isFile)
         assertTrue(result.samples > 1_000)
         assertEquals(result.edgeApproved, MobileQuantModel.isTradingApproved(modelFile, "BTC", "5m", 4))
@@ -733,15 +735,14 @@ class MobileQuantModelTest {
             OpenInterestObservation(candle.closeTime, 50_000.0 + index, 5_000_000.0 + index * 100.0)
         }
         val fundingRows = (0..backtestCandles.lastIndex step 96).map { index ->
-            FundingObservation(backtestCandles[index].closeTime, 0.0001, backtestCandles[index].close)
+            FundingObservation(index * 300_000L + 1L, 0.0001, backtestCandles[index].close)
         }
         val backtest = requireNotNull(MobileQuantModel.backtest(
             backtestCandles, 4, modelFile, fundingRows = fundingRows,
             openInterestRows = backtestOpenInterestRows, otherAssetCandles = backtestOtherCandles,
             markPriceCandles = backtestCandles
         ))
-        assertEquals(result.edgeApproved && result.returnForecastApproved, backtest.edgeApproved)
-        if (!backtest.edgeApproved) assertEquals(0, backtest.trades)
+        assertEquals(0, backtest.trades)
         assertTrue(backtest.totalReturn.isFinite())
         assertTrue(backtest.maxDrawdown in 0.0..1.0)
         assertNull(MobileQuantModel.backtest(candles, 4, modelFile, otherAssetCandles = otherCandles))

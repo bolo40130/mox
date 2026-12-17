@@ -419,7 +419,7 @@ private fun MoxApp() {
                     runCatching {
                         MobileQuantModel.predict(
                             closedHistory, horizon, modelFile, asset,
-                            localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "5m"),
+                            localStore.loadFunding(symbol), localStore.loadOpenInterest(symbol, "1h"),
                             localStore.loadNews(), pairedClosedHistory
                         )
                     }.getOrNull()
@@ -738,7 +738,7 @@ private fun MoxApp() {
                                 val derivativesResult = repository.syncDerivatives(trainSymbol, 365)
                                 val asset = if (trainSymbol.startsWith("BTC")) "BTC" else "ETH"
                                 val funding = localStore.loadFunding(trainSymbol)
-                                val openInterest = localStore.loadOpenInterest(trainSymbol, "5m")
+                                val openInterest = localStore.loadOpenInterest(trainSymbol, "1h")
                                 val archivedNews = localStore.loadNews()
                                 val oiWarning = derivativesResult.openInterestError?.let {
                                     if (isEnglish) "OI sync warning: $it. Directional signals stay gated until fresh OI is available."
@@ -1079,7 +1079,7 @@ private fun MoxApp() {
                                             closedHistory, horizon, modelFile,
                                             if (symbol == "BTCUSDT") "BTC" else "ETH",
                                             localStore.loadFunding(symbol),
-                                            localStore.loadOpenInterest(symbol, "5m"),
+                                            localStore.loadOpenInterest(symbol, "1h"),
                                             localStore.loadNews(), pairedClosedHistory
                                         )
                                     } ?: throw IllegalStateException(
