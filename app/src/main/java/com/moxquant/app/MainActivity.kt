@@ -2124,6 +2124,18 @@ private fun ForecastPage(
     // Keep enough contiguous history for at least 100 non-overlapping outcome windows
     // in each calibration, validation and holdout slice.
     val minimumTrainingCandles = maxOf(1_300 + horizon, 1_101 * horizon + 150)
+    val intervalMillis = when (interval) {
+        "5m" -> 300_000L
+        "15m" -> 900_000L
+        "1h" -> 3_600_000L
+        "4h" -> 14_400_000L
+        "1d" -> 86_400_000L
+        else -> 3_600_000L
+    }
+    val requiredHistoryDays = (
+        (minimumTrainingCandles.toLong() * intervalMillis + 86_400_000L - 1L) /
+            86_400_000L
+        ).toInt() + 2
     LaunchedEffect(symbol, interval, isTraining) {
         candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0)
         pairedCandleCount = runCatching { store.loadAllCandles(otherSymbol, interval).size }.getOrDefault(0)
