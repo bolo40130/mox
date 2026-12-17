@@ -598,30 +598,28 @@ object MobileQuantModel {
         // correct when buildSamples() thins long histories to bound on-device memory.
         val calibrationBoundary = samples[calibrationEnd].candleIndex
         val validationBoundary = samples[holdoutStart].candleIndex
-        // Keep chronological slice boundaries based on the complete candle timeline,
-        // then admit only decision rows whose OI was available at that candle close.
-        // This avoids evaluating a model on conditions in which live trading is gated.
+        // Historical OI is a short-window auxiliary feed. It must not decide
+        // whether older price candles are usable training labels. Missing OI is
+        // represented by zero-valued OI features plus oi_available=0. Preserve
+        // chronological embargoes, while requiring enough independent samples
+        // in each model-evaluation slice. Live prediction still gates directional
+        // signals when the latest OI observation is stale or unavailable.
         val trainRows = samples.subList(0, trainEnd).filter {
-            it.candleIndex + horizon < samples[trainEnd].candleIndex &&
-                context.openInterestAvailable[it.candleIndex]
+            it.candleIndex + horizon < samples[trainEnd].candleIndex
         }
         val calibrationCandidates = samples.subList(trainEnd, calibrationEnd).filter {
-            it.candleIndex + horizon < calibrationBoundary &&
-                context.openInterestAvailable[it.candleIndex]
+            it.candleIndex + horizon < calibrationBoundary
         }
         val validationCandidates = samples.subList(calibrationEnd, holdoutStart).filter {
-            it.candleIndex + horizon < validationBoundary &&
-                context.openInterestAvailable[it.candleIndex]
+            it.candleIndex + horizon < validationBoundary
         }
-        val holdoutCandidates = samples.subList(holdoutStart, samples.size).filter {
-            context.openInterestAvailable[it.candleIndex]
-        }
+        val holdoutCandidates = samples.subList(holdoutStart, samples.size)
         val calibrationRows = nonOverlappingRows(calibrationCandidates, horizon)
         val validationRows = nonOverlappingRows(validationCandidates, horizon)
         val holdoutRows = nonOverlappingRows(holdoutCandidates, horizon)
         require(trainRows.size >= 250 && calibrationRows.size >= minimumIndependentRows &&
             validationRows.size >= minimumIndependentRows && holdoutRows.size >= minimumIndependentRows) {
-            "Insufficient fresh open-interest coverage: need at least 250 training rows and 100 independent calibration, validation and holdout rows"
+            "Insufficient chronological samples for separate training, calibration, validation and holdout slices"
         }
 
         val means = DoubleArray(featureNames.size)

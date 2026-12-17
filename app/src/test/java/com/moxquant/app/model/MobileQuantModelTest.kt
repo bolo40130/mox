@@ -610,17 +610,11 @@ class MobileQuantModelTest {
         val otherCandles = candles.map { it.copy(
             open = it.open * .5, high = it.high * .5, low = it.low * .5, close = it.close * .5
         ) }
-        val openInterestRows = candles.mapIndexed { index, candle ->
+        // Exchange OI history covers only a recent window. Older price candles
+        // must remain valid training labels even when their OI feature is absent.
+        val openInterestRows = candles.drop(4_200).mapIndexed { index, candle ->
             OpenInterestObservation(candle.closeTime, 50_000.0 + index, 5_000_000.0 + index * 100.0)
         }
-        val missingOiFailure = runCatching {
-            MobileQuantModel.train(
-                candles, 4, File(directory, "missing-oi-model.json"),
-                otherAssetCandles = otherCandles
-            )
-        }.exceptionOrNull()
-        assertTrue(missingOiFailure is IllegalArgumentException &&
-            missingOiFailure.message.orEmpty().contains("open-interest coverage"))
 
         val result = MobileQuantModel.train(
             candles, 4, modelFile, openInterestRows = openInterestRows, otherAssetCandles = otherCandles
@@ -628,7 +622,11 @@ class MobileQuantModelTest {
         val forecast = MobileQuantModel.predict(
             candles, 4, modelFile, openInterestRows = openInterestRows, otherAssetCandles = otherCandles
         )
+        val predictionWithoutFreshOi = MobileQuantModel.predict(
+            candles, 4, modelFile, otherAssetCandles = otherCandles
+        )
 
+        assertTrue(predictionWithoutFreshOi != null && predictionWithoutFreshOi.signal == "NO_EDGE")
         assertTrue(modelFile.isFile)
         assertTrue(result.samples > 1_000)
         assertEquals(result.edgeApproved, MobileQuantModel.isTradingApproved(modelFile, "BTC", "5m", 4))
