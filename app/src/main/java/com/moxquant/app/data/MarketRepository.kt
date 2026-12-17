@@ -144,6 +144,9 @@ class MarketRepository(
         var openInterestError: String? = null
         try {
             val openInterest = api.fetchOpenInterestHistory(symbol, "5m", minOf(days, 30))
+            require(openInterest.isNotEmpty()) {
+                "Binance returned no 5-minute open-interest observations for $symbol in the recent window."
+            }
             local.saveOpenInterest(symbol, "5m", openInterest)
             openInterestCount = openInterest.size
         } catch (cancelled: CancellationException) {
