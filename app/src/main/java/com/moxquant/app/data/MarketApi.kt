@@ -31,11 +31,14 @@ class MarketApi {
                         return response.body?.string() ?: throw IllegalStateException("Empty Binance response")
                     }
                     val code = response.code
+                    val errorBody = response.body?.string().orEmpty().take(400)
                     val retryable = code == 429 || code in 500..599
                     val retrySeconds = response.header("Retry-After")?.toLongOrNull()
                         ?: (attempt + 1).toLong()
                     if (!retryable || attempt == 2) {
-                        throw IllegalStateException("Binance HTTP $code")
+                        throw IllegalStateException(
+                            "Binance HTTP $code" + if (errorBody.isBlank()) "" else ": $errorBody"
+                        )
                     }
                     response.close()
                     Thread.sleep(retrySeconds.coerceIn(1L, 3L) * 1_000L)
@@ -45,8 +48,9 @@ class MarketApi {
                 throw e
             } catch (e: Exception) {
                 lastError = e
-                if (e.message?.startsWith("Binance HTTP ") == true && !e.message!!.contains("429") &&
-                    !e.message!!.matches(Regex("Binance HTTP 5\\d\\d"))) throw e
+                val httpCode = Regex("^Binance HTTP (\\d{3})")
+                    .find(e.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (httpCode != null && httpCode != 429 && httpCode !in 500..599) throw e
                 if (attempt == 2) throw e
             }
         }
