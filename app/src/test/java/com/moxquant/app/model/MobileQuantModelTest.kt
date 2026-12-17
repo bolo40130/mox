@@ -733,7 +733,7 @@ class MobileQuantModelTest {
             OpenInterestObservation(candle.closeTime, 50_000.0 + index, 5_000_000.0 + index * 100.0)
         }
         val fundingRows = (0..backtestCandles.lastIndex step 96).map { index ->
-            FundingObservation(index * 300_000L + 1L, 0.0001, backtestCandles[index].close)
+            FundingObservation(backtestCandles[index].closeTime, 0.0001, backtestCandles[index].close)
         }
         val backtest = requireNotNull(MobileQuantModel.backtest(
             backtestCandles, 4, modelFile, fundingRows = fundingRows,
