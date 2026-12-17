@@ -31,11 +31,14 @@ class MarketApi {
                         return response.body?.string() ?: throw IllegalStateException("Empty Binance response")
                     }
                     val code = response.code
+                    val errorBody = response.body?.string().orEmpty().take(400)
                     val retryable = code == 429 || code in 500..599
                     val retrySeconds = response.header("Retry-After")?.toLongOrNull()
                         ?: (attempt + 1).toLong()
                     if (!retryable || attempt == 2) {
-                        throw IllegalStateException("Binance HTTP $code")
+                        throw IllegalStateException(
+                            "Binance HTTP $code" + if (errorBody.isBlank()) "" else ": $errorBody"
+                        )
                     }
                     response.close()
                     Thread.sleep(retrySeconds.coerceIn(1L, 3L) * 1_000L)
@@ -45,8 +48,9 @@ class MarketApi {
                 throw e
             } catch (e: Exception) {
                 lastError = e
-                if (e.message?.startsWith("Binance HTTP ") == true && !e.message!!.contains("429") &&
-                    !e.message!!.matches(Regex("Binance HTTP 5\\d\\d"))) throw e
+                val httpCode = Regex("^Binance HTTP (\\d{3})")
+                    .find(e.message.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (httpCode != null && httpCode != 429 && httpCode !in 500..599) throw e
                 if (attempt == 2) throw e
             }
         }
@@ -194,8 +198,21 @@ class MarketApi {
             "Unsupported Binance open-interest period."
         }
         require(days in 1..30) { "Binance historical open interest is limited to a recent window" }
+        val periodMillis = when (period) {
+            "5m" -> 300_000L
+            "15m" -> 900_000L
+            "30m" -> 1_800_000L
+            "1h" -> 3_600_000L
+            "2h" -> 7_200_000L
+            "4h" -> 14_400_000L
+            else -> error("Period validation above should reject unsupported values")
+        }
         val endTime = System.currentTimeMillis()
-        var cursor = endTime - days.toLong() * 86_400_000L
+        val requestedStart = endTime - days.toLong() * 86_400_000L
+        // Align the first cursor to an observation boundary. Subsequent requests
+        // advance by one full period so the endpoint cannot return the last bucket
+        // again when it rounds startTime down to the containing interval.
+        var cursor = ((requestedStart + periodMillis - 1L) / periodMillis) * periodMillis
         val result = ArrayList<OpenInterestObservation>()
         var pages = 0
         while (cursor < endTime) {
@@ -216,8 +233,9 @@ class MarketApi {
             }
             OfflineReplayPlanner.validateOpenInterestHistoryPage(page, cursor, endTime)
             result.addAll(page)
-            val next = Math.addExact(page.last().timestamp, 1L)
-            cursor = OfflineReplayPlanner.nextHistoryPageCursor(cursor, next)
+            cursor = OfflineReplayPlanner.nextOpenInterestHistoryCursor(
+                cursor, page.last().timestamp, periodMillis
+            )
             pages++
             // Binance omits periods with no trades. A short page therefore does
             // not prove that the requested time range is complete; keep paging

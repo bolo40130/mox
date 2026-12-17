@@ -893,6 +893,25 @@ class OfflineReplayPlannerTest {
     }
 
     @Test
+    fun openInterestPaginationAdvancesByOneWholeObservationPeriod() {
+        assertEquals(
+            900_000L,
+            OfflineReplayPlanner.nextOpenInterestHistoryCursor(
+                currentCursor = 600_000L,
+                lastTimestamp = 600_000L,
+                periodMillis = 300_000L
+            )
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineReplayPlanner.nextOpenInterestHistoryCursor(
+                currentCursor = 900_000L,
+                lastTimestamp = 600_000L,
+                periodMillis = 300_000L
+            )
+        }
+    }
+
+    @Test
     fun shortOpenInterestPageDoesNotMeanHistoryIsComplete() {
         // Binance omits intervals with no trades, so a sparse page can contain
         // fewer than 500 observations while later observations still exist.

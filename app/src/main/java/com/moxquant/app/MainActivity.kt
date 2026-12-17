@@ -689,24 +689,76 @@ private fun MoxApp() {
                             isTraining = true
                             trainingMessage = if (isEnglish) "Preparing local candle history..." else "正在准备本地K线历史数据..."
                             try {
-                                val trainingNow = System.currentTimeMillis()
-                                val history = localStore.loadAllCandles(trainSymbol, trainInterval)
-                                    .filter { it.closeTime < trainingNow }
-                                val asset = if (trainSymbol.startsWith("BTC")) "BTC" else "ETH"
+                                val minimumCandles = maxOf(1_300 + trainHorizon, 1_101 * trainHorizon + 150)
+                                val intervalMillis = when (trainInterval) {
+                                    "5m" -> 300_000L
+                                    "15m" -> 900_000L
+                                    "1h" -> 3_600_000L
+                                    "4h" -> 14_400_000L
+                                    "1d" -> 86_400_000L
+                                    else -> throw IllegalArgumentException("当前周期暂不支持本地训练")
+                                }
+                                val requiredHistoryDays = (
+                                    (minimumCandles.toLong() * intervalMillis + 86_400_000L - 1L) /
+                                        86_400_000L
+                                    ).toInt() + 2
+                                require(requiredHistoryDays <= 1_095) {
+                                    "当前预测跨度至少需要约 $requiredHistoryDays 天连续历史，超过交易所最多 1095 天的K线范围。请改用更短周期或更短预测跨度。"
+                                }
                                 val otherSymbol = if (trainSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
-                                val otherHistory = localStore.loadAllCandles(otherSymbol, trainInterval)
-                                    .filter { it.closeTime < trainingNow }
+                                var history = localStore.loadAllCandles(trainSymbol, trainInterval)
+                                    .filter { it.closeTime < System.currentTimeMillis() }
+                                var otherHistory = localStore.loadAllCandles(otherSymbol, trainInterval)
+                                    .filter { it.closeTime < System.currentTimeMillis() }
+                                if (history.size < minimumCandles || otherHistory.size < minimumCandles) {
+                                    trainingMessage = if (isEnglish) {
+                                        "Preparing both BTC and ETH histories (about $requiredHistoryDays days)..."
+                                    } else {
+                                        "正在自动补齐 BTC 和 ETH 的历史K线，预计下载约 $requiredHistoryDays 天..."
+                                    }
+                                    repository.syncHistory(trainSymbol, trainInterval, requiredHistoryDays)
+                                    repository.syncHistory(otherSymbol, trainInterval, requiredHistoryDays)
+                                    val refreshedAt = System.currentTimeMillis()
+                                    history = localStore.loadAllCandles(trainSymbol, trainInterval)
+                                        .filter { it.closeTime < refreshedAt }
+                                    otherHistory = localStore.loadAllCandles(otherSymbol, trainInterval)
+                                        .filter { it.closeTime < refreshedAt }
+                                }
+                                require(history.size >= minimumCandles) {
+                                    "$trainSymbol 历史K线只有 ${history.size}/$minimumCandles 根；自动同步后仍不足。"
+                                }
+                                require(otherHistory.size >= minimumCandles) {
+                                    "$otherSymbol 配对历史K线只有 ${otherHistory.size}/$minimumCandles 根；自动同步后仍不足。"
+                                }
+                                trainingMessage = if (isEnglish) {
+                                    "Syncing funding and recent open interest (optional training features)..."
+                                } else {
+                                    "正在同步资金费率和最近持仓量（增强特征，不阻断训练）..."
+                                }
+                                val derivativesResult = repository.syncDerivatives(trainSymbol, 365)
+                                val asset = if (trainSymbol.startsWith("BTC")) "BTC" else "ETH"
                                 val funding = localStore.loadFunding(trainSymbol)
                                 val openInterest = localStore.loadOpenInterest(trainSymbol, "5m")
                                 val archivedNews = localStore.loadNews()
+                                val oiWarning = derivativesResult.openInterestError?.let {
+                                    if (isEnglish) "OI sync warning: $it. Directional signals stay gated until fresh OI is available."
+                                    else "持仓量同步提示：$it。训练继续，但在获得最新持仓量前，方向性信号保持关闭。"
+                                }
+                                val fundingWarning = derivativesResult.fundingError?.let {
+                                    if (isEnglish) "Funding sync warning: $it."
+                                    else "资金费率同步提示：$it。"
+                                }
+                                val preparationWarning = listOfNotNull(fundingWarning, oiWarning).joinToString(" ")
                                 val message = if (isEnglish) {
                                     "Training on " + history.size + " candles · funding " + funding.size +
                                         " · OI " + openInterest.size + " · headlines " + archivedNews.size +
-                                        " · cross-asset candles " + otherHistory.size + ". Keep the app open."
+                                        " · cross-asset candles " + otherHistory.size + ". Keep the app open. " +
+                                        preparationWarning
                                 } else {
                                     "训练数据：" + history.size + " 根K线 · 资金费率 " + funding.size +
                                         " 条 · 持仓量 " + openInterest.size + " 条 · 新闻 " + archivedNews.size +
-                                        " 条 · 跨资产K线 " + otherHistory.size + " 根。训练期间请保持应用开启。"
+                                        " 条 · 跨资产K线 " + otherHistory.size + " 根。训练期间请保持应用开启。" +
+                                        preparationWarning
                                 }
                                 if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) trainingMessage = message
                                 val result = withContext(Dispatchers.Default) {
@@ -2072,7 +2124,7 @@ private fun ForecastPage(
     // Keep enough contiguous history for at least 100 non-overlapping outcome windows
     // in each calibration, validation and holdout slice.
     val minimumTrainingCandles = maxOf(1_300 + horizon, 1_101 * horizon + 150)
-    LaunchedEffect(symbol, interval) {
+    LaunchedEffect(symbol, interval, isTraining) {
         candleCount = runCatching { store.loadAllCandles(symbol, interval).size }.getOrDefault(0)
         pairedCandleCount = runCatching { store.loadAllCandles(otherSymbol, interval).size }.getOrDefault(0)
     }
@@ -2102,7 +2154,7 @@ private fun ForecastPage(
                 Spacer(Modifier.height(5.dp))
                 Text(candleCount.toString() + (if (isEnglish) " " else " 根 ") + symbol + (if (isEnglish) " candles cached" else " 已缓存K线"), color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(pairedCandleCount.toString() + (if (isEnglish) " " else " 根 ") + otherSymbol + (if (isEnglish) " paired candles cached" else " 配对K线已缓存"), color = TextMuted, fontSize = 11.sp)
-                Text(if (isEnglish) "Sync both BTC and ETH for this timeframe. This horizon needs about " + minimumTrainingCandles + " contiguous candles per market for independent evaluation windows." else "请同步 BTC 和 ETH 的当前周期数据。此预测跨度为保留独立校准、验证和样本外窗口，每个市场约需 " + minimumTrainingCandles + " 根连续K线。",
+                Text(if (isEnglish) "One tap prepares both BTC and ETH histories (about " + requiredHistoryDays + " days), refreshes optional derivatives data, then trains locally. " + minimumTrainingCandles + " contiguous candles are required per market." else "点击下方按钮即可自动补齐 BTC/ETH 两个市场约 " + requiredHistoryDays + " 天K线、尝试同步衍生品数据，然后在本机训练。每个市场需要至少 " + minimumTrainingCandles + " 根连续K线。",
                     color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
                 Text(
                     if (isEnglish) "Funding and open-interest history enrich the model but are not hard prerequisites for training. Missing open interest keeps directional signals gated until fresh data is available."
@@ -2112,13 +2164,13 @@ private fun ForecastPage(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Button(onClick = onTrain, enabled = !isTraining && candleCount >= minimumTrainingCandles && pairedCandleCount >= minimumTrainingCandles,
+        Button(onClick = onTrain, enabled = !isTraining,
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg, disabledContainerColor = PanelAlt)) {
             if (isTraining) CircularProgressIndicator(Modifier.size(16.dp), color = Bg, strokeWidth = 2.dp)
             else Icon(Icons.Default.Insights, null, Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
-            Text(if (isEnglish) { if (isTraining) "TRAINING ON DEVICE..." else "TRAIN / REFRESH LOCAL MODEL" } else { if (isTraining) "正在本机训练..." else "训练 / 更新本地模型" },
+            Text(if (isEnglish) { if (isTraining) "PREPARING / TRAINING..." else "PREPARE DATA + TRAIN" } else { if (isTraining) "正在准备数据并训练..." else "一键准备数据并训练" },
                 fontWeight = FontWeight.Bold, fontSize = 11.sp)
         }
         if (trainingMessage != null) {
