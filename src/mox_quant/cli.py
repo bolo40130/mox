@@ -237,7 +237,7 @@ def backtest(
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     result = simulate_directional_strategy(
-        predictions[["close"]], predictions["probability_up"],
+        predictions[["open", "close"]], predictions["probability_up"],
         entry_threshold=entry_threshold, fee_bps=settings.taker_fee_bps,
         slippage_bps=settings.slippage_bps, funding_rate=funding_rates,
         interval=interval,
