@@ -2416,16 +2416,16 @@ private fun readableInterval(interval: String, isEnglish: Boolean): String = whe
 private fun readableDuration(durationMillis: Long, isEnglish: Boolean): String {
     val minutes = durationMillis / 60_000L
     return when {
-        minutes < 60L -> if (isEnglish) "$minutes min" else "$minutes分钟"
+        minutes < 60L -> if (isEnglish) "$minutes min" else "${minutes}分钟"
         minutes % 1_440L == 0L -> {
             val days = minutes / 1_440L
-            if (isEnglish) "$days day" + if (days == 1L) "" else "s" else "$days天"
+            if (isEnglish) "$days day" + if (days == 1L) "" else "s" else "${days}天"
         }
         minutes % 60L == 0L -> {
             val hours = minutes / 60L
-            if (isEnglish) "$hours hour" + if (hours == 1L) "" else "s" else "$hours小时"
+            if (isEnglish) "$hours hour" + if (hours == 1L) "" else "s" else "${hours}小时"
         }
-        else -> if (isEnglish) "$minutes min" else "$minutes分钟"
+        else -> if (isEnglish) "$minutes min" else "${minutes}分钟"
     }
 }
 
