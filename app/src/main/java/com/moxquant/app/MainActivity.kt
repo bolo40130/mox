@@ -2264,11 +2264,14 @@ private fun ForecastPage(
                         }, fontSize = 17.sp, fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(5.dp))
-                    val sourceTime = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-                        .format(java.util.Date(forecast.sourceOpenTime))
+                    val timelineFormat = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                    val sourceCloseTime = forecast.sourceOpenTime + intervalMillis - 1L
+                    val evaluationTime = sourceCloseTime + intervalMillis * horizon
+                    val sourceTime = timelineFormat.format(java.util.Date(sourceCloseTime))
+                    val targetTime = timelineFormat.format(java.util.Date(evaluationTime))
                     Text(
-                        if (isEnglish) "Timeline: last completed candle at $sourceTime → estimate about $selectedForecastDuration ahead ($horizon candles)."
-                        else "预测时间线：起点为 $sourceTime 的最近已收盘K线 → 向后 $horizon 根，约 $selectedForecastDuration。",
+                        if (isEnglish) "Starts after candle close $sourceTime · target close $targetTime ($horizon × $intervalReadable = $selectedForecastDuration)."
+                        else "预测起点：$sourceTime 收盘后 · 预计评估：$targetTime（$horizon 根 × $intervalReadable = $selectedForecastDuration）。",
                         color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
                     )
                     Spacer(Modifier.height(12.dp))
@@ -2996,9 +2999,21 @@ private fun HistoryPage(
                                 color = if (record.actualReturn == null) TextMuted else Up, fontSize = 8.sp)
                         }
                         Spacer(Modifier.height(5.dp))
-                        Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-                            .format(java.util.Date(record.sourceOpenTime)) + " · " + record.interval +
-                            (if (isEnglish) " · horizon " else " · 预测跨度 ") + record.horizon, color = TextMuted, fontSize = 9.sp)
+                        val recordIntervalMillis = when (record.interval) {
+                            "5m" -> 300_000L
+                            "15m" -> 900_000L
+                            "1h" -> 3_600_000L
+                            "4h" -> 14_400_000L
+                            "1d" -> 86_400_000L
+                            else -> 0L
+                        }
+                        val recordStart = record.sourceOpenTime + recordIntervalMillis - 1L
+                        val recordExpiry = recordStart + recordIntervalMillis * record.horizon
+                        val timelineFormat = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                        Text((if (isEnglish) "Start " else "起点 ") + timelineFormat.format(java.util.Date(recordStart)) +
+                            (if (isEnglish) " · target " else " · 预计评估 ") +
+                            if (recordIntervalMillis > 0L) timelineFormat.format(java.util.Date(recordExpiry)) else "—",
+                            color = TextMuted, fontSize = 9.sp)
                         Text((if (isEnglish) "Up " else "上涨 ") + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
                             (if (isEnglish) " · Down " else " · 下跌 ") + String.format(Locale.US, "%.1f%%", (1.0 - record.probabilityUp) * 100) +
                             (if (isEnglish) " · target " else " · 目标价 ") + "$" + formatPrice(record.expectedPrice) +
