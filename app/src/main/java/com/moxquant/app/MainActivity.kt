@@ -453,7 +453,8 @@ private fun MoxApp() {
                                 recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
                                 prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
                                 prediction.lowerPrice, prediction.upperPrice, prediction.signal,
-                                null, null, null, prediction.marketRegime, prediction.riskLevel
+                                null, null, null, prediction.marketRegime, prediction.riskLevel,
+                                        prediction.supportPrice, prediction.resistancePrice
                             ))
                         }
                         if (inserted) {
@@ -673,7 +674,8 @@ private fun MoxApp() {
                                         recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
                                         prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
                                         prediction.lowerPrice, prediction.upperPrice, prediction.signal,
-                                        null, null, null, prediction.marketRegime, prediction.riskLevel
+                                        null, null, null, prediction.marketRegime, prediction.riskLevel,
+                                        prediction.supportPrice, prediction.resistancePrice
                                     ))
                                 }
                                 trainingMessage = if (inserted) {
