@@ -79,6 +79,10 @@ private val Down = Color(0xFFF6465D)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Prediction-first product: stop any paper-trading or offline-trading work
+        // left by an older installation. Keep its local records intact for now.
+        WorkManager.getInstance(this).cancelUniqueWork("mox-paper-trading")
+        WorkManager.getInstance(this).cancelUniqueWork("mox-offline-replay-continuation")
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request = PeriodicWorkRequestBuilder<MarketSyncWorker>(15, TimeUnit.MINUTES)
             .setConstraints(constraints).build()
@@ -340,18 +344,6 @@ private fun MoxApp() {
             throw failure
         } finally {
             replayCatchUpMutex.unlock()
-        }
-    }
-
-    // Startup catch-up must not depend on opening the paper-trading page.
-    // The page-level trigger below remains as a retry path after connectivity returns.
-    LaunchedEffect(Unit) {
-        runCatching {
-            runOfflineReplayCatchUp()
-            refreshPaperState()
-        }.onFailure {
-            paperMessage = (if (isEnglish) "Offline settlement incomplete: " else "离线结算未完成：") +
-                (it.message ?: if (isEnglish) "Unknown error" else "未知错误")
         }
     }
 
