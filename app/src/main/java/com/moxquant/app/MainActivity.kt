@@ -3007,10 +3007,18 @@ private fun HistoryPage(
                         Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
                             .format(java.util.Date(record.sourceOpenTime)) + " · " + record.interval +
                             (if (isEnglish) " · horizon " else " · 预测跨度 ") + record.horizon, color = TextMuted, fontSize = 9.sp)
-                        Text((if (isEnglish) "P(up) " else "上涨概率 ") + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
-                            (if (isEnglish) " · expected " else " · 预期 ") + String.format(Locale.US, "%+.3f%%", record.expectedReturn * 100) +
-                            (record.actualReturn?.let { (if (isEnglish) " · actual " else " · 实际 ") + String.format(Locale.US, "%+.3f%%", it * 100) } ?: ""),
+                        Text((if (isEnglish) "Up " else "上涨 ") + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
+                            (if (isEnglish) " · Down " else " · 下跌 ") + String.format(Locale.US, "%.1f%%", (1.0 - record.probabilityUp) * 100) +
+                            (if (isEnglish) " · target " else " · 目标价 ") + "$" + formatPrice(record.expectedPrice) +
+                            (record.actualReturn?.let { (if (isEnglish) " · actual " else " · 实际 ") + String.format(Locale.US, "%+.2f%%", it * 100) } ?: ""),
                             color = TextMain, fontSize = 10.sp)
+                        Text((if (isEnglish) "Support " else "支撑 ") +
+                            (record.supportPrice?.let { "$" + formatPrice(it) } ?: "—") +
+                            (if (isEnglish) " · Resistance " else " · 压力 ") +
+                            (record.resistancePrice?.let { "$" + formatPrice(it) } ?: "—") +
+                            (if (isEnglish) " · target range " else " · 目标区间 ") +
+                            "$" + formatPrice(record.lowerPrice) + " – $" + formatPrice(record.upperPrice),
+                            color = TextMuted, fontSize = 9.sp)
                     }
                 }
             }
