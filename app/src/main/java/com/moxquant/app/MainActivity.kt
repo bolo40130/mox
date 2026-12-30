@@ -2354,11 +2354,16 @@ private fun ForecastPage(
                     }
                 }
             }
-            if (forecast != null) {
+            if (forecast != null &&
+                (trainingMessage?.contains("未能写入准确率历史") == true ||
+                    trainingMessage?.contains("预测保存失败") == true ||
+                    trainingMessage?.contains("could not be saved", ignoreCase = true) == true ||
+                    trainingMessage?.contains("could not save", ignoreCase = true) == true)
+            ) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = onRecord, enabled = !isRecordingForecast, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
-                    Text(if (isRecordingForecast) { if (isEnglish) "SAVING..." else "正在保存..." } else { if (isEnglish) "RETRY SAVING THIS FORECAST" else "重试保存当前预测" }, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    Text(if (isRecordingForecast) { if (isEnglish) "SAVING..." else "正在保存..." } else { if (isEnglish) "RETRY SAVE" else "重试保存" }, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                 }
             }
         } else {

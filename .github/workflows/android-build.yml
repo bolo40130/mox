@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, feature/android-native-app, feature/autonomous-paper-trading]
   pull_request:
-    branches: [main, feature/autonomous-paper-trading, phase3/mox-quant-candidate-2026-12-15-fix2]
+    branches: [main, feature/autonomous-paper-trading]
   workflow_dispatch:
 
 permissions:
