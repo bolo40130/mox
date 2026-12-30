@@ -68,5 +68,7 @@ data class ForecastRecord(
     val actualDirection: Int?,
     val evaluatedAt: Long?,
     val marketRegime: String = "UNKNOWN",
-    val riskLevel: String = "UNKNOWN"
+    val riskLevel: String = "UNKNOWN",
+    val supportPrice: Double? = null,
+    val resistancePrice: Double? = null
 )
