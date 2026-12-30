@@ -624,14 +624,10 @@ private fun MoxApp() {
                 NavigationBar(containerColor = Panel, contentColor = TextMain) {
                     NavigationBarItem(selected = page == 0, onClick = { page = 0 },
                         icon = { Icon(Icons.Default.ShowChart, null) }, label = { Text(if (isEnglish) "Market" else "行情") })
-                    NavigationBarItem(selected = page == 1, onClick = { page = 1 },
-                        icon = { Icon(Icons.Default.RssFeed, null) }, label = { Text(if (isEnglish) "News" else "新闻") })
                     NavigationBarItem(selected = page == 2, onClick = { page = 2 },
                         icon = { Icon(Icons.Default.Insights, null) }, label = { Text(if (isEnglish) "Forecast" else "预测") })
                     NavigationBarItem(selected = page == 3, onClick = { page = 3 },
                         icon = { Icon(Icons.Default.History, null) }, label = { Text(if (isEnglish) "History" else "记录") })
-                    NavigationBarItem(selected = page == 4, onClick = { page = 4 },
-                        icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text(if (isEnglish) "Paper" else "模拟") })
                     NavigationBarItem(selected = page == 5, onClick = { page = 5 },
                         icon = { Icon(Icons.Default.Settings, null) }, label = { Text(if (isEnglish) "Settings" else "设置") })
                 }
@@ -2283,14 +2279,23 @@ private fun ForecastPage(
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard(if (isEnglish) "MODEL P(UP)" else "模型上涨概率", String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100), Modifier.weight(1f))
-                        MetricCard(if (isEnglish) "EXPECTED RETURN" else "预期收益率", String.format(Locale.US, "%+.3f%%", forecast.expectedReturn * 100), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "UP PROBABILITY" else "上涨概率", String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "DOWN PROBABILITY" else "下跌概率", String.format(Locale.US, "%.1f%%", (1.0 - forecast.probabilityUp) * 100), Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard(if (isEnglish) "EXPECTED PRICE" else "预期价格", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
-                        MetricCard(if (isEnglish) "HOLDOUT ACCURACY" else "样本外准确率", String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "TARGET PRICE" else "预测目标价", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "EXPECTED RANGE" else "预测价格区间", "$" + formatPrice(forecast.lowerPrice) + " – $" + formatPrice(forecast.upperPrice), Modifier.weight(1f))
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard(if (isEnglish) "SUPPORT" else "支撑位", forecast.supportPrice?.let { "$" + formatPrice(it) } ?: "暂不可用", Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "RESISTANCE" else "压力位", forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: "暂不可用", Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text((if (isEnglish) "Historical holdout accuracy: " else "历史样本外准确率：") +
+                        String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100),
+                        color = TextMuted, fontSize = 10.sp)
                     TextButton(onClick = { showTechnicalDetails = !showTechnicalDetails }) {
                         Text(
                             if (showTechnicalDetails) {
