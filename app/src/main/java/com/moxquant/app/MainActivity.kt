@@ -2172,6 +2172,7 @@ private fun ForecastPage(
             86_400_000L
         ).toInt() + 2
     var showTechnicalDetails by remember(symbol, interval, horizon) { mutableStateOf(false) }
+    var showModelNotes by remember(symbol, interval, horizon) { mutableStateOf(false) }
     val intervalReadable = readableInterval(interval, isEnglish)
     val selectedForecastDuration = readableDuration(intervalMillis * horizon, isEnglish)
     LaunchedEffect(symbol, interval, isTraining) {
@@ -2376,14 +2377,14 @@ private fun ForecastPage(
             else "概率是模型估计，不是盈利概率；证据不足时会显示「观望」，不会强行预测。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
         )
-        TextButton(onClick = { showTechnicalDetails = !showTechnicalDetails }) {
-            Text(if (showTechnicalDetails) {
+        TextButton(onClick = { showModelNotes = !showModelNotes }) {
+            Text(if (showModelNotes) {
                 if (isEnglish) "Hide model notes" else "收起模型说明"
             } else {
                 if (isEnglish) "How to read this forecast" else "如何理解这张预测卡"
             }, color = Gold, fontSize = 10.sp)
         }
-        if (showTechnicalDetails) {
+        if (showModelNotes) {
             Text(
                 if (isEnglish) "The model is trained locally from historical market data. Direction probabilities are calibrated estimates. Support and resistance are shown only when valid market structure is available. The target range is a model estimate and may not be reached."
                 else "模型使用本机历史行情训练。上涨和下跌概率是经过校准的估计值；只有市场结构数据有效时才显示支撑位和压力位。目标区间是模型估计，不代表价格一定会到达。",
