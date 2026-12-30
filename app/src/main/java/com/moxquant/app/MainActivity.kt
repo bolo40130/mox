@@ -2172,7 +2172,6 @@ private fun ForecastPage(
             86_400_000L
         ).toInt() + 2
     var showTechnicalDetails by remember(symbol, interval, horizon) { mutableStateOf(false) }
-    var showModelNotes by remember(symbol, interval, horizon) { mutableStateOf(false) }
     val intervalReadable = readableInterval(interval, isEnglish)
     val selectedForecastDuration = readableDuration(intervalMillis * horizon, isEnglish)
     LaunchedEffect(symbol, interval, isTraining) {
@@ -2217,11 +2216,21 @@ private fun ForecastPage(
             color = Gold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.height(12.dp))
-        Text(
-            if (isEnglish) "First run prepares the required history automatically. Later forecasts use the saved local model."
-            else "首次使用会自动准备历史数据；之后可直接使用本机模型生成新预测。",
-            color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp
-        )
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
+            Column(Modifier.padding(13.dp)) {
+                Text(if (isEnglish) "Local market data" else "本地行情数据", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                Text(candleCount.toString() + (if (isEnglish) " " else " 根 ") + symbol + (if (isEnglish) " candles cached" else " 已缓存K线"), color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(pairedCandleCount.toString() + (if (isEnglish) " " else " 根 ") + otherSymbol + (if (isEnglish) " paired candles cached" else " 配对K线已缓存"), color = TextMuted, fontSize = 11.sp)
+                Text(if (isEnglish) "The app checks both BTC and ETH histories, repairs missing or outdated candle data, then trains on this phone. At least " + minimumTrainingCandles + " continuous candles are needed for this forecast setting (about " + requiredHistoryDays + " days)." else "程序会检查 BTC 和 ETH 两组历史数据，自动补齐数量不足、时间断档或过期的K线，再在本机训练。当前设置至少需要 " + minimumTrainingCandles + " 根连续K线，约 " + requiredHistoryDays + " 天。",
+                    color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+                Text(
+                    if (isEnglish) "Funding and open-interest history enrich the model but are not hard prerequisites for training. Missing open interest keeps directional signals gated until fresh data is available."
+                    else "资金费率和持仓量历史用于增强模型，不是训练的硬性前置条件。缺少最新持仓量时，模型仍可训练，但方向性信号会保持安全门关闭。",
+                    color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
+                )
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Button(onClick = onTrain, enabled = !isTraining,
             modifier = Modifier.fillMaxWidth(),
@@ -2272,18 +2281,13 @@ private fun ForecastPage(
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard(if (isEnglish) "REFERENCE PRICE" else "当前参考价", "$" + formatPrice(forecast.sourcePrice), Modifier.weight(1f))
                         MetricCard(if (isEnglish) "TARGET PRICE" else "预测目标价", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "EXPECTED RANGE" else "预测价格区间", "$" + formatPrice(forecast.lowerPrice) + " – $" + formatPrice(forecast.upperPrice), Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard(if (isEnglish) "TARGET RANGE" else "目标价格区间", "$" + formatPrice(forecast.lowerPrice) + " – $" + formatPrice(forecast.upperPrice), Modifier.weight(1f))
-                        MetricCard(if (isEnglish) "SUPPORT" else "支撑位", forecast.supportPrice?.let { "$" + formatPrice(it) } ?: if (isEnglish) "Unavailable" else "暂不可用", Modifier.weight(1f))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard(if (isEnglish) "RESISTANCE" else "压力位", forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: if (isEnglish) "Unavailable" else "暂不可用", Modifier.weight(1f))
-                        MetricCard(if (isEnglish) "HORIZON" else "预测跨度", "$horizon × $intervalReadable", Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "SUPPORT" else "支撑位", forecast.supportPrice?.let { "$" + formatPrice(it) } ?: "暂不可用", Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "RESISTANCE" else "压力位", forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: "暂不可用", Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(6.dp))
                     Text((if (isEnglish) "Historical holdout accuracy: " else "历史样本外准确率：") +
@@ -2371,26 +2375,10 @@ private fun ForecastPage(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            if (isEnglish) "Probabilities are model estimates, not profit probabilities. If evidence is insufficient, the result stays NO EDGE."
-            else "概率是模型估计，不是盈利概率；证据不足时会显示「观望」，不会强行预测。",
-            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
-        )
-        TextButton(onClick = { showModelNotes = !showModelNotes }) {
-            Text(if (showModelNotes) {
-                if (isEnglish) "Hide model notes" else "收起模型说明"
-            } else {
-                if (isEnglish) "How to read this forecast" else "如何理解这张预测卡"
-            }, color = Gold, fontSize = 10.sp)
-        }
-        if (showModelNotes) {
-            Text(
-                if (isEnglish) "The model is trained locally from historical market data. Direction probabilities are calibrated estimates. Support and resistance are shown only when valid market structure is available. The target range is a model estimate and may not be reached."
-                else "模型使用本机历史行情训练。上涨和下跌概率是经过校准的估计值；只有市场结构数据有效时才显示支撑位和压力位。目标区间是模型估计，不代表价格一定会到达。",
-                color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
-            )
-        }
+        Spacer(Modifier.height(12.dp))
+        Text(if (isEnglish) "MODEL LIMITATIONS" else "模型限制", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(if (isEnglish) "This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice. A directional signal requires both the validation slice and untouched later holdout to beat their majority-direction and Brier baselines, with balanced accuracy above chance; otherwise the app keeps NO EDGE. A separate lightweight market-context filter also suppresses bias during extreme volatility, an opposing EMA trend or proximity to a prior swing barrier. These filters are descriptive risk controls, not evidence that a trade will succeed. Calibration is not a guarantee. This is not the same ensemble as the Python research pipeline and is not a trading instruction." else "首版手机模型采用轻量正则化逻辑回归/线性基线，在本机使用技术指标、衍生品、新闻和跨资产特征训练。方向概率通过独立时间切片进行校准。只有验证集和后续未参与训练的样本外数据均优于多数方向及 Brier 基线，且平衡准确率高于随机水平，才允许产生方向信号；否则显示 NO EDGE。另有市场环境过滤器，在极端波动、EMA 趋势冲突或接近前期摆动阻力/支撑时抑制信号。这些过滤器仅用于描述风险，不代表交易一定成功。概率校准不构成保证。本模型不同于 Python 研究流水线中的集成模型，也不是交易建议。",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
     }
 }
 
