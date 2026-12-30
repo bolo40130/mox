@@ -217,10 +217,12 @@ data class ForecastEntity(
     val actualDirection: Int?,
     val evaluatedAt: Long?,
     val marketRegime: String? = null,
-    val riskLevel: String? = null
+    val riskLevel: String? = null,
+    val supportPrice: Double? = null,
+    val resistancePrice: Double? = null
 )
 
-@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class, MarkPriceCandleEntity::class], version = 7, exportSchema = false)
+@Database(entities = [CandleEntity::class, TickerEntity::class, NewsEntity::class, FundingEntity::class, OpenInterestEntity::class, ForecastEntity::class, MarkPriceCandleEntity::class], version = 8, exportSchema = false)
 abstract class MoxDatabase : RoomDatabase() {
     abstract fun marketDao(): MarketDao
 
@@ -282,6 +284,12 @@ abstract class MoxDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE news_items ADD COLUMN description TEXT NOT NULL DEFAULT ''")
             }
         }
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE forecast_records ADD COLUMN supportPrice REAL")
+                database.execSQL("ALTER TABLE forecast_records ADD COLUMN resistancePrice REAL")
+            }
+        }
         @Volatile private var INSTANCE: MoxDatabase? = null
 
         fun get(context: Context): MoxDatabase = INSTANCE ?: synchronized(this) {
@@ -289,7 +297,7 @@ abstract class MoxDatabase : RoomDatabase() {
                 context.applicationContext,
                 MoxDatabase::class.java,
                 "mox-market.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { INSTANCE = it }
         }
     }
 }
@@ -499,7 +507,8 @@ class LocalMarketStore(context: Context) {
             record.id, record.symbol, record.interval, record.horizon, record.sourceOpenTime,
             record.sourcePrice, record.probabilityUp, record.expectedReturn, record.expectedPrice,
             record.lowerPrice, record.upperPrice, record.signal, record.actualReturn,
-            record.actualDirection, record.evaluatedAt, record.marketRegime, record.riskLevel
+            record.actualDirection, record.evaluatedAt, record.marketRegime, record.riskLevel,
+            record.supportPrice, record.resistancePrice
         )) != -1L
         if (inserted) {
             dao.pruneForecasts(System.currentTimeMillis() - 365L * 24 * 60 * 60 * 1000)
@@ -512,7 +521,7 @@ class LocalMarketStore(context: Context) {
             ForecastRecord(it.id, it.symbol, it.interval, it.horizon, it.sourceOpenTime,
                 it.sourcePrice, it.probabilityUp, it.expectedReturn, it.expectedPrice,
                 it.lowerPrice, it.upperPrice, it.signal, it.actualReturn, it.actualDirection, it.evaluatedAt,
-                it.marketRegime ?: "UNKNOWN", it.riskLevel ?: "UNKNOWN")
+                it.marketRegime ?: "UNKNOWN", it.riskLevel ?: "UNKNOWN", it.supportPrice, it.resistancePrice)
         }
 
     suspend fun evaluatePendingForecasts(
