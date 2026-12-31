@@ -110,6 +110,7 @@ private fun MoxApp() {
     var isEnglish by remember { mutableStateOf(uiPreferences.getBoolean("english_ui", false)) }
     var symbol by remember { mutableStateOf("BTCUSDT") }
     var interval by remember { mutableStateOf("1h") }
+    var forecastInterval by remember { mutableStateOf("1h") }
     var historyDays by remember {
         mutableIntStateOf(uiPreferences.getInt("history_days", 180).coerceIn(30, 1095))
     }
@@ -155,8 +156,8 @@ private fun MoxApp() {
     var paperCashAdjustmentAmount by remember { mutableStateOf("100") }
     var paperCashAdjustmentReason by remember { mutableStateOf("Manual virtual capital adjustment") }
     var paperLoadedInitialCapital by remember { mutableStateOf<Double?>(null) }
-    val modelFile = remember(symbol, interval, horizon) {
-        File(context.filesDir, "models/" + symbol + "_" + interval + "_" + horizon + ".json")
+    val modelFile = remember(symbol, forecastInterval, horizon) {
+        File(context.filesDir, "models/" + symbol + "_" + forecastInterval + "_" + horizon + ".json")
     }
 
     suspend fun refreshMarket() {
@@ -362,13 +363,13 @@ private fun MoxApp() {
             forecastHistory = runCatching { localStore.loadForecasts(symbol, interval) }.getOrDefault(emptyList())
         }
     }
-    LaunchedEffect(symbol, interval, horizon, page) {
+    LaunchedEffect(symbol, forecastInterval, horizon, page) {
         trainingMessage = null
         if (page == 2 || page == 4) {
             mobileForecast = null
             val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
             val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
-            val refreshDelay = when (interval) {
+            val refreshDelay = when (forecastInterval) {
                 "5m" -> 60_000L
                 "15m" -> 120_000L
                 "1h" -> 300_000L
@@ -379,8 +380,8 @@ private fun MoxApp() {
             do {
                 var refreshWarning: String? = null
                 if (page == 2) {
-                    val primaryRefresh = runCatching { repository.refresh(symbol, interval) }
-                    val pairedRefresh = runCatching { repository.refresh(otherSymbol, interval) }
+                    val primaryRefresh = runCatching { repository.refresh(symbol, forecastInterval) }
+                    val pairedRefresh = runCatching { repository.refresh(otherSymbol, forecastInterval) }
                     if (primaryRefresh.isFailure || pairedRefresh.isFailure) {
                         refreshWarning = if (isEnglish) {
                             "Live candle refresh incomplete; forecast uses only locally cached completed candles."
@@ -390,12 +391,12 @@ private fun MoxApp() {
                     }
                 }
                 val modelNow = System.currentTimeMillis()
-                val closedHistory = localStore.loadAllCandles(symbol, interval)
+                val closedHistory = localStore.loadAllCandles(symbol, forecastInterval)
                     .filter { it.closeTime < modelNow }
-                val pairedClosedHistory = localStore.loadAllCandles(otherSymbol, interval)
+                val pairedClosedHistory = localStore.loadAllCandles(otherSymbol, forecastInterval)
                     .filter { it.closeTime < modelNow }
-                runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
-                val intervalMillis = when (interval) {
+                runCatching { localStore.evaluatePendingForecasts(symbol, forecastInterval) }
+                val intervalMillis = when (forecastInterval) {
                     "5m" -> 300_000L
                     "15m" -> 900_000L
                     "1h" -> 3_600_000L
@@ -439,10 +440,10 @@ private fun MoxApp() {
                 if (prediction != null) {
                     isRecordingForecast = true
                     try {
-                        val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
+                        val recordId = symbol + "_" + forecastInterval + "_" + horizon + "_" + prediction.sourceOpenTime
                         val inserted = withContext(Dispatchers.IO) {
                             localStore.saveForecast(ForecastRecord(
-                                recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
+                                recordId, symbol, forecastInterval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
                                 prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
                                 prediction.lowerPrice, prediction.upperPrice, prediction.signal,
                                 null, null, null, prediction.marketRegime, prediction.riskLevel,
@@ -651,19 +652,20 @@ private fun MoxApp() {
                     }, modifier = Modifier.padding(padding)
                 )
                 2 -> ForecastPage(
-                    symbol = symbol, interval = interval, horizon = horizon, forecast = mobileForecast, isEnglish = isEnglish,
+                    symbol = symbol, interval = forecastInterval, horizon = horizon, forecast = mobileForecast, isEnglish = isEnglish,
                     isTraining = isTraining, isRecordingForecast = isRecordingForecast, trainingMessage = trainingMessage,
                     modelSaved = modelFile.isFile,
+                    onInterval = { forecastInterval = it },
                     onHorizon = { horizon = it },
                     onRecord = {
                         val prediction = mobileForecast
                         if (!isRecordingForecast && prediction != null) scope.launch {
                             isRecordingForecast = true
                             try {
-                                val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
+                                val recordId = symbol + "_" + forecastInterval + "_" + horizon + "_" + prediction.sourceOpenTime
                                 val inserted = withContext(Dispatchers.IO) {
                                     localStore.saveForecast(ForecastRecord(
-                                        recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
+                                        recordId, symbol, forecastInterval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
                                         prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
                                         prediction.lowerPrice, prediction.upperPrice, prediction.signal,
                                         null, null, null, prediction.marketRegime, prediction.riskLevel,
@@ -686,7 +688,7 @@ private fun MoxApp() {
                     onTrain = {
                         if (!isTraining) scope.launch {
                             val trainSymbol = symbol
-                            val trainInterval = interval
+                            val trainInterval = forecastInterval
                             val trainHorizon = horizon
                             val trainModelFile = modelFile
                             isTraining = true
@@ -786,7 +788,7 @@ private fun MoxApp() {
                                 val preparationWarning = listOfNotNull(
                                     fundingWarning, oiWarning, cachedFundingWarning, cachedOiWarning, cachedNewsWarning
                                 ).joinToString(" ")
-                                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                                if (symbol == trainSymbol && forecastInterval == trainInterval && horizon == trainHorizon) {
                                     trainingMessage = (if (isEnglish) {
                                         "Data ready: " + history.size + " primary candles, " + otherHistory.size +
                                             " paired candles, " + funding.size + " funding events and " +
@@ -803,7 +805,7 @@ private fun MoxApp() {
                                 val prediction = withContext(Dispatchers.Default) {
                                     MobileQuantModel.predict(history, trainHorizon, trainModelFile, asset, funding, openInterest, archivedNews, otherHistory)
                                 }
-                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                if (symbol == trainSymbol && forecastInterval == trainInterval && horizon == trainHorizon) {
                                     mobileForecast = prediction
                                     val approved = result.edgeApproved && result.returnForecastApproved
                                     trainingMessage = if (isEnglish) {
@@ -829,7 +831,7 @@ private fun MoxApp() {
                                     }
                                 }
                             } catch (e: Exception) {
-                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                if (symbol == trainSymbol && forecastInterval == trainInterval && horizon == trainHorizon) {
                                     trainingMessage = (if (isEnglish) "Training failed: " else "模型训练失败：") + (e.message ?: if (isEnglish) "not enough valid data" else "有效数据不足")
                                 }
                             } finally {
@@ -2145,6 +2147,7 @@ private fun ForecastPage(
     isRecordingForecast: Boolean = false,
     trainingMessage: String?,
     modelSaved: Boolean = false,
+    onInterval: (String) -> Unit,
     onHorizon: (Int) -> Unit,
     onRecord: () -> Unit,
     onTrain: () -> Unit,
@@ -2186,6 +2189,18 @@ private fun ForecastPage(
         Text(if (isEnglish) "Price forecast" else "走势预测", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(5.dp))
         Text(symbol + " · " + interval + (if (isEnglish) " · local training on this phone" else " · 在本机训练模型"), color = TextMuted, fontSize = 10.sp)
+        Spacer(Modifier.height(10.dp))
+        Text(if (isEnglish) "Candle interval" else "K线周期", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("5m", "15m", "1h", "4h", "1d").forEach { value ->
+                Surface(onClick = { onInterval(value) }, color = if (interval == value) Gold else Panel,
+                    shape = RoundedCornerShape(7.dp)) {
+                    Text(value, Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        color = if (interval == value) Bg else TextMain, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "How far ahead should the model look?" else "预测要看多远？", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         Text(
