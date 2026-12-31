@@ -542,7 +542,7 @@ class LocalMarketStore(context: Context) {
         require(evaluationTimeMillis > 0L)
         val pending = dao.allPendingForecasts()
         var evaluated = 0
-        pending.groupBy { it.symbol to it.interval }.forEach { (key, records) ->
+        pending.groupBy { it.symbol to it.interval }.forEach groupLoop@ { (key, records) ->
             val (symbol, interval) = key
             val intervalMillis = when (interval) {
                 "5m" -> 300_000L
@@ -550,21 +550,21 @@ class LocalMarketStore(context: Context) {
                 "1h" -> 3_600_000L
                 "4h" -> 14_400_000L
                 "1d" -> 86_400_000L
-                else -> return@forEach
+                else -> return@groupLoop
             }
             val candles = dao.allCandles(symbol, interval).associateBy { it.openTime }
-            records.forEach { record ->
-                if (record.horizon !in 1..288) return@forEach
+            records.forEach recordLoop@ { record ->
+                if (record.horizon !in 1..288) return@recordLoop
                 val targetTime = record.sourceOpenTime + intervalMillis * record.horizon
                 val expectedOpens = (1..record.horizon).map { record.sourceOpenTime + intervalMillis * it }
-                val window = expectedOpens.map { candles[it] ?: return@forEach }
-                if (window.any { it.closeTime != it.openTime + intervalMillis - 1L ||
-                        !it.close.isFinite() || it.close <= 0.0 }) return@forEach
-                val target = candles[targetTime] ?: return@forEach
+                val window = expectedOpens.mapNotNull { candles[it] }
+                if (window.size != record.horizon || window.any { it.closeTime != it.openTime + intervalMillis - 1L ||
+                        !it.close.isFinite() || it.close <= 0.0 }) return@recordLoop
+                val target = candles[targetTime] ?: return@recordLoop
                 if (target.closeTime >= evaluationTimeMillis ||
-                    !record.sourcePrice.isFinite() || record.sourcePrice <= 0.0) return@forEach
+                    !record.sourcePrice.isFinite() || record.sourcePrice <= 0.0) return@recordLoop
                 val actualReturn = target.close / record.sourcePrice - 1.0
-                if (!actualReturn.isFinite()) return@forEach
+                if (!actualReturn.isFinite()) return@recordLoop
                 val actualDirection = when {
                     actualReturn > 0.0 -> 1
                     actualReturn < 0.0 -> 0
