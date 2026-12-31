@@ -129,6 +129,11 @@ private fun MoxApp() {
     var trainingMessage by remember { mutableStateOf<String?>(null) }
     var mobileForecast by remember { mutableStateOf<MobileForecast?>(null) }
     var forecastHistory by remember { mutableStateOf(emptyList<ForecastRecord>()) }
+    var forecastHistoryTotal by remember { mutableIntStateOf(0) }
+    var forecastHistoryCursorTime by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    var forecastHistoryCursorId by remember { mutableStateOf("") }
+    var hasMoreForecastHistory by remember { mutableStateOf(false) }
+    var isLoadingMoreForecastHistory by remember { mutableStateOf(false) }
     var mobileBacktest by remember { mutableStateOf<MobileBacktestResult?>(null) }
     var isBacktesting by remember { mutableStateOf(false) }
     var backtestMessage by remember { mutableStateOf<String?>(null) }
@@ -360,7 +365,12 @@ private fun MoxApp() {
         }
         if (page == 3) {
             runCatching { localStore.evaluateAllPendingForecasts() }
-            forecastHistory = runCatching { localStore.loadForecasts() }.getOrDefault(emptyList())
+            val firstPage = runCatching { localStore.loadForecastsPage(100) }.getOrDefault(emptyList())
+            forecastHistory = firstPage
+            forecastHistoryTotal = runCatching { localStore.forecastCount() }.getOrDefault(firstPage.size)
+            forecastHistoryCursorTime = firstPage.lastOrNull()?.sourceOpenTime ?: Long.MIN_VALUE
+            forecastHistoryCursorId = firstPage.lastOrNull()?.id ?: ""
+            hasMoreForecastHistory = firstPage.size == 100
         }
     }
     LaunchedEffect(symbol, forecastInterval, horizon, page) {
@@ -845,6 +855,23 @@ private fun MoxApp() {
                 )
                 3 -> HistoryPage(
                     records = forecastHistory, paperTrades = paperTrades, selectedHorizon = horizon,
+                    totalRecords = forecastHistoryTotal, hasMoreRecords = hasMoreForecastHistory,
+                    isLoadingMore = isLoadingMoreForecastHistory,
+                    onLoadMore = {
+                        if (hasMoreForecastHistory && !isLoadingMoreForecastHistory) scope.launch {
+                            isLoadingMoreForecastHistory = true
+                            val nextPage = runCatching {
+                                localStore.loadForecastsBefore(forecastHistoryCursorTime, forecastHistoryCursorId, 100)
+                            }.getOrDefault(emptyList())
+                            forecastHistory = forecastHistory + nextPage
+                            nextPage.lastOrNull()?.let { last ->
+                                forecastHistoryCursorTime = last.sourceOpenTime
+                                forecastHistoryCursorId = last.id
+                            }
+                            hasMoreForecastHistory = nextPage.size == 100
+                            isLoadingMoreForecastHistory = false
+                        }
+                    },
                     backtest = mobileBacktest, isBacktesting = isBacktesting, isEnglish = isEnglish,
                     backtestMessage = backtestMessage,
                     onRunBacktest = {
@@ -2536,6 +2563,10 @@ private fun HistoryPage(
     records: List<ForecastRecord>,
     paperTrades: List<PaperTrade>,
     selectedHorizon: Int,
+    totalRecords: Int,
+    hasMoreRecords: Boolean,
+    isLoadingMore: Boolean,
+    onLoadMore: () -> Unit,
     backtest: MobileBacktestResult?,
     isBacktesting: Boolean,
     backtestMessage: String?,
@@ -2777,8 +2808,9 @@ private fun HistoryPage(
                 }
             }
         }
-        Text((if (isEnglish) "Showing " else "当前筛选记录 ") + visibleRecords.size +
-            (if (isEnglish) " of " else " / 共 ") + records.size,
+        Text((if (isEnglish) "Showing " else "当前显示 ") + visibleRecords.size +
+            (if (isEnglish) " of " else " 条筛选结果 / 共 ") + totalRecords +
+            (if (isEnglish) " total · loaded " else " 条总记录 · 已加载 ") + records.size,
             color = TextMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
         if (groupedPerformance.isNotEmpty()) {
             Text(if (isEnglish) "Accuracy by independent group" else "分周期独立统计", color = Gold,
@@ -3103,7 +3135,7 @@ private fun HistoryPage(
                     Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp)
             }
         } else {
-            visibleRecords.take(60).forEach { record ->
+            visibleRecords.forEach { record ->
                 Card(colors = CardDefaults.cardColors(containerColor = Panel),
                     shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 7.dp)) {
                     Column(Modifier.padding(11.dp)) {
@@ -3147,6 +3179,13 @@ private fun HistoryPage(
                             color = TextMuted, fontSize = 9.sp)
                     }
                 }
+            }
+        }
+        if (hasMoreRecords || isLoadingMore) {
+            OutlinedButton(onClick = onLoadMore, enabled = !isLoadingMore,
+                modifier = Modifier.fillMaxWidth()) {
+                if (isLoadingMore) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                else Text(if (isEnglish) "LOAD MORE HISTORY" else "加载更多历史记录", fontSize = 10.sp)
             }
         }
         Spacer(Modifier.height(10.dp))

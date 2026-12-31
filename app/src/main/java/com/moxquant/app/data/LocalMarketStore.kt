@@ -160,11 +160,14 @@ interface MarketDao {
     @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval ORDER BY sourceOpenTime DESC LIMIT 200")
     suspend fun recentForecasts(symbol: String, interval: String): List<ForecastEntity>
 
-    @Query("SELECT * FROM forecast_records ORDER BY sourceOpenTime DESC")
-    suspend fun allForecasts(): List<ForecastEntity>
+    @Query("SELECT * FROM forecast_records ORDER BY sourceOpenTime DESC, id DESC LIMIT :limit")
+    suspend fun recentForecastsPage(limit: Int): List<ForecastEntity>
 
-    @Query("SELECT * FROM forecast_records WHERE evaluatedAt IS NULL ORDER BY sourceOpenTime ASC")
-    suspend fun allPendingForecasts(): List<ForecastEntity>
+    @Query("SELECT * FROM forecast_records WHERE sourceOpenTime < :beforeTime OR (sourceOpenTime = :beforeTime AND id < :beforeId) ORDER BY sourceOpenTime DESC, id DESC LIMIT :limit")
+    suspend fun forecastPageBefore(beforeTime: Long, beforeId: String, limit: Int): List<ForecastEntity>
+
+    @Query("SELECT COUNT(*) FROM forecast_records")
+    suspend fun forecastCount(): Int
 
     @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval AND evaluatedAt IS NULL")
     suspend fun pendingForecasts(symbol: String, interval: String): List<ForecastEntity>
@@ -533,7 +536,13 @@ class LocalMarketStore(context: Context) {
         dao.recentForecasts(symbol, interval).map { it.toRecord() }
 
     /** All symbols and candle intervals share one chronological history feed. */
-    suspend fun loadForecasts(): List<ForecastRecord> = dao.allForecasts().map { it.toRecord() }
+    suspend fun loadForecastsPage(limit: Int = 100): List<ForecastRecord> =
+        dao.recentForecastsPage(limit.coerceIn(1, 500)).map { it.toRecord() }
+
+    suspend fun loadForecastsBefore(beforeTime: Long, beforeId: String, limit: Int = 100): List<ForecastRecord> =
+        dao.forecastPageBefore(beforeTime, beforeId, limit.coerceIn(1, 500)).map { it.toRecord() }
+
+    suspend fun forecastCount(): Int = dao.forecastCount()
 
     /** Evaluate each pending forecast using its own symbol, interval and horizon. */
     suspend fun evaluateAllPendingForecasts(
