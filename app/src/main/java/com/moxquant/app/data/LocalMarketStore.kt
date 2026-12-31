@@ -160,6 +160,12 @@ interface MarketDao {
     @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval ORDER BY sourceOpenTime DESC LIMIT 200")
     suspend fun recentForecasts(symbol: String, interval: String): List<ForecastEntity>
 
+    @Query("SELECT * FROM forecast_records ORDER BY sourceOpenTime DESC")
+    suspend fun allForecasts(): List<ForecastEntity>
+
+    @Query("SELECT * FROM forecast_records WHERE evaluatedAt IS NULL ORDER BY sourceOpenTime ASC")
+    suspend fun allPendingForecasts(): List<ForecastEntity>
+
     @Query("SELECT * FROM forecast_records WHERE symbol = :symbol AND interval = :interval AND evaluatedAt IS NULL")
     suspend fun pendingForecasts(symbol: String, interval: String): List<ForecastEntity>
 
@@ -516,13 +522,61 @@ class LocalMarketStore(context: Context) {
         return inserted
     }
 
+    private fun ForecastEntity.toRecord() = ForecastRecord(
+        id, symbol, interval, horizon, sourceOpenTime, sourcePrice, probabilityUp,
+        expectedReturn, expectedPrice, lowerPrice, upperPrice, signal, actualReturn,
+        actualDirection, evaluatedAt, marketRegime ?: "UNKNOWN", riskLevel ?: "UNKNOWN",
+        supportPrice, resistancePrice
+    )
+
     suspend fun loadForecasts(symbol: String, interval: String): List<ForecastRecord> =
-        dao.recentForecasts(symbol, interval).map {
-            ForecastRecord(it.id, it.symbol, it.interval, it.horizon, it.sourceOpenTime,
-                it.sourcePrice, it.probabilityUp, it.expectedReturn, it.expectedPrice,
-                it.lowerPrice, it.upperPrice, it.signal, it.actualReturn, it.actualDirection, it.evaluatedAt,
-                it.marketRegime ?: "UNKNOWN", it.riskLevel ?: "UNKNOWN", it.supportPrice, it.resistancePrice)
+        dao.recentForecasts(symbol, interval).map { it.toRecord() }
+
+    /** All symbols and candle intervals share one chronological history feed. */
+    suspend fun loadForecasts(): List<ForecastRecord> = dao.allForecasts().map { it.toRecord() }
+
+    /** Evaluate each pending forecast using its own symbol, interval and horizon. */
+    suspend fun evaluateAllPendingForecasts(
+        evaluationTimeMillis: Long = System.currentTimeMillis()
+    ): Int {
+        require(evaluationTimeMillis > 0L)
+        val pending = dao.allPendingForecasts()
+        var evaluated = 0
+        pending.groupBy { it.symbol to it.interval }.forEach { (key, records) ->
+            val (symbol, interval) = key
+            val intervalMillis = when (interval) {
+                "5m" -> 300_000L
+                "15m" -> 900_000L
+                "1h" -> 3_600_000L
+                "4h" -> 14_400_000L
+                "1d" -> 86_400_000L
+                else -> return@forEach
+            }
+            val candles = dao.allCandles(symbol, interval).associateBy { it.openTime }
+            records.forEach { record ->
+                if (record.horizon !in 1..288) return@forEach
+                val targetTime = record.sourceOpenTime + intervalMillis * record.horizon
+                val expectedOpens = (1..record.horizon).map { record.sourceOpenTime + intervalMillis * it }
+                val window = expectedOpens.map { candles[it] ?: return@forEach }
+                if (window.any { it.closeTime != it.openTime + intervalMillis - 1L ||
+                        !it.close.isFinite() || it.close <= 0.0 }) return@forEach
+                val target = candles[targetTime] ?: return@forEach
+                if (target.closeTime >= evaluationTimeMillis ||
+                    !record.sourcePrice.isFinite() || record.sourcePrice <= 0.0) return@forEach
+                val actualReturn = target.close / record.sourcePrice - 1.0
+                if (!actualReturn.isFinite()) return@forEach
+                val actualDirection = when {
+                    actualReturn > 0.0 -> 1
+                    actualReturn < 0.0 -> 0
+                    else -> 2 // Neutral: evaluated, but excluded from directional accuracy.
+                }
+                if (dao.evaluateForecast(record.id, actualReturn, actualDirection, evaluationTimeMillis) > 0) {
+                    evaluated++
+                }
+            }
         }
+        return evaluated
+    }
 
     suspend fun evaluatePendingForecasts(
         symbol: String,
@@ -545,18 +599,24 @@ class LocalMarketStore(context: Context) {
             if (record.horizon !in 1..288) return@forEach
             val targetTime = record.sourceOpenTime + intervalMillis * record.horizon
             val target = candles[targetTime] ?: return@forEach
-            // Never grade a forecast against a still-forming candle. Require the
-            // exact expected close boundary, not just a matching open timestamp.
-            if (target.closeTime != targetTime + intervalMillis - 1L ||
-                target.closeTime >= evaluationTimeMillis ||
-                !target.close.isFinite() || target.close <= 0.0 ||
+            // Require every candle in the forecast window; a missing intermediate
+            // candle makes the outcome unscorable rather than silently gradeable.
+            val completeWindow = (1..record.horizon).all { offset ->
+                val candle = candles[record.sourceOpenTime + intervalMillis * offset]
+                candle != null && candle.closeTime == candle.openTime + intervalMillis - 1L &&
+                    candle.close.isFinite() && candle.close > 0.0
+            }
+            if (!completeWindow || target.closeTime >= evaluationTimeMillis ||
                 !record.sourcePrice.isFinite() || record.sourcePrice <= 0.0
             ) return@forEach
             val actualReturn = target.close / record.sourcePrice - 1.0
             if (!actualReturn.isFinite()) return@forEach
-            val updated = dao.evaluateForecast(
-                record.id, actualReturn, if (actualReturn > 0) 1 else 0, evaluationTimeMillis
-            )
+            val actualDirection = when {
+                actualReturn > 0.0 -> 1
+                actualReturn < 0.0 -> 0
+                else -> 2
+            }
+            val updated = dao.evaluateForecast(record.id, actualReturn, actualDirection, evaluationTimeMillis)
             if (updated > 0) evaluated++
         }
         return evaluated
