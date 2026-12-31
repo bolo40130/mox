@@ -166,6 +166,9 @@ interface MarketDao {
     @Query("SELECT * FROM forecast_records WHERE sourceOpenTime < :beforeTime OR (sourceOpenTime = :beforeTime AND id < :beforeId) ORDER BY sourceOpenTime DESC, id DESC LIMIT :limit")
     suspend fun forecastPageBefore(beforeTime: Long, beforeId: String, limit: Int): List<ForecastEntity>
 
+    @Query("SELECT * FROM forecast_records WHERE evaluatedAt IS NULL ORDER BY sourceOpenTime ASC")
+    suspend fun allPendingForecasts(): List<ForecastEntity>
+
     @Query("SELECT COUNT(*) FROM forecast_records")
     suspend fun forecastCount(): Int
 

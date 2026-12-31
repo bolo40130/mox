@@ -2580,6 +2580,7 @@ private fun HistoryPage(
     var horizonFilter by remember { mutableIntStateOf(0) }
     val intervalRecords = records.filter { intervalFilter == "ALL" || it.interval == intervalFilter }
     val horizonRecords = intervalRecords.filter { horizonFilter == 0 || it.horizon == horizonFilter }
+    val metricRecords = horizonRecords.filter { assetFilter == "ALL" || it.symbol.startsWith(assetFilter) }
     val visibleRecords = horizonRecords.filter { record ->
         (assetFilter == "ALL" || record.symbol.startsWith(assetFilter)) &&
             (statusFilter == "ALL" ||
@@ -2589,7 +2590,7 @@ private fun HistoryPage(
     // Aggregate metrics are only shown for one exact interval × horizon selection.
     // The all-period view below reports each symbol/interval/horizon group separately.
     val evaluatedCandidates = if (intervalFilter != "ALL" && horizonFilter > 0) {
-        horizonRecords.filter { it.actualReturn != null && it.actualDirection != null && it.actualDirection in 0..1 }
+        metricRecords.filter { it.actualReturn != null && it.actualDirection != null && it.actualDirection in 0..1 }
     } else emptyList()
     val intervalMillisForStats = when (intervalFilter) {
         "5m" -> 300_000L
@@ -2612,7 +2613,7 @@ private fun HistoryPage(
             }
         }
     }
-    val groupedPerformance = horizonRecords.groupBy { Triple(it.symbol, it.interval, it.horizon) }
+    val groupedPerformance = metricRecords.groupBy { Triple(it.symbol, it.interval, it.horizon) }
         .entries.sortedWith(compareBy({ it.key.first }, { it.key.second }, { it.key.third }))
         .map { (key, groupRecords) ->
             val groupIntervalMillis = when (key.second) {
@@ -2812,6 +2813,8 @@ private fun HistoryPage(
             (if (isEnglish) " of " else " 条筛选结果 / 共 ") + totalRecords +
             (if (isEnglish) " total · loaded " else " 条总记录 · 已加载 ") + records.size,
             color = TextMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
+        Text(if (isEnglish) "Statistics use the currently loaded history; load more to expand the sample." else "统计基于当前已加载记录；继续加载可扩大样本范围。",
+            color = TextMuted, fontSize = 8.sp, modifier = Modifier.padding(bottom = 6.dp))
         if (groupedPerformance.isNotEmpty()) {
             Text(if (isEnglish) "Accuracy by independent group" else "分周期独立统计", color = Gold,
                 fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -2835,7 +2838,7 @@ private fun HistoryPage(
         }
         if (intervalFilter != "ALL" && horizonFilter > 0) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard(if (isEnglish) "RECORDED" else "已记录", horizonRecords.size.toString(), Modifier.weight(1f))
+            MetricCard(if (isEnglish) "RECORDED" else "已记录", metricRecords.size.toString(), Modifier.weight(1f))
             MetricCard(if (isEnglish) "INDEPENDENT N" else "独立样本", evaluated.size.toString(), Modifier.weight(1f))
             MetricCard(if (isEnglish) "DIRECTION ACC." else "方向准确率", accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
