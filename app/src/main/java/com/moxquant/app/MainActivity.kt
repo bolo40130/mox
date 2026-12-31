@@ -190,7 +190,7 @@ private fun MoxApp() {
         state = MarketScreenState(symbol = symbol, interval = interval, isLoading = true)
         refreshMarket()
     }
-    LaunchedEffect(symbol, interval, horizon) {
+    LaunchedEffect(symbol, forecastInterval, horizon) {
         mobileBacktest = null
         backtestMessage = null
     }
@@ -2803,7 +2803,7 @@ private fun HistoryPage(
         }
         if (intervalFilter != "ALL" && horizonFilter > 0) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard(if (isEnglish) "RECORDED" else "已记录", records.size.toString(), Modifier.weight(1f))
+            MetricCard(if (isEnglish) "RECORDED" else "已记录", horizonRecords.size.toString(), Modifier.weight(1f))
             MetricCard(if (isEnglish) "INDEPENDENT N" else "独立样本", evaluated.size.toString(), Modifier.weight(1f))
             MetricCard(if (isEnglish) "DIRECTION ACC." else "方向准确率", accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
@@ -3115,7 +3115,7 @@ private fun HistoryPage(
                             }, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
                             Text(if (isEnglish) { if (record.evaluatedAt == null) "PENDING" else "EVALUATED" } else { if (record.evaluatedAt == null) "待评估" else "已评估" },
-                                color = if (record.actualReturn == null) TextMuted else Up, fontSize = 8.sp)
+                                color = if (record.evaluatedAt == null) TextMuted else if (record.actualDirection == 2) Gold else Up, fontSize = 8.sp)
                         }
                         Spacer(Modifier.height(5.dp))
                         val recordIntervalMillis = when (record.interval) {

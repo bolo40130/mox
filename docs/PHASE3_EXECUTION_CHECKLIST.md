@@ -1,6 +1,6 @@
 # Phase 3/4 execution checklist — Mox Quant
 
-This file is a preparation artifact only. The Phase 2 freeze remains active until the user explicitly opens Phase 3. Do not run any command below before that transition.
+Phase 3 was explicitly opened by the user on 2026-12-31. Implementation and verification are now authorized on `product/prediction-first`. Keep the candidate isolated; do not merge PR #9 or alter PR #7.
 
 ## Selected APK path
 
@@ -79,8 +79,9 @@ A release build is a separate gate: first configure secure signing outside Git, 
 ## Current status
 
 - Phase 2 static review/preparation: complete.
-- Phase 3 authorization: NOT OPEN.
-- Unit/instrumentation tests: NOT RUN.
-- Gradle/build/lint/CI: NOT RUN.
+- Phase 3 authorization: OPEN (user authorization, 2026-12-31).
+- Implementation: IN PROGRESS on `product/prediction-first`.
+- Unit/instrumentation tests: pending final candidate verification.
+- Gradle/build/CI: pending final candidate verification.
 - APK generated/inspected: NO.
 - Emulator/device acceptance: NOT RUN.

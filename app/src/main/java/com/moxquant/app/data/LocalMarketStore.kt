@@ -557,19 +557,13 @@ class LocalMarketStore(context: Context) {
                 if (record.horizon !in 1..288) return@recordLoop
                 val targetTime = record.sourceOpenTime + intervalMillis * record.horizon
                 val expectedOpens = (1..record.horizon).map { record.sourceOpenTime + intervalMillis * it }
-                val window = expectedOpens.mapNotNull { candles[it] }
-                if (window.size != record.horizon || window.any { it.closeTime != it.openTime + intervalMillis - 1L ||
-                        !it.close.isFinite() || it.close <= 0.0 }) return@recordLoop
+                if (!hasCompleteForecastWindow(record.sourceOpenTime, record.horizon, intervalMillis, candles)) return@recordLoop
                 val target = candles[targetTime] ?: return@recordLoop
                 if (target.closeTime >= evaluationTimeMillis ||
                     !record.sourcePrice.isFinite() || record.sourcePrice <= 0.0) return@recordLoop
                 val actualReturn = target.close / record.sourcePrice - 1.0
                 if (!actualReturn.isFinite()) return@recordLoop
-                val actualDirection = when {
-                    actualReturn > 0.0 -> 1
-                    actualReturn < 0.0 -> 0
-                    else -> 2 // Neutral: evaluated, but excluded from directional accuracy.
-                }
+                val actualDirection = forecastOutcomeDirection(actualReturn)
                 if (dao.evaluateForecast(record.id, actualReturn, actualDirection, evaluationTimeMillis) > 0) {
                     evaluated++
                 }
@@ -601,21 +595,13 @@ class LocalMarketStore(context: Context) {
             val target = candles[targetTime] ?: return@forEach
             // Require every candle in the forecast window; a missing intermediate
             // candle makes the outcome unscorable rather than silently gradeable.
-            val completeWindow = (1..record.horizon).all { offset ->
-                val candle = candles[record.sourceOpenTime + intervalMillis * offset]
-                candle != null && candle.closeTime == candle.openTime + intervalMillis - 1L &&
-                    candle.close.isFinite() && candle.close > 0.0
-            }
+            val completeWindow = hasCompleteForecastWindow(record.sourceOpenTime, record.horizon, intervalMillis, candles)
             if (!completeWindow || target.closeTime >= evaluationTimeMillis ||
                 !record.sourcePrice.isFinite() || record.sourcePrice <= 0.0
             ) return@forEach
             val actualReturn = target.close / record.sourcePrice - 1.0
             if (!actualReturn.isFinite()) return@forEach
-            val actualDirection = when {
-                actualReturn > 0.0 -> 1
-                actualReturn < 0.0 -> 0
-                else -> 2
-            }
+            val actualDirection = forecastOutcomeDirection(actualReturn)
             val updated = dao.evaluateForecast(record.id, actualReturn, actualDirection, evaluationTimeMillis)
             if (updated > 0) evaluated++
         }
