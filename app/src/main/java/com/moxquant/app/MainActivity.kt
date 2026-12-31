@@ -110,7 +110,7 @@ private fun MoxApp() {
     var isEnglish by remember { mutableStateOf(uiPreferences.getBoolean("english_ui", false)) }
     var symbol by remember { mutableStateOf("BTCUSDT") }
     var interval by remember { mutableStateOf("1h") }
-    var forecastInterval by remember { mutableStateOf("1h") }
+    var forecastInterval by remember { mutableStateOf(uiPreferences.getString("forecast_interval", "1h") ?: "1h") }
     var historyDays by remember {
         mutableIntStateOf(uiPreferences.getInt("history_days", 180).coerceIn(30, 1095))
     }
@@ -348,7 +348,7 @@ private fun MoxApp() {
         }
     }
 
-    LaunchedEffect(page, symbol, interval) {
+    LaunchedEffect(page, state.lastUpdated) {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
         if (page == 4) {
             runCatching {
@@ -359,8 +359,8 @@ private fun MoxApp() {
             }
         }
         if (page == 3) {
-            runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
-            forecastHistory = runCatching { localStore.loadForecasts(symbol, interval) }.getOrDefault(emptyList())
+            runCatching { localStore.evaluateAllPendingForecasts() }
+            forecastHistory = runCatching { localStore.loadForecasts() }.getOrDefault(emptyList())
         }
     }
     LaunchedEffect(symbol, forecastInterval, horizon, page) {
@@ -655,7 +655,10 @@ private fun MoxApp() {
                     symbol = symbol, interval = forecastInterval, horizon = horizon, forecast = mobileForecast, isEnglish = isEnglish,
                     isTraining = isTraining, isRecordingForecast = isRecordingForecast, trainingMessage = trainingMessage,
                     modelSaved = modelFile.isFile,
-                    onInterval = { forecastInterval = it },
+                    onInterval = { next ->
+                        forecastInterval = next
+                        uiPreferences.edit().putString("forecast_interval", next).apply()
+                    },
                     onHorizon = { horizon = it },
                     onRecord = {
                         val prediction = mobileForecast
@@ -847,7 +850,7 @@ private fun MoxApp() {
                     onRunBacktest = {
                         if (!isBacktesting) scope.launch {
                             val testSymbol = symbol
-                            val testInterval = interval
+                            val testInterval = forecastInterval
                             val testHorizon = horizon
                             val testModelFile = modelFile
                             // Snapshot Compose state on the UI coroutine before switching dispatchers.
@@ -887,7 +890,7 @@ private fun MoxApp() {
                                         maintenanceMarginTiers = testPaperSettings.toPaperRiskConfig().maintenanceMarginTiers
                                     )
                                 }
-                                if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
+                                if (symbol == testSymbol && forecastInterval == testInterval && horizon == testHorizon) {
                                     mobileBacktest = result
                                     backtestMessage = if (result == null) {
                                         if (isEnglish) "Train a local model and sync complete paired trade/mark-price candles plus funding history for the full holdout window."
@@ -2518,6 +2521,16 @@ private data class ConfidenceForecastStats(
     val accuracyInterval: Pair<Double, Double>?
 )
 
+private data class ForecastGroupSummary(
+    val symbol: String,
+    val interval: String,
+    val horizon: Int,
+    val independentCount: Int,
+    val directionAccuracy: Double?,
+    val rangeCount: Int,
+    val rangeHitRate: Double?
+)
+
 @Composable
 private fun HistoryPage(
     records: List<ForecastRecord>,
@@ -2531,17 +2544,23 @@ private fun HistoryPage(
     modifier: Modifier = Modifier
 ) {
     var assetFilter by remember { mutableStateOf("ALL") }
+    var intervalFilter by remember { mutableStateOf("ALL") }
     var statusFilter by remember { mutableStateOf("ALL") }
-    var horizonFilter by remember(selectedHorizon) { mutableIntStateOf(selectedHorizon) }
-    val horizonRecords = records.filter { it.horizon == horizonFilter }
+    var horizonFilter by remember { mutableIntStateOf(0) }
+    val intervalRecords = records.filter { intervalFilter == "ALL" || it.interval == intervalFilter }
+    val horizonRecords = intervalRecords.filter { horizonFilter == 0 || it.horizon == horizonFilter }
     val visibleRecords = horizonRecords.filter { record ->
         (assetFilter == "ALL" || record.symbol.startsWith(assetFilter)) &&
             (statusFilter == "ALL" ||
-                (statusFilter == "PENDING" && (record.actualReturn == null || record.actualDirection == null)) ||
-                (statusFilter == "EVALUATED" && record.actualReturn != null && record.actualDirection != null))
+                (statusFilter == "PENDING" && record.evaluatedAt == null) ||
+                (statusFilter == "EVALUATED" && record.evaluatedAt != null))
     }
-    val evaluatedCandidates = horizonRecords.filter { it.actualReturn != null && it.actualDirection != null }
-    val intervalMillisForStats = when (horizonRecords.firstOrNull()?.interval) {
+    // Aggregate metrics are only shown for one exact interval × horizon selection.
+    // The all-period view below reports each symbol/interval/horizon group separately.
+    val evaluatedCandidates = if (intervalFilter != "ALL" && horizonFilter > 0) {
+        horizonRecords.filter { it.actualReturn != null && it.actualDirection in 0..1 }
+    } else emptyList()
+    val intervalMillisForStats = when (intervalFilter) {
         "5m" -> 300_000L
         "15m" -> 900_000L
         "1h" -> 3_600_000L
@@ -2549,11 +2568,8 @@ private fun HistoryPage(
         "1d" -> 86_400_000L
         else -> 0L
     }
-    // Forecasts for H candles overlap the next H-1 outcome windows.
-    // Count only non-overlapping live windows to avoid overstating evidence.
+    // Non-overlapping windows are calculated independently for each asset.
     val independentSpacingMillis = (intervalMillisForStats * horizonFilter).coerceAtLeast(1L)
-    // Apply the non-overlap rule independently per asset. A BTC forecast must
-    // never suppress an ETH forecast merely because both share the same candle time.
     val evaluated = evaluatedCandidates.groupBy { it.symbol }.toSortedMap().values.flatMap { assetRecords ->
         buildList {
             var nextAllowedSourceTime = Long.MIN_VALUE
@@ -2565,6 +2581,39 @@ private fun HistoryPage(
             }
         }
     }
+    val groupedPerformance = horizonRecords.groupBy { Triple(it.symbol, it.interval, it.horizon) }
+        .entries.sortedWith(compareBy({ it.key.first }, { it.key.second }, { it.key.third }))
+        .map { (key, groupRecords) ->
+            val groupIntervalMillis = when (key.second) {
+                "5m" -> 300_000L
+                "15m" -> 900_000L
+                "1h" -> 3_600_000L
+                "4h" -> 14_400_000L
+                "1d" -> 86_400_000L
+                else -> 0L
+            }
+            val independentGroup = buildList {
+                var nextAllowed = Long.MIN_VALUE
+                groupRecords.filter { it.actualReturn != null && it.actualDirection in 0..1 }
+                    .sortedBy { it.sourceOpenTime }.forEach { record ->
+                        if (record.sourceOpenTime >= nextAllowed) {
+                            add(record)
+                            nextAllowed = record.sourceOpenTime + (groupIntervalMillis * key.third).coerceAtLeast(1L)
+                        }
+                    }
+            }
+            val accuracy = if (independentGroup.isEmpty()) null else independentGroup.count {
+                (it.probabilityUp >= .5) == (it.actualDirection == 1)
+            }.toDouble() / independentGroup.size
+            val rangeRows = groupRecords.filter {
+                it.actualReturn != null && it.sourcePrice > 0.0 && it.lowerPrice > 0.0 && it.upperPrice >= it.lowerPrice
+            }
+            val rangeHit = if (rangeRows.isEmpty()) null else rangeRows.count {
+                val actualPrice = it.sourcePrice * (1.0 + it.actualReturn!!)
+                actualPrice.isFinite() && actualPrice in it.lowerPrice..it.upperPrice
+            }.toDouble() / rangeRows.size
+            ForecastGroupSummary(key.first, key.second, key.third, independentGroup.size, accuracy, rangeRows.size, rangeHit)
+        }
     val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
         (it.probabilityUp >= .5) == (it.actualDirection == 1)
     }.toDouble() / evaluated.size
@@ -2699,23 +2748,60 @@ private fun HistoryPage(
         Text(if (isEnglish) "Evaluate each horizon separately" else "按预测跨度分别统计，避免不同周期混算",
             color = TextMuted, fontSize = 10.sp)
         Spacer(Modifier.height(6.dp))
+        Text(if (isEnglish) "Candle interval" else "K线周期", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(5.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(1, 4, 12, 24, 48).forEach { value ->
+            listOf("ALL", "5m", "15m", "1h", "4h", "1d").forEach { value ->
+                Surface(onClick = { intervalFilter = value }, color = if (intervalFilter == value) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(if (value == "ALL") { if (isEnglish) "All" else "全部" } else value,
+                        Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                        color = if (intervalFilter == value) Bg else TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(if (isEnglish) "Forecast horizon" else "预测跨度", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(5.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0, 1, 4, 12, 24, 48).forEach { value ->
                 Surface(
                     onClick = { horizonFilter = value },
                     color = if (horizonFilter == value) Gold else Panel,
                     shape = RoundedCornerShape(6.dp)
                 ) {
-                    Text(value.toString() + (if (isEnglish) " bars" else "根"),
+                    Text(if (value == 0) { if (isEnglish) "All" else "全部" } else value.toString() + (if (isEnglish) " bars" else "根"),
                         Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         color = if (horizonFilter == value) Bg else TextMuted,
                         fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
-        Text((if (isEnglish) "Showing " else "当前跨度记录 ") + horizonRecords.size +
-            (if (isEnglish) " forecasts" else " 条"),
+        Text((if (isEnglish) "Showing " else "当前筛选记录 ") + visibleRecords.size +
+            (if (isEnglish) " of " else " / 共 ") + records.size,
             color = TextMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
+        if (groupedPerformance.isNotEmpty()) {
+            Text(if (isEnglish) "Accuracy by independent group" else "分周期独立统计", color = Gold,
+                fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            groupedPerformance.forEach { summary ->
+                Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(summary.symbol + " · " + summary.interval + " × " + summary.horizon +
+                            (if (isEnglish) " bars" else " 根"), color = TextMain, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text((if (isEnglish) "Independent directional N=" else "独立方向样本 N=") + summary.independentCount +
+                            " · " + (if (isEnglish) "accuracy " else "方向准确率 ") +
+                            (summary.directionAccuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—"),
+                            color = TextMuted, fontSize = 9.sp)
+                        Text((if (isEnglish) "Target-range hit " else "目标区间命中率 ") +
+                            (summary.rangeHitRate?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                            " · " + (if (isEnglish) "N=" else "样本 ") + summary.rangeCount,
+                            color = TextMuted, fontSize = 9.sp)
+                    }
+                }
+            }
+        }
+        if (intervalFilter != "ALL" && horizonFilter > 0) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricCard(if (isEnglish) "RECORDED" else "已记录", records.size.toString(), Modifier.weight(1f))
             MetricCard(if (isEnglish) "INDEPENDENT N" else "独立样本", evaluated.size.toString(), Modifier.weight(1f))
@@ -2923,6 +3009,7 @@ private fun HistoryPage(
         }
         Text(if (isEnglish) "All live metrics use fully closed target candles and non-overlapping outcome windows. Regime groups are diagnostics, not separate model approvals; groups under 30 samples are especially unstable. Balanced accuracy is unavailable when a group contains only one outcome class. Reliability compares mean predicted P(up) with observed up frequency. The 95% Wilson interval describes uncertainty in the observed rate, not future performance. Non-overlapping windows reduce overlap but cannot remove market serial dependence. Calibration gap is the sample-weighted absolute gap across probability bins." else "所有实时指标只统计目标K线已收盘且结果窗口互不重叠的样本。市场状态分组仅作诊断，不代表该状态下模型单独获批；少于30条样本的分组尤其不稳定。若某组只有单一方向结果，则无法计算平衡准确率。概率可靠性比较平均预测上涨概率与实际上涨比例。95% Wilson 区间描述实际比例的不确定性，不代表未来表现保证。非重叠窗口只能减少重叠，无法消除市场序列相关性。校准偏差为各概率区间绝对偏差的样本加权平均.",
             color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
+        }
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(7.dp))
@@ -3027,7 +3114,7 @@ private fun HistoryPage(
                                 else -> Gold
                             }, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
-                            Text(if (isEnglish) { if (record.actualReturn == null) "PENDING" else "EVALUATED" } else { if (record.actualReturn == null) "待评估" else "已评估" },
+                            Text(if (isEnglish) { if (record.evaluatedAt == null) "PENDING" else "EVALUATED" } else { if (record.evaluatedAt == null) "待评估" else "已评估" },
                                 color = if (record.actualReturn == null) TextMuted else Up, fontSize = 8.sp)
                         }
                         Spacer(Modifier.height(5.dp))
