@@ -2558,7 +2558,7 @@ private fun HistoryPage(
     // Aggregate metrics are only shown for one exact interval × horizon selection.
     // The all-period view below reports each symbol/interval/horizon group separately.
     val evaluatedCandidates = if (intervalFilter != "ALL" && horizonFilter > 0) {
-        horizonRecords.filter { it.actualReturn != null && it.actualDirection in 0..1 }
+        horizonRecords.filter { it.actualReturn != null && it.actualDirection != null && it.actualDirection in 0..1 }
     } else emptyList()
     val intervalMillisForStats = when (intervalFilter) {
         "5m" -> 300_000L
@@ -2594,7 +2594,7 @@ private fun HistoryPage(
             }
             val independentGroup = buildList {
                 var nextAllowed = Long.MIN_VALUE
-                groupRecords.filter { it.actualReturn != null && it.actualDirection in 0..1 }
+                groupRecords.filter { it.actualReturn != null && it.actualDirection != null && it.actualDirection in 0..1 }
                     .sortedBy { it.sourceOpenTime }.forEach { record ->
                         if (record.sourceOpenTime >= nextAllowed) {
                             add(record)
