@@ -3014,7 +3014,8 @@ private fun HistoryPage(
         }
         Text(
             (if (isEnglish) "Showing " else "当前显示 ") + visibleRecords.size +
-                (if (isEnglish) " of " else " / 共 ") + records.size,
+                (if (isEnglish) " of " else " 条筛选结果 / 共 ") + totalRecords +
+                (if (isEnglish) " total · loaded " else " 条总记录 · 已加载 ") + records.size,
             color = TextMuted, fontSize = 9.sp, modifier = Modifier.padding(vertical = 6.dp)
         )
         if (records.isEmpty()) {
@@ -3204,4 +3205,5 @@ private fun compact(value: Double): String = when {
     value >= 1_000_000 -> String.format(Locale.US, "%.2fM", value / 1_000_000)
     value >= 1_000 -> String.format(Locale.US, "%.2fK", value / 1_000)
     else -> String.format(Locale.US, "%.2f", value)
+    }
 }
