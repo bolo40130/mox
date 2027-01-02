@@ -3090,6 +3090,7 @@ private fun HistoryPage(
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))
 
 }
+}
 
 @Composable
 private fun SettingsPage(

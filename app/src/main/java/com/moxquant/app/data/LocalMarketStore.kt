@@ -564,11 +564,12 @@ class LocalMarketStore(context: Context) {
                 "1d" -> 86_400_000L
                 else -> return@groupLoop
             }
-            val candles = dao.allCandles(symbol, interval).associateBy { it.openTime }
+            val candles = dao.allCandles(symbol, interval).associate { entity ->
+                entity.openTime to Candle(entity.openTime, entity.open, entity.high, entity.low, entity.close, entity.volume, entity.closeTime)
+            }
             records.forEach recordLoop@ { record ->
                 if (record.horizon !in 1..288) return@recordLoop
                 val targetTime = record.sourceOpenTime + intervalMillis * record.horizon
-                val expectedOpens = (1..record.horizon).map { record.sourceOpenTime + intervalMillis * it }
                 if (!hasCompleteForecastWindow(record.sourceOpenTime, record.horizon, intervalMillis, candles)) return@recordLoop
                 val target = candles[targetTime] ?: return@recordLoop
                 if (target.closeTime >= evaluationTimeMillis ||
@@ -598,7 +599,9 @@ class LocalMarketStore(context: Context) {
             "1d" -> 86_400_000L
             else -> return 0
         }
-        val candles = dao.allCandles(symbol, interval).associateBy { it.openTime }
+        val candles = dao.allCandles(symbol, interval).associate { entity ->
+            entity.openTime to Candle(entity.openTime, entity.open, entity.high, entity.low, entity.close, entity.volume, entity.closeTime)
+        }
         val pending = dao.pendingForecasts(symbol, interval)
         var evaluated = 0
         pending.forEach { record ->
