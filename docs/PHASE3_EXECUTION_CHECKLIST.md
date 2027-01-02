@@ -1,6 +1,6 @@
 # Phase 3/4 execution checklist — Mox Quant
 
-This file is a preparation artifact only. The Phase 2 freeze remains active until the user explicitly opens Phase 3. Do not run any command below before that transition.
+Phase 3 was explicitly opened by the user on 2026-12-31. Implementation and verification are now authorized on `product/prediction-first`. Keep the candidate isolated; do not merge PR #9 or alter PR #7.
 
 ## Selected APK path
 
@@ -56,16 +56,12 @@ A path or file name alone is not evidence that an APK is valid or installable; r
 On the target ROG Phone 7:
 
 - Fresh install, first launch, database creation and startup state restoration.
-- Navigate all six destinations: Market, News, Forecast, History, Paper, Settings.
+- Confirm the primary navigation is prediction-first: Market, Forecast, History and Settings. News and Paper Trading are not primary destinations; legacy data remains intact.
 - Change language and historical range; force-stop/relaunch and confirm persistence.
-- Market: BTC/ETH selection, intervals, refresh, live stream, cache/offline indication, stale/missing Mark Price behavior.
-- News: refresh, BTC/ETH filter, safe article opening, translation success/failure states.
-- Forecast: insufficient-history guard, local training, approved/unapproved model state, fresh prediction and recording.
-- History: horizon/asset/status filters, backtest result and ledger-backed paper-fill history.
-- Paper account: create/reset, risk-setting edit/save/reload, auto enable/disable, manual AI decision, cash-adjustment guards, positions, fees/funding and history.
-- Offline recovery: open manual position, lose network, close/reopen app, restore network; verify replay-only continuation catches up in bounded batches and no live settlement occurs before all closed historical frames are processed.
-- Worker lifecycle: enabled/disabled automation, cancellation/interruption, network constraint, retry/backoff, account reset while stale work is queued/running.
-- Confirm no real exchange credentials are requested and no real order is ever sent.
+- Market: BTC/ETH selection, chart intervals, refresh, live stream, cache/offline indication, stale/missing Mark Price behavior.
+- Forecast: independently change forecast interval and horizon without changing the Market chart interval; navigate away and back to confirm forecast settings persist; verify history loading, local training, approved/unapproved model state, support/resistance, target range and automatic recording.
+- History: unified newest-first records across intervals; asset/interval/horizon/status filters; load-more pagination; each record shows its own interval and horizon; verify metrics remain separated by symbol × interval × horizon and neutral outcomes are excluded from directional accuracy.
+- Confirm no paper-trading actions are exposed in the primary workflow and legacy paper data has not been deleted.
 - Check scrolling, touch targets, text clipping, keyboard behavior, loading/error/empty states and duplicate-submit protection.
 
 Record device OS/build, app version, candidate SHA, APK SHA-256, exact steps, expected/actual results and screenshots/logcat for failures.
@@ -79,8 +75,11 @@ A release build is a separate gate: first configure secure signing outside Git, 
 ## Current status
 
 - Phase 2 static review/preparation: complete.
-- Phase 3 authorization: NOT OPEN.
-- Unit/instrumentation tests: NOT RUN.
-- Gradle/build/lint/CI: NOT RUN.
+- Phase 3 authorization: OPEN (user authorization, 2026-12-31).
+- Implementation: IN PROGRESS on `product/prediction-first`.
+- Latest CI on b146014: FAIL — Kotlin parser reported a missing closing brace at MainActivity.kt:3207; no test results or APK were produced.
+- Parser fix committed as fc9521e; a new push-triggered CI run is required to validate it.
+- Unit/instrumentation tests: pending rerun.
+- Gradle/build/CI: pending rerun.
 - APK generated/inspected: NO.
 - Emulator/device acceptance: NOT RUN.

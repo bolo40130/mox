@@ -68,5 +68,35 @@ data class ForecastRecord(
     val actualDirection: Int?,
     val evaluatedAt: Long?,
     val marketRegime: String = "UNKNOWN",
-    val riskLevel: String = "UNKNOWN"
+    val riskLevel: String = "UNKNOWN",
+    val supportPrice: Double? = null,
+    val resistancePrice: Double? = null
 )
+
+
+/** Direction codes persisted in forecast_records: 1=up, 0=down, 2=flat/neutral. */
+internal fun forecastOutcomeDirection(actualReturn: Double): Int {
+    require(actualReturn.isFinite())
+    return when {
+        actualReturn > 0.0 -> 1
+        actualReturn < 0.0 -> 0
+        else -> 2
+    }
+}
+
+/** A forecast is gradeable only when every expected candle in its horizon is present and closed. */
+internal fun hasCompleteForecastWindow(
+    sourceOpenTime: Long,
+    horizon: Int,
+    intervalMillis: Long,
+    candlesByOpenTime: Map<Long, Candle>
+): Boolean {
+    if (sourceOpenTime <= 0L || horizon !in 1..288 || intervalMillis <= 0L) return false
+    return (1..horizon).all { offset ->
+        val expectedOpenTime = sourceOpenTime + intervalMillis * offset
+        val candle = candlesByOpenTime[expectedOpenTime]
+        candle != null && candle.openTime == expectedOpenTime &&
+            candle.closeTime == expectedOpenTime + intervalMillis - 1L &&
+            candle.close.isFinite() && candle.close > 0.0
+    }
+}

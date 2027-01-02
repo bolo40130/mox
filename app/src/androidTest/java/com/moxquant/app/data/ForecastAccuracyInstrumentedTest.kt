@@ -46,7 +46,9 @@ class ForecastAccuracyInstrumentedTest {
                 actualDirection = null,
                 evaluatedAt = null,
                 marketRegime = "TREND_UP",
-                riskLevel = "NORMAL"
+                riskLevel = "NORMAL",
+                supportPrice = 49_000.0,
+                resistancePrice = 52_000.0
             )
         )
         store.saveCandles(
@@ -72,5 +74,7 @@ class ForecastAccuracyInstrumentedTest {
         assertEquals(targetClose + 1L, evaluated.evaluatedAt)
         assertEquals("TREND_UP", evaluated.marketRegime)
         assertEquals("NORMAL", evaluated.riskLevel)
+        assertEquals(49_000.0, requireNotNull(evaluated.supportPrice), 0.0)
+        assertEquals(52_000.0, requireNotNull(evaluated.resistancePrice), 0.0)
     }
 }

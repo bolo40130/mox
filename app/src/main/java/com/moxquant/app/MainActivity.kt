@@ -79,6 +79,10 @@ private val Down = Color(0xFFF6465D)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Prediction-first product: stop any paper-trading or offline-trading work
+        // left by an older installation. Keep its local records intact for now.
+        WorkManager.getInstance(this).cancelUniqueWork("mox-paper-trading")
+        WorkManager.getInstance(this).cancelUniqueWork("mox-offline-replay-continuation")
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request = PeriodicWorkRequestBuilder<MarketSyncWorker>(15, TimeUnit.MINUTES)
             .setConstraints(constraints).build()
@@ -106,6 +110,7 @@ private fun MoxApp() {
     var isEnglish by remember { mutableStateOf(uiPreferences.getBoolean("english_ui", false)) }
     var symbol by remember { mutableStateOf("BTCUSDT") }
     var interval by remember { mutableStateOf("1h") }
+    var forecastInterval by remember { mutableStateOf(uiPreferences.getString("forecast_interval", "1h") ?: "1h") }
     var historyDays by remember {
         mutableIntStateOf(uiPreferences.getInt("history_days", 180).coerceIn(30, 1095))
     }
@@ -124,6 +129,11 @@ private fun MoxApp() {
     var trainingMessage by remember { mutableStateOf<String?>(null) }
     var mobileForecast by remember { mutableStateOf<MobileForecast?>(null) }
     var forecastHistory by remember { mutableStateOf(emptyList<ForecastRecord>()) }
+    var forecastHistoryTotal by remember { mutableIntStateOf(0) }
+    var forecastHistoryCursorTime by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    var forecastHistoryCursorId by remember { mutableStateOf("") }
+    var hasMoreForecastHistory by remember { mutableStateOf(false) }
+    var isLoadingMoreForecastHistory by remember { mutableStateOf(false) }
     var mobileBacktest by remember { mutableStateOf<MobileBacktestResult?>(null) }
     var isBacktesting by remember { mutableStateOf(false) }
     var backtestMessage by remember { mutableStateOf<String?>(null) }
@@ -151,8 +161,8 @@ private fun MoxApp() {
     var paperCashAdjustmentAmount by remember { mutableStateOf("100") }
     var paperCashAdjustmentReason by remember { mutableStateOf("Manual virtual capital adjustment") }
     var paperLoadedInitialCapital by remember { mutableStateOf<Double?>(null) }
-    val modelFile = remember(symbol, interval, horizon) {
-        File(context.filesDir, "models/" + symbol + "_" + interval + "_" + horizon + ".json")
+    val modelFile = remember(symbol, forecastInterval, horizon) {
+        File(context.filesDir, "models/" + symbol + "_" + forecastInterval + "_" + horizon + ".json")
     }
 
     suspend fun refreshMarket() {
@@ -185,7 +195,7 @@ private fun MoxApp() {
         state = MarketScreenState(symbol = symbol, interval = interval, isLoading = true)
         refreshMarket()
     }
-    LaunchedEffect(symbol, interval, horizon) {
+    LaunchedEffect(symbol, forecastInterval, horizon) {
         mobileBacktest = null
         backtestMessage = null
     }
@@ -343,19 +353,7 @@ private fun MoxApp() {
         }
     }
 
-    // Startup catch-up must not depend on opening the paper-trading page.
-    // The page-level trigger below remains as a retry path after connectivity returns.
-    LaunchedEffect(Unit) {
-        runCatching {
-            runOfflineReplayCatchUp()
-            refreshPaperState()
-        }.onFailure {
-            paperMessage = (if (isEnglish) "Offline settlement incomplete: " else "离线结算未完成：") +
-                (it.message ?: if (isEnglish) "Unknown error" else "未知错误")
-        }
-    }
-
-    LaunchedEffect(page, symbol, interval) {
+    LaunchedEffect(page, state.lastUpdated) {
         if (page == 1) newsItems = runCatching { localStore.loadNews() }.getOrDefault(emptyList())
         if (page == 4) {
             runCatching {
@@ -366,17 +364,22 @@ private fun MoxApp() {
             }
         }
         if (page == 3) {
-            runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
-            forecastHistory = runCatching { localStore.loadForecasts(symbol, interval) }.getOrDefault(emptyList())
+            runCatching { localStore.evaluateAllPendingForecasts() }
+            val firstPage = runCatching { localStore.loadForecastsPage(100) }.getOrDefault(emptyList())
+            forecastHistory = firstPage
+            forecastHistoryTotal = runCatching { localStore.forecastCount() }.getOrDefault(firstPage.size)
+            forecastHistoryCursorTime = firstPage.lastOrNull()?.sourceOpenTime ?: Long.MIN_VALUE
+            forecastHistoryCursorId = firstPage.lastOrNull()?.id ?: ""
+            hasMoreForecastHistory = firstPage.size == 100
         }
     }
-    LaunchedEffect(symbol, interval, horizon, page) {
+    LaunchedEffect(symbol, forecastInterval, horizon, page) {
         trainingMessage = null
         if (page == 2 || page == 4) {
             mobileForecast = null
             val asset = if (symbol.startsWith("BTC")) "BTC" else "ETH"
             val otherSymbol = if (symbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
-            val refreshDelay = when (interval) {
+            val refreshDelay = when (forecastInterval) {
                 "5m" -> 60_000L
                 "15m" -> 120_000L
                 "1h" -> 300_000L
@@ -387,8 +390,8 @@ private fun MoxApp() {
             do {
                 var refreshWarning: String? = null
                 if (page == 2) {
-                    val primaryRefresh = runCatching { repository.refresh(symbol, interval) }
-                    val pairedRefresh = runCatching { repository.refresh(otherSymbol, interval) }
+                    val primaryRefresh = runCatching { repository.refresh(symbol, forecastInterval) }
+                    val pairedRefresh = runCatching { repository.refresh(otherSymbol, forecastInterval) }
                     if (primaryRefresh.isFailure || pairedRefresh.isFailure) {
                         refreshWarning = if (isEnglish) {
                             "Live candle refresh incomplete; forecast uses only locally cached completed candles."
@@ -398,12 +401,12 @@ private fun MoxApp() {
                     }
                 }
                 val modelNow = System.currentTimeMillis()
-                val closedHistory = localStore.loadAllCandles(symbol, interval)
+                val closedHistory = localStore.loadAllCandles(symbol, forecastInterval)
                     .filter { it.closeTime < modelNow }
-                val pairedClosedHistory = localStore.loadAllCandles(otherSymbol, interval)
+                val pairedClosedHistory = localStore.loadAllCandles(otherSymbol, forecastInterval)
                     .filter { it.closeTime < modelNow }
-                runCatching { localStore.evaluatePendingForecasts(symbol, interval) }
-                val intervalMillis = when (interval) {
+                runCatching { localStore.evaluatePendingForecasts(symbol, forecastInterval) }
+                val intervalMillis = when (forecastInterval) {
                     "5m" -> 300_000L
                     "15m" -> 900_000L
                     "1h" -> 3_600_000L
@@ -447,13 +450,14 @@ private fun MoxApp() {
                 if (prediction != null) {
                     isRecordingForecast = true
                     try {
-                        val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
+                        val recordId = symbol + "_" + forecastInterval + "_" + horizon + "_" + prediction.sourceOpenTime
                         val inserted = withContext(Dispatchers.IO) {
                             localStore.saveForecast(ForecastRecord(
-                                recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
+                                recordId, symbol, forecastInterval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
                                 prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
                                 prediction.lowerPrice, prediction.upperPrice, prediction.signal,
-                                null, null, null, prediction.marketRegime, prediction.riskLevel
+                                null, null, null, prediction.marketRegime, prediction.riskLevel,
+                                        prediction.supportPrice, prediction.resistancePrice
                             ))
                         }
                         if (inserted) {
@@ -624,14 +628,10 @@ private fun MoxApp() {
                 NavigationBar(containerColor = Panel, contentColor = TextMain) {
                     NavigationBarItem(selected = page == 0, onClick = { page = 0 },
                         icon = { Icon(Icons.Default.ShowChart, null) }, label = { Text(if (isEnglish) "Market" else "行情") })
-                    NavigationBarItem(selected = page == 1, onClick = { page = 1 },
-                        icon = { Icon(Icons.Default.RssFeed, null) }, label = { Text(if (isEnglish) "News" else "新闻") })
                     NavigationBarItem(selected = page == 2, onClick = { page = 2 },
                         icon = { Icon(Icons.Default.Insights, null) }, label = { Text(if (isEnglish) "Forecast" else "预测") })
                     NavigationBarItem(selected = page == 3, onClick = { page = 3 },
                         icon = { Icon(Icons.Default.History, null) }, label = { Text(if (isEnglish) "History" else "记录") })
-                    NavigationBarItem(selected = page == 4, onClick = { page = 4 },
-                        icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text(if (isEnglish) "Paper" else "模拟") })
                     NavigationBarItem(selected = page == 5, onClick = { page = 5 },
                         icon = { Icon(Icons.Default.Settings, null) }, label = { Text(if (isEnglish) "Settings" else "设置") })
                 }
@@ -662,22 +662,27 @@ private fun MoxApp() {
                     }, modifier = Modifier.padding(padding)
                 )
                 2 -> ForecastPage(
-                    symbol = symbol, interval = interval, horizon = horizon, forecast = mobileForecast, isEnglish = isEnglish,
+                    symbol = symbol, interval = forecastInterval, horizon = horizon, forecast = mobileForecast, isEnglish = isEnglish,
                     isTraining = isTraining, isRecordingForecast = isRecordingForecast, trainingMessage = trainingMessage,
                     modelSaved = modelFile.isFile,
+                    onInterval = { next ->
+                        forecastInterval = next
+                        uiPreferences.edit().putString("forecast_interval", next).apply()
+                    },
                     onHorizon = { horizon = it },
                     onRecord = {
                         val prediction = mobileForecast
                         if (!isRecordingForecast && prediction != null) scope.launch {
                             isRecordingForecast = true
                             try {
-                                val recordId = symbol + "_" + interval + "_" + horizon + "_" + prediction.sourceOpenTime
+                                val recordId = symbol + "_" + forecastInterval + "_" + horizon + "_" + prediction.sourceOpenTime
                                 val inserted = withContext(Dispatchers.IO) {
                                     localStore.saveForecast(ForecastRecord(
-                                        recordId, symbol, interval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
+                                        recordId, symbol, forecastInterval, horizon, prediction.sourceOpenTime, prediction.sourcePrice,
                                         prediction.probabilityUp, prediction.expectedReturn, prediction.expectedPrice,
                                         prediction.lowerPrice, prediction.upperPrice, prediction.signal,
-                                        null, null, null, prediction.marketRegime, prediction.riskLevel
+                                        null, null, null, prediction.marketRegime, prediction.riskLevel,
+                                        prediction.supportPrice, prediction.resistancePrice
                                     ))
                                 }
                                 trainingMessage = if (inserted) {
@@ -696,7 +701,7 @@ private fun MoxApp() {
                     onTrain = {
                         if (!isTraining) scope.launch {
                             val trainSymbol = symbol
-                            val trainInterval = interval
+                            val trainInterval = forecastInterval
                             val trainHorizon = horizon
                             val trainModelFile = modelFile
                             isTraining = true
@@ -796,7 +801,7 @@ private fun MoxApp() {
                                 val preparationWarning = listOfNotNull(
                                     fundingWarning, oiWarning, cachedFundingWarning, cachedOiWarning, cachedNewsWarning
                                 ).joinToString(" ")
-                                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                                if (symbol == trainSymbol && forecastInterval == trainInterval && horizon == trainHorizon) {
                                     trainingMessage = (if (isEnglish) {
                                         "Data ready: " + history.size + " primary candles, " + otherHistory.size +
                                             " paired candles, " + funding.size + " funding events and " +
@@ -813,7 +818,7 @@ private fun MoxApp() {
                                 val prediction = withContext(Dispatchers.Default) {
                                     MobileQuantModel.predict(history, trainHorizon, trainModelFile, asset, funding, openInterest, archivedNews, otherHistory)
                                 }
-                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                if (symbol == trainSymbol && forecastInterval == trainInterval && horizon == trainHorizon) {
                                     mobileForecast = prediction
                                     val approved = result.edgeApproved && result.returnForecastApproved
                                     trainingMessage = if (isEnglish) {
@@ -839,7 +844,7 @@ private fun MoxApp() {
                                     }
                                 }
                             } catch (e: Exception) {
-                                if (symbol == trainSymbol && interval == trainInterval && horizon == trainHorizon) {
+                                if (symbol == trainSymbol && forecastInterval == trainInterval && horizon == trainHorizon) {
                                     trainingMessage = (if (isEnglish) "Training failed: " else "模型训练失败：") + (e.message ?: if (isEnglish) "not enough valid data" else "有效数据不足")
                                 }
                             } finally {
@@ -849,71 +854,26 @@ private fun MoxApp() {
                     }, modifier = Modifier.padding(padding)
                 )
                 3 -> HistoryPage(
-                    records = forecastHistory, paperTrades = paperTrades, selectedHorizon = horizon,
-                    backtest = mobileBacktest, isBacktesting = isBacktesting, isEnglish = isEnglish,
-                    backtestMessage = backtestMessage,
-                    onRunBacktest = {
-                        if (!isBacktesting) scope.launch {
-                            val testSymbol = symbol
-                            val testInterval = interval
-                            val testHorizon = horizon
-                            val testModelFile = modelFile
-                            // Snapshot Compose state on the UI coroutine before switching dispatchers.
-                            val testPaperSettings = paperSettings
-                            isBacktesting = true
-                            backtestMessage = if (isEnglish) "Running chronological holdout simulation..." else "正在运行按时间顺序的样本外回测..."
-                            try {
-                                val backtestNow = System.currentTimeMillis()
-                                val history = localStore.loadAllCandles(testSymbol, testInterval)
-                                    .filter { it.closeTime < backtestNow }
-                                val asset = if (testSymbol.startsWith("BTC")) "BTC" else "ETH"
-                                val otherSymbol = if (testSymbol.startsWith("BTC")) "ETHUSDT" else "BTCUSDT"
-                                val otherHistory = localStore.loadAllCandles(otherSymbol, testInterval)
-                                    .filter { it.closeTime < backtestNow }
-                                val markHistory = if (history.isEmpty()) emptyList() else {
-                                    localStore.loadMarkPriceCandles(
-                                        testSymbol, testInterval,
-                                        history.first().openTime, history.last().closeTime
-                                    )
-                                }
-                                val funding = localStore.loadFunding(testSymbol)
-                                val openInterest = localStore.loadOpenInterest(testSymbol, "1h")
-                                val archivedNews = localStore.loadNews()
-                                val result = withContext(Dispatchers.Default) {
-                                    MobileQuantModel.backtest(
-                                        history, testHorizon, testModelFile, asset,
-                                        funding, openInterest, archivedNews, otherHistory,
-                                        openFeeBps = testPaperSettings.openFeeRate * 10_000.0,
-                                        closeFeeBps = testPaperSettings.closeFeeRate * 10_000.0,
-                                        markPriceCandles = markHistory,
-                                        feesEnabled = testPaperSettings.feesEnabled,
-                                        positionFraction = testPaperSettings.positionFraction,
-                                        leverage = testPaperSettings.leverage,
-                                        stopLossPercent = testPaperSettings.stopLossPercent,
-                                        maintenanceMarginRate = testPaperSettings.toPaperRiskConfig().maintenanceMarginRate,
-                                        liquidationFeeRate = testPaperSettings.toPaperRiskConfig().liquidationFeeRate,
-                                        maintenanceMarginTiers = testPaperSettings.toPaperRiskConfig().maintenanceMarginTiers
-                                    )
-                                }
-                                if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
-                                    mobileBacktest = result
-                                    backtestMessage = if (result == null) {
-                                        if (isEnglish) "Train a local model and sync complete paired trade/mark-price candles plus funding history for the full holdout window."
-                                        else "请先训练本地模型，并同步完整的成交价/标记价格配对K线及覆盖样本外区间的资金费率历史。"
-                                    } else {
-                                        if (isEnglish) "Holdout simulation completed using " + result.trades + " trades."
-                                        else "样本外模拟完成，共模拟 " + result.trades + " 笔交易。"
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                if (symbol == testSymbol && interval == testInterval && horizon == testHorizon) {
-                                    backtestMessage = (if (isEnglish) "Backtest failed: " else "回测失败：") + (e.message ?: if (isEnglish) "unknown error" else "未知错误")
-                                }
-                            } finally {
-                                isBacktesting = false
+                    records = forecastHistory,
+                    totalRecords = forecastHistoryTotal,
+                    hasMoreRecords = hasMoreForecastHistory,
+                    isLoadingMore = isLoadingMoreForecastHistory,
+                    onLoadMore = {
+                        if (hasMoreForecastHistory && !isLoadingMoreForecastHistory) scope.launch {
+                            isLoadingMoreForecastHistory = true
+                            val nextPage = runCatching {
+                                localStore.loadForecastsBefore(forecastHistoryCursorTime, forecastHistoryCursorId, 100)
+                            }.getOrDefault(emptyList())
+                            forecastHistory = forecastHistory + nextPage
+                            nextPage.lastOrNull()?.let { last ->
+                                forecastHistoryCursorTime = last.sourceOpenTime
+                                forecastHistoryCursorId = last.id
                             }
+                            hasMoreForecastHistory = nextPage.size == 100
+                            isLoadingMoreForecastHistory = false
                         }
-                    }, modifier = Modifier.padding(padding)
+                    },
+                    isEnglish = isEnglish, modifier = Modifier.padding(padding)
                 )
                 4 -> PaperTradingPage(
                     account = paperAccount, summary = paperSummary, settings = paperSettings, isEnglish = isEnglish,
@@ -2155,6 +2115,7 @@ private fun ForecastPage(
     isRecordingForecast: Boolean = false,
     trainingMessage: String?,
     modelSaved: Boolean = false,
+    onInterval: (String) -> Unit,
     onHorizon: (Int) -> Unit,
     onRecord: () -> Unit,
     onTrain: () -> Unit,
@@ -2182,6 +2143,7 @@ private fun ForecastPage(
             86_400_000L
         ).toInt() + 2
     var showTechnicalDetails by remember(symbol, interval, horizon) { mutableStateOf(false) }
+    var showModelNotes by remember(symbol, interval, horizon) { mutableStateOf(false) }
     val intervalReadable = readableInterval(interval, isEnglish)
     val selectedForecastDuration = readableDuration(intervalMillis * horizon, isEnglish)
     LaunchedEffect(symbol, interval, isTraining) {
@@ -2195,6 +2157,18 @@ private fun ForecastPage(
         Text(if (isEnglish) "Price forecast" else "走势预测", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(5.dp))
         Text(symbol + " · " + interval + (if (isEnglish) " · local training on this phone" else " · 在本机训练模型"), color = TextMuted, fontSize = 10.sp)
+        Spacer(Modifier.height(10.dp))
+        Text(if (isEnglish) "Candle interval" else "K线周期", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("5m", "15m", "1h", "4h", "1d").forEach { value ->
+                Surface(onClick = { onInterval(value) }, color = if (interval == value) Gold else Panel,
+                    shape = RoundedCornerShape(7.dp)) {
+                    Text(value, Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        color = if (interval == value) Bg else TextMain, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "How far ahead should the model look?" else "预测要看多远？", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         Text(
@@ -2226,21 +2200,11 @@ private fun ForecastPage(
             color = Gold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.height(12.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(10.dp)) {
-            Column(Modifier.padding(13.dp)) {
-                Text(if (isEnglish) "Local market data" else "本地行情数据", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(5.dp))
-                Text(candleCount.toString() + (if (isEnglish) " " else " 根 ") + symbol + (if (isEnglish) " candles cached" else " 已缓存K线"), color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(pairedCandleCount.toString() + (if (isEnglish) " " else " 根 ") + otherSymbol + (if (isEnglish) " paired candles cached" else " 配对K线已缓存"), color = TextMuted, fontSize = 11.sp)
-                Text(if (isEnglish) "The app checks both BTC and ETH histories, repairs missing or outdated candle data, then trains on this phone. At least " + minimumTrainingCandles + " continuous candles are needed for this forecast setting (about " + requiredHistoryDays + " days)." else "程序会检查 BTC 和 ETH 两组历史数据，自动补齐数量不足、时间断档或过期的K线，再在本机训练。当前设置至少需要 " + minimumTrainingCandles + " 根连续K线，约 " + requiredHistoryDays + " 天。",
-                    color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
-                Text(
-                    if (isEnglish) "Funding and open-interest history enrich the model but are not hard prerequisites for training. Missing open interest keeps directional signals gated until fresh data is available."
-                    else "资金费率和持仓量历史用于增强模型，不是训练的硬性前置条件。缺少最新持仓量时，模型仍可训练，但方向性信号会保持安全门关闭。",
-                    color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
-                )
-            }
-        }
+        Text(
+            if (isEnglish) "First run prepares the required history automatically. Later forecasts use the saved local model."
+            else "首次使用会自动准备历史数据；之后可直接使用本机模型生成新预测。",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp
+        )
         Spacer(Modifier.height(10.dp))
         Button(onClick = onTrain, enabled = !isTraining,
             modifier = Modifier.fillMaxWidth(),
@@ -2274,23 +2238,40 @@ private fun ForecastPage(
                         }, fontSize = 17.sp, fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(5.dp))
-                    val sourceTime = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-                        .format(java.util.Date(forecast.sourceOpenTime))
+                    val timelineFormat = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                    val sourceCloseTime = forecast.sourceOpenTime + intervalMillis - 1L
+                    val evaluationTime = sourceCloseTime + intervalMillis * horizon
+                    val sourceTime = timelineFormat.format(java.util.Date(sourceCloseTime))
+                    val targetTime = timelineFormat.format(java.util.Date(evaluationTime))
                     Text(
-                        if (isEnglish) "Timeline: last completed candle at $sourceTime → estimate about $selectedForecastDuration ahead ($horizon candles)."
-                        else "预测时间线：起点为 $sourceTime 的最近已收盘K线 → 向后 $horizon 根，约 $selectedForecastDuration。",
+                        if (isEnglish) "Starts after candle close $sourceTime · target close $targetTime ($horizon × $intervalReadable = $selectedForecastDuration)."
+                        else "预测起点：$sourceTime 收盘后 · 预计评估：$targetTime（$horizon 根 × $intervalReadable = $selectedForecastDuration）。",
                         color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard(if (isEnglish) "MODEL P(UP)" else "模型上涨概率", String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100), Modifier.weight(1f))
-                        MetricCard(if (isEnglish) "EXPECTED RETURN" else "预期收益率", String.format(Locale.US, "%+.3f%%", forecast.expectedReturn * 100), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "UP PROBABILITY" else "上涨概率", String.format(Locale.US, "%.1f%%", forecast.probabilityUp * 100), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "DOWN PROBABILITY" else "下跌概率", String.format(Locale.US, "%.1f%%", (1.0 - forecast.probabilityUp) * 100), Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MetricCard(if (isEnglish) "EXPECTED PRICE" else "预期价格", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
-                        MetricCard(if (isEnglish) "HOLDOUT ACCURACY" else "样本外准确率", String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "REFERENCE PRICE" else "当前参考价", "$" + formatPrice(forecast.sourcePrice), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "TARGET PRICE" else "预测目标价", "$" + formatPrice(forecast.expectedPrice), Modifier.weight(1f))
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard(if (isEnglish) "TARGET RANGE" else "目标价格区间", "$" + formatPrice(forecast.lowerPrice) + " – $" + formatPrice(forecast.upperPrice), Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "SUPPORT" else "支撑位", forecast.supportPrice?.let { "$" + formatPrice(it) } ?: if (isEnglish) "Unavailable" else "暂不可用", Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricCard(if (isEnglish) "RESISTANCE" else "压力位", forecast.resistancePrice?.let { "$" + formatPrice(it) } ?: if (isEnglish) "Unavailable" else "暂不可用", Modifier.weight(1f))
+                        MetricCard(if (isEnglish) "HORIZON" else "预测跨度", "$horizon × $intervalReadable", Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text((if (isEnglish) "Historical holdout accuracy: " else "历史样本外准确率：") +
+                        String.format(Locale.US, "%.1f%%", forecast.holdoutAccuracy * 100),
+                        color = TextMuted, fontSize = 10.sp)
                     TextButton(onClick = { showTechnicalDetails = !showTechnicalDetails }) {
                         Text(
                             if (showTechnicalDetails) {
@@ -2352,11 +2333,16 @@ private fun ForecastPage(
                     }
                 }
             }
-            if (forecast != null) {
+            if (forecast != null &&
+                (trainingMessage?.contains("未能写入准确率历史") == true ||
+                    trainingMessage?.contains("预测保存失败") == true ||
+                    trainingMessage?.contains("could not be saved", ignoreCase = true) == true ||
+                    trainingMessage?.contains("could not save", ignoreCase = true) == true)
+            ) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = onRecord, enabled = !isRecordingForecast, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold)) {
-                    Text(if (isRecordingForecast) { if (isEnglish) "SAVING..." else "正在保存..." } else { if (isEnglish) "RETRY SAVING THIS FORECAST" else "重试保存当前预测" }, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    Text(if (isRecordingForecast) { if (isEnglish) "SAVING..." else "正在保存..." } else { if (isEnglish) "RETRY SAVE" else "重试保存" }, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                 }
             }
         } else {
@@ -2373,10 +2359,26 @@ private fun ForecastPage(
                 )
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Text(if (isEnglish) "MODEL LIMITATIONS" else "模型限制", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        Text(if (isEnglish) "This first mobile model is a lightweight regularized logistic / linear baseline trained locally from technical, derivatives, news and cross-asset features. Direction probabilities are calibrated on a separate chronological slice. A directional signal requires both the validation slice and untouched later holdout to beat their majority-direction and Brier baselines, with balanced accuracy above chance; otherwise the app keeps NO EDGE. A separate lightweight market-context filter also suppresses bias during extreme volatility, an opposing EMA trend or proximity to a prior swing barrier. These filters are descriptive risk controls, not evidence that a trade will succeed. Calibration is not a guarantee. This is not the same ensemble as the Python research pipeline and is not a trading instruction." else "首版手机模型采用轻量正则化逻辑回归/线性基线，在本机使用技术指标、衍生品、新闻和跨资产特征训练。方向概率通过独立时间切片进行校准。只有验证集和后续未参与训练的样本外数据均优于多数方向及 Brier 基线，且平衡准确率高于随机水平，才允许产生方向信号；否则显示 NO EDGE。另有市场环境过滤器，在极端波动、EMA 趋势冲突或接近前期摆动阻力/支撑时抑制信号。这些过滤器仅用于描述风险，不代表交易一定成功。概率校准不构成保证。本模型不同于 Python 研究流水线中的集成模型，也不是交易建议。",
-            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
+        Spacer(Modifier.height(10.dp))
+        Text(
+            if (isEnglish) "Probabilities are model estimates, not profit probabilities. If evidence is insufficient, the result stays NO EDGE."
+            else "概率是模型估计，不是盈利概率；证据不足时会显示「观望」，不会强行预测。",
+            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
+        )
+        TextButton(onClick = { showModelNotes = !showModelNotes }) {
+            Text(if (showModelNotes) {
+                if (isEnglish) "Hide model notes" else "收起模型说明"
+            } else {
+                if (isEnglish) "How to read this forecast" else "如何理解这张预测卡"
+            }, color = Gold, fontSize = 10.sp)
+        }
+        if (showModelNotes) {
+            Text(
+                if (isEnglish) "The model is trained locally from historical market data. Direction probabilities are calibrated estimates. Support and resistance are shown only when valid market structure is available. The target range is a model estimate and may not be reached."
+                else "模型使用本机历史行情训练。上涨和下跌概率是经过校准的估计值；只有市场结构数据有效时才显示支撑位和压力位。目标区间是模型估计，不代表价格一定会到达。",
+                color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp
+            )
+        }
     }
 }
 
@@ -2484,30 +2486,45 @@ private data class ConfidenceForecastStats(
     val accuracyInterval: Pair<Double, Double>?
 )
 
+private data class ForecastGroupSummary(
+    val symbol: String,
+    val interval: String,
+    val horizon: Int,
+    val independentCount: Int,
+    val directionAccuracy: Double?,
+    val rangeCount: Int,
+    val rangeHitRate: Double?
+)
+
 @Composable
 private fun HistoryPage(
     records: List<ForecastRecord>,
-    paperTrades: List<PaperTrade>,
-    selectedHorizon: Int,
-    backtest: MobileBacktestResult?,
-    isBacktesting: Boolean,
-    backtestMessage: String?,
-    onRunBacktest: () -> Unit,
+    totalRecords: Int,
+    hasMoreRecords: Boolean,
+    isLoadingMore: Boolean,
+    onLoadMore: () -> Unit,
     isEnglish: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var assetFilter by remember { mutableStateOf("ALL") }
+    var intervalFilter by remember { mutableStateOf("ALL") }
     var statusFilter by remember { mutableStateOf("ALL") }
-    var horizonFilter by remember(selectedHorizon) { mutableIntStateOf(selectedHorizon) }
-    val horizonRecords = records.filter { it.horizon == horizonFilter }
+    var horizonFilter by remember { mutableIntStateOf(0) }
+    val intervalRecords = records.filter { intervalFilter == "ALL" || it.interval == intervalFilter }
+    val horizonRecords = intervalRecords.filter { horizonFilter == 0 || it.horizon == horizonFilter }
+    val metricRecords = horizonRecords.filter { assetFilter == "ALL" || it.symbol.startsWith(assetFilter) }
     val visibleRecords = horizonRecords.filter { record ->
         (assetFilter == "ALL" || record.symbol.startsWith(assetFilter)) &&
             (statusFilter == "ALL" ||
-                (statusFilter == "PENDING" && (record.actualReturn == null || record.actualDirection == null)) ||
-                (statusFilter == "EVALUATED" && record.actualReturn != null && record.actualDirection != null))
+                (statusFilter == "PENDING" && record.evaluatedAt == null) ||
+                (statusFilter == "EVALUATED" && record.evaluatedAt != null))
     }
-    val evaluatedCandidates = horizonRecords.filter { it.actualReturn != null && it.actualDirection != null }
-    val intervalMillisForStats = when (horizonRecords.firstOrNull()?.interval) {
+    // Aggregate metrics are only shown for one exact interval × horizon selection.
+    // The all-period view below reports each symbol/interval/horizon group separately.
+    val evaluatedCandidates = if (intervalFilter != "ALL" && horizonFilter > 0) {
+        metricRecords.filter { it.actualReturn != null && it.actualDirection != null && it.actualDirection in 0..1 }
+    } else emptyList()
+    val intervalMillisForStats = when (intervalFilter) {
         "5m" -> 300_000L
         "15m" -> 900_000L
         "1h" -> 3_600_000L
@@ -2515,11 +2532,8 @@ private fun HistoryPage(
         "1d" -> 86_400_000L
         else -> 0L
     }
-    // Forecasts for H candles overlap the next H-1 outcome windows.
-    // Count only non-overlapping live windows to avoid overstating evidence.
+    // Non-overlapping windows are calculated independently for each asset.
     val independentSpacingMillis = (intervalMillisForStats * horizonFilter).coerceAtLeast(1L)
-    // Apply the non-overlap rule independently per asset. A BTC forecast must
-    // never suppress an ETH forecast merely because both share the same candle time.
     val evaluated = evaluatedCandidates.groupBy { it.symbol }.toSortedMap().values.flatMap { assetRecords ->
         buildList {
             var nextAllowedSourceTime = Long.MIN_VALUE
@@ -2531,6 +2545,39 @@ private fun HistoryPage(
             }
         }
     }
+    val groupedPerformance = metricRecords.groupBy { Triple(it.symbol, it.interval, it.horizon) }
+        .entries.sortedWith(compareBy({ it.key.first }, { it.key.second }, { it.key.third }))
+        .map { (key, groupRecords) ->
+            val groupIntervalMillis = when (key.second) {
+                "5m" -> 300_000L
+                "15m" -> 900_000L
+                "1h" -> 3_600_000L
+                "4h" -> 14_400_000L
+                "1d" -> 86_400_000L
+                else -> 0L
+            }
+            val independentGroup = buildList {
+                var nextAllowed = Long.MIN_VALUE
+                groupRecords.filter { it.actualReturn != null && it.actualDirection != null && it.actualDirection in 0..1 }
+                    .sortedBy { it.sourceOpenTime }.forEach { record ->
+                        if (record.sourceOpenTime >= nextAllowed) {
+                            add(record)
+                            nextAllowed = record.sourceOpenTime + (groupIntervalMillis * key.third).coerceAtLeast(1L)
+                        }
+                    }
+            }
+            val accuracy = if (independentGroup.isEmpty()) null else independentGroup.count {
+                (it.probabilityUp >= .5) == (it.actualDirection == 1)
+            }.toDouble() / independentGroup.size
+            val rangeRows = groupRecords.filter {
+                it.actualReturn != null && it.sourcePrice > 0.0 && it.lowerPrice > 0.0 && it.upperPrice >= it.lowerPrice
+            }
+            val rangeHit = if (rangeRows.isEmpty()) null else rangeRows.count {
+                val actualPrice = it.sourcePrice * (1.0 + it.actualReturn!!)
+                actualPrice.isFinite() && actualPrice in it.lowerPrice..it.upperPrice
+            }.toDouble() / rangeRows.size
+            ForecastGroupSummary(key.first, key.second, key.third, independentGroup.size, accuracy, rangeRows.size, rangeHit)
+        }
     val accuracy = if (evaluated.isEmpty()) null else evaluated.count {
         (it.probabilityUp >= .5) == (it.actualDirection == 1)
     }.toDouble() / evaluated.size
@@ -2665,25 +2712,65 @@ private fun HistoryPage(
         Text(if (isEnglish) "Evaluate each horizon separately" else "按预测跨度分别统计，避免不同周期混算",
             color = TextMuted, fontSize = 10.sp)
         Spacer(Modifier.height(6.dp))
+        Text(if (isEnglish) "Candle interval" else "K线周期", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(5.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(1, 4, 12, 24, 48).forEach { value ->
+            listOf("ALL", "5m", "15m", "1h", "4h", "1d").forEach { value ->
+                Surface(onClick = { intervalFilter = value }, color = if (intervalFilter == value) Gold else Panel,
+                    shape = RoundedCornerShape(6.dp)) {
+                    Text(if (value == "ALL") { if (isEnglish) "All" else "全部" } else value,
+                        Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                        color = if (intervalFilter == value) Bg else TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(if (isEnglish) "Forecast horizon" else "预测跨度", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(5.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0, 1, 4, 12, 24, 48).forEach { value ->
                 Surface(
                     onClick = { horizonFilter = value },
                     color = if (horizonFilter == value) Gold else Panel,
                     shape = RoundedCornerShape(6.dp)
                 ) {
-                    Text(value.toString() + (if (isEnglish) " bars" else "根"),
+                    Text(if (value == 0) { if (isEnglish) "All" else "全部" } else value.toString() + (if (isEnglish) " bars" else "根"),
                         Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         color = if (horizonFilter == value) Bg else TextMuted,
                         fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
-        Text((if (isEnglish) "Showing " else "当前跨度记录 ") + horizonRecords.size +
-            (if (isEnglish) " forecasts" else " 条"),
+        Text((if (isEnglish) "Showing " else "当前显示 ") + visibleRecords.size +
+            (if (isEnglish) " of " else " 条筛选结果 / 共 ") + totalRecords +
+            (if (isEnglish) " total · loaded " else " 条总记录 · 已加载 ") + records.size,
             color = TextMuted, fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp, bottom = 8.dp))
+        Text(if (isEnglish) "Statistics use the currently loaded history; load more to expand the sample." else "统计基于当前已加载记录；继续加载可扩大样本范围。",
+            color = TextMuted, fontSize = 8.sp, modifier = Modifier.padding(bottom = 6.dp))
+        if (groupedPerformance.isNotEmpty()) {
+            Text(if (isEnglish) "Accuracy by independent group" else "分周期独立统计", color = Gold,
+                fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            groupedPerformance.forEach { summary ->
+                Card(colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(summary.symbol + " · " + summary.interval + " × " + summary.horizon +
+                            (if (isEnglish) " bars" else " 根"), color = TextMain, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text((if (isEnglish) "Independent directional N=" else "独立方向样本 N=") + summary.independentCount +
+                            " · " + (if (isEnglish) "accuracy " else "方向准确率 ") +
+                            (summary.directionAccuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—"),
+                            color = TextMuted, fontSize = 9.sp)
+                        Text((if (isEnglish) "Target-range hit " else "目标区间命中率 ") +
+                            (summary.rangeHitRate?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—") +
+                            " · " + (if (isEnglish) "N=" else "样本 ") + summary.rangeCount,
+                            color = TextMuted, fontSize = 9.sp)
+                    }
+                }
+            }
+        }
+        if (intervalFilter != "ALL" && horizonFilter > 0) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard(if (isEnglish) "RECORDED" else "已记录", records.size.toString(), Modifier.weight(1f))
+            MetricCard(if (isEnglish) "RECORDED" else "已记录", metricRecords.size.toString(), Modifier.weight(1f))
             MetricCard(if (isEnglish) "INDEPENDENT N" else "独立样本", evaluated.size.toString(), Modifier.weight(1f))
             MetricCard(if (isEnglish) "DIRECTION ACC." else "方向准确率", accuracy?.let { String.format(Locale.US, "%.1f%%", it * 100) } ?: "—", Modifier.weight(1f))
         }
@@ -2889,47 +2976,6 @@ private fun HistoryPage(
         }
         Text(if (isEnglish) "All live metrics use fully closed target candles and non-overlapping outcome windows. Regime groups are diagnostics, not separate model approvals; groups under 30 samples are especially unstable. Balanced accuracy is unavailable when a group contains only one outcome class. Reliability compares mean predicted P(up) with observed up frequency. The 95% Wilson interval describes uncertainty in the observed rate, not future performance. Non-overlapping windows reduce overlap but cannot remove market serial dependence. Calibration gap is the sample-weighted absolute gap across probability bins." else "所有实时指标只统计目标K线已收盘且结果窗口互不重叠的样本。市场状态分组仅作诊断，不代表该状态下模型单独获批；少于30条样本的分组尤其不稳定。若某组只有单一方向结果，则无法计算平衡准确率。概率可靠性比较平均预测上涨概率与实际上涨比例。95% Wilson 区间描述实际比例的不确定性，不代表未来表现保证。非重叠窗口只能减少重叠，无法消除市场序列相关性。校准偏差为各概率区间绝对偏差的样本加权平均.",
             color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp)
-        Spacer(Modifier.height(14.dp))
-        Text(if (isEnglish) "Out-of-sample backtest" else "模型样本外回测", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(7.dp))
-        Button(onClick = onRunBacktest, enabled = !isBacktesting,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Bg)) {
-            if (isBacktesting) CircularProgressIndicator(Modifier.size(15.dp), color = Bg, strokeWidth = 2.dp)
-            else Icon(Icons.Default.BarChart, null, Modifier.size(16.dp))
-            Spacer(Modifier.width(7.dp))
-            Text(if (isEnglish) "RUN CHRONOLOGICAL HOLDOUT BACKTEST" else "运行按时间顺序的样本外回测", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        }
-        if (backtestMessage != null) {
-            Spacer(Modifier.height(7.dp))
-            Text(backtestMessage, color = TextMuted, fontSize = 10.sp)
-        }
-        if (backtest != null) {
-            Spacer(Modifier.height(9.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard(if (isEnglish) "TRADES" else "交易次数", backtest.trades.toString(), Modifier.weight(1f))
-                MetricCard(if (isEnglish) "TOTAL RETURN" else "总收益率", String.format(Locale.US, "%+.2f%%", backtest.totalReturn * 100), Modifier.weight(1f))
-                MetricCard(if (isEnglish) "MAX DRAWDOWN" else "最大回撤", String.format(Locale.US, "%.2f%%", backtest.maxDrawdown * 100), Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard(if (isEnglish) "WIN RATE" else "胜率", String.format(Locale.US, "%.1f%%", backtest.winRate * 100), Modifier.weight(1f))
-                MetricCard(if (isEnglish) "PROFIT FACTOR" else "盈亏比", String.format(Locale.US, "%.2f", backtest.profitFactor), Modifier.weight(1f))
-                MetricCard(if (isEnglish) "TRADE SHARPE" else "交易夏普比率", String.format(Locale.US, "%.2f", backtest.sharpe), Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard(if (isEnglish) "STOP LOSSES" else "止损次数", backtest.stopLosses.toString(), Modifier.weight(1f))
-                MetricCard(if (isEnglish) "LIQUIDATIONS" else "强平次数", backtest.liquidations.toString(), Modifier.weight(1f))
-                MetricCard(if (isEnglish) "FEES / INITIAL" else "手续费/初始权益", String.format(Locale.US, "%.2f%%", backtest.feesPaidPctOfInitialEquity), Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard(if (isEnglish) "NET FUNDING / INITIAL" else "净资金费/初始权益", String.format(Locale.US, "%+.2f%%", backtest.fundingNetCostPctOfInitialEquity), Modifier.weight(1f))
-                Spacer(Modifier.weight(2f))
-            }
-            Text(if (isEnglish) { if (backtest.edgeApproved) "Model passed independent direction and return-forecast approval gates." else "Model did not pass both independent approval gates; no directional positions were simulated." } else { if (backtest.edgeApproved) "模型通过方向预测与收益预测的独立审批门槛。" else "模型未同时通过方向与收益预测审批，因此没有模拟方向性仓位。" },
-                color = if (backtest.edgeApproved) Up else Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 7.dp))
         }
         Spacer(Modifier.height(14.dp))
         Text(if (isEnglish) "Forecast records" else "历史预测记录", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -2968,7 +3014,8 @@ private fun HistoryPage(
         }
         Text(
             (if (isEnglish) "Showing " else "当前显示 ") + visibleRecords.size +
-                (if (isEnglish) " of " else " / 共 ") + records.size,
+                (if (isEnglish) " of " else " 条筛选结果 / 共 ") + totalRecords +
+                (if (isEnglish) " total · loaded " else " 条总记录 · 已加载 ") + records.size,
             color = TextMuted, fontSize = 9.sp, modifier = Modifier.padding(vertical = 6.dp)
         )
         if (records.isEmpty()) {
@@ -2982,80 +3029,67 @@ private fun HistoryPage(
                     Modifier.padding(16.dp), color = TextMuted, fontSize = 12.sp)
             }
         } else {
-            visibleRecords.take(60).forEach { record ->
+            visibleRecords.forEach { record ->
                 Card(colors = CardDefaults.cardColors(containerColor = Panel),
                     shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 7.dp)) {
                     Column(Modifier.padding(11.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(record.signal.replace("_", " "), color = when (record.signal) {
-                                "BULLISH_BIAS" -> Up
-                                "BEARISH_BIAS" -> Down
-                                else -> Gold
-                            }, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(record.symbol.removeSuffix("USDT") + " · " + record.interval + " × " + record.horizon +
+                                (if (isEnglish) " bars" else " 根"), color = TextMain, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
-                            Text(if (isEnglish) { if (record.actualReturn == null) "PENDING" else "EVALUATED" } else { if (record.actualReturn == null) "待评估" else "已评估" },
-                                color = if (record.actualReturn == null) TextMuted else Up, fontSize = 8.sp)
+                            Text(if (isEnglish) { if (record.evaluatedAt == null) "PENDING" else "EVALUATED" } else { if (record.evaluatedAt == null) "待评估" else "已评估" },
+                                color = if (record.evaluatedAt == null) TextMuted else if (record.actualDirection == 2) Gold else Up, fontSize = 8.sp)
                         }
+                        Spacer(Modifier.height(4.dp))
+                        Text(record.signal.replace("_", " "), color = when (record.signal) {
+                            "BULLISH_BIAS" -> Up
+                            "BEARISH_BIAS" -> Down
+                            else -> Gold
+                        }, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(5.dp))
-                        Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-                            .format(java.util.Date(record.sourceOpenTime)) + " · " + record.interval +
-                            (if (isEnglish) " · horizon " else " · 预测跨度 ") + record.horizon, color = TextMuted, fontSize = 9.sp)
-                        Text((if (isEnglish) "P(up) " else "上涨概率 ") + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
-                            (if (isEnglish) " · expected " else " · 预期 ") + String.format(Locale.US, "%+.3f%%", record.expectedReturn * 100) +
-                            (record.actualReturn?.let { (if (isEnglish) " · actual " else " · 实际 ") + String.format(Locale.US, "%+.3f%%", it * 100) } ?: ""),
+                        val recordIntervalMillis = when (record.interval) {
+                            "5m" -> 300_000L
+                            "15m" -> 900_000L
+                            "1h" -> 3_600_000L
+                            "4h" -> 14_400_000L
+                            "1d" -> 86_400_000L
+                            else -> 0L
+                        }
+                        val recordStart = record.sourceOpenTime + recordIntervalMillis - 1L
+                        val recordExpiry = recordStart + recordIntervalMillis * record.horizon
+                        val timelineFormat = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                        Text((if (isEnglish) "Start " else "起点 ") + timelineFormat.format(java.util.Date(recordStart)) +
+                            (if (isEnglish) " · target " else " · 预计评估 ") +
+                            if (recordIntervalMillis > 0L) timelineFormat.format(java.util.Date(recordExpiry)) else "—",
+                            color = TextMuted, fontSize = 9.sp)
+                        Text((if (isEnglish) "Up " else "上涨 ") + String.format(Locale.US, "%.1f%%", record.probabilityUp * 100) +
+                            (if (isEnglish) " · Down " else " · 下跌 ") + String.format(Locale.US, "%.1f%%", (1.0 - record.probabilityUp) * 100) +
+                            (if (isEnglish) " · target " else " · 目标价 ") + "$" + formatPrice(record.expectedPrice) +
+                            (record.actualReturn?.let { (if (isEnglish) " · actual " else " · 实际 ") + String.format(Locale.US, "%+.2f%%", it * 100) } ?: ""),
                             color = TextMain, fontSize = 10.sp)
+                        Text((if (isEnglish) "Support " else "支撑 ") +
+                            (record.supportPrice?.let { "$" + formatPrice(it) } ?: "—") +
+                            (if (isEnglish) " · Resistance " else " · 压力 ") +
+                            (record.resistancePrice?.let { "$" + formatPrice(it) } ?: "—") +
+                            (if (isEnglish) " · target range " else " · 目标区间 ") +
+                            "$" + formatPrice(record.lowerPrice) + " – $" + formatPrice(record.upperPrice),
+                            color = TextMuted, fontSize = 9.sp)
                     }
                 }
+            }
+        }
+        if (hasMoreRecords || isLoadingMore) {
+            OutlinedButton(onClick = onLoadMore, enabled = !isLoadingMore,
+                modifier = Modifier.fillMaxWidth()) {
+                if (isLoadingMore) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                else Text(if (isEnglish) "LOAD MORE HISTORY" else "加载更多历史记录", fontSize = 10.sp)
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(if (isEnglish) "Backtest assumptions: next-bar close entry; exit at the horizon close or earlier mark-price stop/liquidation event; configured position fraction and leverage; current entry/exit fee settings; a 4 bps assumed round-trip spread; and archived funding events settled in candle-event order. Isolated-margin loss caps, intrabar risk exits and optional maintenance tiers are modeled. Fee and net-funding totals are shown as percentages of starting equity. This remains a historical approximation, not an exact exchange or live-ledger replay: historical bid/ask spread and full market impact are unavailable." else "回测假设：下一根K线收盘入场；到达预测跨度或更早触发标记价格止损/强平时退出；使用当前仓位比例、杠杆、开平仓手续费设置、假设双边总价差4 bps及已存档资金费事件，并按K线事件顺序结算。已模拟逐仓亏损上限、盘中风险退出及可选维持保证金档位。手续费与净资金费按初始权益百分比展示。这仍是历史数据近似模拟，不等同于交易所撮合或实时账本逐事件回放；历史买卖价差不可得，4 bps是固定假设而非实测价差，完整市场冲击也未模拟。",
-            color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp)
         Text(if (isEnglish) "Only forecasts with an exact future candle match are evaluated. Missing candle intervals remain pending rather than being assigned a fabricated outcome." else "只有找到精确匹配的未来K线时才会评估预测。缺失K线区间会保持待评估，不会伪造结果。",
             color = TextMuted, fontSize = 10.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp))
-        Spacer(Modifier.height(18.dp))
-        Text(if (isEnglish) "Paper-trading fill history" else "模拟交易成交历史",
-            color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        Text(
-            if (isEnglish) "Latest " + paperTrades.size + " fills loaded from the local ledger. Per-fill PnL is after that fill's fee; position-cycle funding is shown separately in the paper account summary."
-            else "以下为本地账本最近 " + paperTrades.size + " 笔成交。逐笔盈亏已扣该笔手续费；资金费按完整持仓周期归集，并在模拟账户总览中单独显示。",
-            color = TextMuted, fontSize = 9.sp, lineHeight = 14.sp
-        )
-        if (paperTrades.isEmpty()) {
-            Text(if (isEnglish) "No paper fills recorded yet." else "暂无模拟成交记录。",
-                color = TextMuted, fontSize = 10.sp, modifier = Modifier.padding(vertical = 8.dp))
-        } else {
-            paperTrades.forEach { trade ->
-                Column(
-                    Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(trade.symbol + " · " + trade.side,
-                            color = if (trade.side == "BUY") Up else Down,
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.weight(1f))
-                        Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-                            .format(java.util.Date(trade.createdAt)),
-                            color = TextMuted, fontSize = 8.sp)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(formatPrice(trade.price) + " × " +
-                            String.format(Locale.US, "%.6f", trade.quantity),
-                            color = TextMuted, fontSize = 9.sp)
-                        Text((if (isEnglish) "After-fee PnL " else "扣手续费后盈亏 ") +
-                            String.format(Locale.US, "%+.3f", trade.realizedPnl - trade.fee),
-                            color = TextMain, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text((if (isEnglish) "Fee " else "手续费 ") +
-                        String.format(Locale.US, "%.4f", trade.fee) +
-                        (if (trade.signal.isBlank()) "" else " · " + trade.signal),
-                        color = TextMuted, fontSize = 8.sp)
-                }
-                Spacer(Modifier.height(5.dp))
-            }
-        }
-    }
+
+}
 }
 
 @Composable
@@ -3172,4 +3206,5 @@ private fun compact(value: Double): String = when {
     value >= 1_000_000 -> String.format(Locale.US, "%.2fM", value / 1_000_000)
     value >= 1_000 -> String.format(Locale.US, "%.2fK", value / 1_000)
     else -> String.format(Locale.US, "%.2f", value)
+    }
 }
